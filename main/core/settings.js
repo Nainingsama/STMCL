@@ -72,11 +72,14 @@ const DEFAULTS = {
 let configPath = null;
 let secretsPath = null;
 let cache = null;
+// DPAPI 解密不便宜，启动阶段账户/令牌会被读取很多次；解密一次后常驻内存。
+let secretsCache = null;
 
 function init() {
   configPath = path.join(app.getPath('userData'), 'swustmcl-config.json');
   secretsPath = path.join(app.getPath('userData'), 'secrets.bin');
   cache = null;
+  secretsCache = null;
   return load();
 }
 
@@ -128,18 +131,29 @@ function save(patch = {}) {
 
 // ---------------------------------------------------------------- 加密存储
 function readSecrets() {
+  if (secretsCache) return secretsCache;
   try {
-    if (!secretsPath || !fs.existsSync(secretsPath) || !safeStorage) return {};
+    if (!secretsPath || !fs.existsSync(secretsPath) || !safeStorage) {
+      secretsCache = {};
+      return secretsCache;
+    }
     const raw = fs.readFileSync(secretsPath);
-    if (!safeStorage.isEncryptionAvailable()) return {};
+    if (!safeStorage.isEncryptionAvailable()) {
+      secretsCache = {};
+      return secretsCache;
+    }
     const json = safeStorage.decryptString(raw);
-    return JSON.parse(json) || {};
+    secretsCache = JSON.parse(json) || {};
+    return secretsCache;
   } catch {
-    return {}; // 密文损坏 / 换了系统用户：静默作废，要求重新登录
+    // 密文损坏 / 换了系统用户：静默作废，要求重新登录
+    secretsCache = {};
+    return secretsCache;
   }
 }
 
 function writeSecrets(obj) {
+  secretsCache = obj || {};
   try {
     if (!secretsPath) return;
     if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
@@ -147,7 +161,7 @@ function writeSecrets(obj) {
       return;
     }
     fs.mkdirSync(path.dirname(secretsPath), { recursive: true });
-    fs.writeFileSync(secretsPath, safeStorage.encryptString(JSON.stringify(obj)));
+    fs.writeFileSync(secretsPath, safeStorage.encryptString(JSON.stringify(secretsCache)));
   } catch (e) {
     console.error('[settings] 密钥写入失败:', e.message);
   }
@@ -159,8 +173,17 @@ function getSecret(key) {
 
 function setSecret(key, value) {
   const all = readSecrets();
-  if (value === null || value === undefined) delete all[key];
-  else all[key] = value;
+  const had = Object.prototype.hasOwnProperty.call(all, key);
+  if (value === null || value === undefined) {
+    if (!had) return;
+    delete all[key];
+  } else {
+    // 启动时会反复“写回”同一个账户/令牌；值没变就不要触发 DPAPI 加密和磁盘写入。
+    try {
+      if (had && JSON.stringify(all[key]) === JSON.stringify(value)) return;
+    } catch {}
+    all[key] = value;
+  }
   writeSecrets(all);
 }
 

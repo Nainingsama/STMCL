@@ -120,8 +120,11 @@ function scanRoots() {
   return hits;
 }
 
-/** 找出所有可能的启动器根目录 */
-function findLauncherRoots() {
+/** 找出所有可能的启动器根目录（磁盘浅扫较慢，短时间内复用结果） */
+let rootsCache = null;
+let rootsCacheAt = 0;
+function findLauncherRoots(force = false) {
+  if (!force && rootsCache && Date.now() - rootsCacheAt < 30000) return rootsCache;
   const exes = new Set();
 
   for (const lnk of shortcutPaths()) {
@@ -145,6 +148,8 @@ function findLauncherRoots() {
     const kind = lower.includes('hmcl') ? 'HMCL' : lower.includes('bakaxl') ? 'BakaXL' : 'PCL';
     roots.push({ dir, kind });
   }
+  rootsCache = roots;
+  rootsCacheAt = Date.now();
   return roots;
 }
 

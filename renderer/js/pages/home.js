@@ -1371,12 +1371,12 @@
     els.canvas = canvas;
     void holderMap;
 
-    drawAvatar(avatar);
+    setTimeout(() => drawAvatar(avatar), 800);
     els = { banners, versionSelect, versionTrigger, launchBtn, memSlider };
     home._refreshRunningRow = refreshRunningRow;
     home._recentRefresh = () => recent.__refresh && recent.__refresh();
     refreshRunningRow();
-    refreshStatus();
+    setTimeout(refreshStatus, 800);
 
     // 数据异步到达后刷新状态卡片（去重订阅）
     if (!home._subscribed) {

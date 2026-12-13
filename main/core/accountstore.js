@@ -121,8 +121,11 @@ function setActive(uid) {
     return null;
   }
   if (!s.list.some((a) => a.uid === uid)) return null;
-  s.activeId = uid;
-  write(s);
+  // 已是当前账户时不再重写整个加密账户库（setSecret 内部也会跳过未变化的值）。
+  if (s.activeId !== uid) {
+    s.activeId = uid;
+    write(s);
+  }
   const a = s.list.find((x) => x.uid === uid);
   // 兼容旧启动链路：把激活账户写回对应类型的 secret
   if (a.type === 'msa') settingsLib.setSecret('msa', a.payload);

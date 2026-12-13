@@ -488,10 +488,12 @@
       }
     }));
 
-    // 并行加载数据
-    window.app.refreshInstalled();
-    window.smcl.detectJava().then((l) => window.Store.set({ javaList: l })).catch(() => {});
-    window.smcl.sizes().catch(() => {});
+    // 首帧显示后再做后台扫描，避免实例/Java/体积扫描抢占启动关键路径。
+    setTimeout(() => {
+      window.app.refreshInstalled();
+      window.smcl.detectJava().then((l) => window.Store.set({ javaList: l })).catch(() => {});
+      window.smcl.sizes().catch(() => {});
+    }, 1200);
 
     // 物理内存（用于内存滑块上限）
     try {
@@ -1007,11 +1009,7 @@
       }
     }, true);
 
-    // 恢复日志
-    try {
-      const recent = await window.smcl.logRecent();
-      for (const line of recent) appendLog(line);
-    } catch {}
+    // 历史日志改为首次展开日志抽屉时再加载，避免启动时创建数百个 DOM 节点。
   }
 
   function fmtMem(n) {
@@ -1020,6 +1018,15 @@
 
   // ------------------------------------------------------------ 日志抽屉
   let logErrorSeen = false;
+  let logHistoryLoaded = false;
+  async function loadLogHistory() {
+    if (logHistoryLoaded) return;
+    logHistoryLoaded = true;
+    try {
+      const recent = await window.smcl.logRecent();
+      for (const line of recent) appendLog(line);
+    } catch {}
+  }
   function initLogDrawer() {
     const drawer = document.getElementById('logDrawer');
     const tab = document.getElementById('logTab');
@@ -1030,6 +1037,7 @@
       drawer.classList.toggle('expanded');
       if (drawer.classList.contains('expanded')) {
         dot.classList.remove('has-err');
+        loadLogHistory();
         requestAnimationFrame(() => { lines.scrollTop = lines.scrollHeight; });
       }
     });

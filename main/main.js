@@ -660,7 +660,7 @@ app.whenReady().then(async () => {
     log.warn('游戏目录初始化失败：' + e.message);
   }
   // 内置图查重要读 3 张大图并做 SHA-256，不必卡在窗口出现前；窗口首帧后再做。
-  setTimeout(migrateBuiltinWallpaperDupes, 1200);
+  setTimeout(migrateBuiltinWallpaperDupes, 6000);
   // 壁纸模式迁移：补默认值；旧 image 视作夜间壁纸
   try {
     const wp0 = settingsLib.all().wallpaper || {};
@@ -757,7 +757,7 @@ app.whenReady().then(async () => {
       } catch (e) { log.warn('创建桌面快捷方式失败：' + e.message); }
     }
   } catch {}
-  }, 900);
+  }, 6000);
 
   createWindow();
   const initialInvite = protocolUrlFromArgs(process.argv);
@@ -776,7 +776,7 @@ app.whenReady().then(async () => {
       } catch (e) {
         log.warn('显卡偏好写入失败：' + e.message);
       }
-    }, 2500);
+    }, 10000);
   }
 });
 
@@ -954,7 +954,8 @@ ipcMain.handle('app:state', async () => {
     settings: s,
     account: core.account.accountState(),
     authlib: (() => { try { const al = settingsLib.getSecret('authlib'); return al ? { root: al.root, profiles: al.profiles, selected: al.selected } : null; } catch { return null; } })(),
-    dirs: gameDirs(),
+    // 渲染层首屏不使用目录列表；不要在启动关键路径上扫描 C/D/E 盘。
+    dirs: [],
     gameRunning: gameProcs.size > 0,
     latestRelease: (latestReleaseCache && latestReleaseCache.latest && latestReleaseCache.latest.release) || '',
     version: app.getVersion(),
@@ -1220,6 +1221,7 @@ ipcMain.handle('version:command', (_e, payload) => {
 });
 
 ipcMain.handle('version:delete', async (_e, payload) => {
+  invalidateInstalledPacksCache();
   const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
   const dir = String((payload && payload.dir) || '');
   if (!dir) throw new Error('缺少游戏目录');
@@ -2187,8 +2189,10 @@ ipcMain.handle('domainpacks:scan', async (_e, payload) => {
     } : null,
   };
 });
+let installedPacksCache = { at: 0, data: null };
+function invalidateInstalledPacksCache() { installedPacksCache = { at: 0, data: null }; }
 ipcMain.handle('domainpacks:publish', async (_e, payload) => {
-  return core.domainpacks.publish({
+  const result = await core.domainpacks.publish({
     domainId: String((payload && payload.domainId) || ''),
     dir: String((payload && payload.dir) || ''),
     instanceId: String((payload && payload.instanceId) || ''),
@@ -2203,6 +2207,8 @@ ipcMain.handle('domainpacks:publish', async (_e, payload) => {
     includeSettings: Boolean(payload && payload.includeSettings),
     onProgress: (progress) => send('domainpacks:progress', progress),
   });
+  invalidateInstalledPacksCache();
+  return result;
 });
 ipcMain.handle('domainpacks:install', async (_e, payload) => {
   const mode = String((payload && payload.mode) || 'pack');
@@ -2213,7 +2219,7 @@ ipcMain.handle('domainpacks:install', async (_e, payload) => {
       onProgress,
     });
   }
-  return core.domainpacks.installPack({
+  const result = await core.domainpacks.installPack({
     domainId: String((payload && payload.domainId) || ''),
     packId: String((payload && payload.packId) || ''),
     serverId: String((payload && payload.serverId) || ''),
@@ -2221,6 +2227,8 @@ ipcMain.handle('domainpacks:install', async (_e, payload) => {
     instanceId: String((payload && payload.instanceId) || ''),
     onProgress,
   });
+  invalidateInstalledPacksCache();
+  return result;
 });
 ipcMain.handle('domainpacks:tokenStatus', (_e, payload) => ({
   configured: Boolean(core.domainpacks.publishToken(String((payload && payload.domainId) || ''))),
@@ -2232,6 +2240,7 @@ ipcMain.handle('domainpacks:setToken', (_e, payload) => ({
   ),
 }));
 ipcMain.handle('domainpacks:installed', () => {
+  if (installedPacksCache.data && Date.now() - installedPacksCache.at < 2000) return installedPacksCache.data;
   const out = [];
   for (const inst of core.versions.listInstalled(gameDirs())) {
     const instanceDir = inst.instDir || core.versions.instanceDir(inst.dir, inst.id);
@@ -2255,6 +2264,7 @@ ipcMain.handle('domainpacks:installed', () => {
       });
     }
   }
+  installedPacksCache = { at: Date.now(), data: out };
   return out;
 });
 ipcMain.handle('domainpacks:playtime', async (_e, payload) => {
@@ -2419,7 +2429,9 @@ ipcMain.handle('instance:rename', async (_e, payload) => {
   const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
   const oldId = core.safe.assertVersionId(String((payload && payload.oldId) || ''));
   const newId = core.safe.assertVersionId(String((payload && payload.newId) || ''));
-  return core.instances.renameInstance(dir, oldId, newId);
+  const result = await core.instances.renameInstance(dir, oldId, newId);
+  invalidateInstalledPacksCache();
+  return result;
 });
 
 ipcMain.handle('mods:list', async (_e, payload) => {

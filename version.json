@@ -1,24 +1,24 @@
 {
-  "version": "1.2.35",
-  "notes": "1.2.35：进入站点型域后，如果没有该域对应的皮肤站账号，自动进入账户页并打开登录界面。",
+  "version": "1.2.36",
+  "notes": "1.2.36：启动优化（首帧约 1.05 秒）、日志/头像/Java 检测延后、账户密钥与目录/整合包状态缓存；包含 1.2.35 的无账号站点域自动登录。",
   "assets": [
     {
-      "name": "app-1.2.35.zip",
-      "size": 209333060,
-      "sha256": "47d76cd6981230a24f843e8dfda3b8faa31ff162c6fbbc4488eb87eadf51e60d",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.35/app-1.2.35.zip"
+      "name": "app-1.2.36.zip",
+      "size": 209333996,
+      "sha256": "535aec8e122bed6b34f023af1edb5039d6f9b82fa2e3a589f06dd3d0c25bfc9a",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.36/app-1.2.36.zip"
     },
     {
-      "name": "STMCL-1.2.35-win-x64.zip",
-      "size": 124868057,
-      "sha256": "d8e2c39b961722a6ec9ebfc951a16fee56cdb18ef450bcc3d03a57636c2457a0",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.35/STMCL-1.2.35-win-x64.zip"
+      "name": "STMCL-1.2.36-win-x64.zip",
+      "size": 124869005,
+      "sha256": "4a2744c55509d437ef0c536de3fa8b97f3ae6cb9c029c9c24e77e2182f65a321",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.36/STMCL-1.2.36-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.35-Setup-x64.exe",
-      "size": 94430316,
-      "sha256": "38a1ba4791767d7d259cc4cbf736a01678724a970e1c1dcc47dfb3d758522998",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.35/STMCL-1.2.35-Setup-x64.exe"
+      "name": "STMCL-1.2.36-Setup-x64.exe",
+      "size": 94500802,
+      "sha256": "8417656a97c8866e74c09b5a20d44d31ac7176ec00c4031a6d7c37fe658d1d36",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.36/STMCL-1.2.36-Setup-x64.exe"
     }
   ]
 }
