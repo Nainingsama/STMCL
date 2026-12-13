@@ -4,7 +4,7 @@
  * 按实例版本与加载器筛选，自动补齐依赖。
  */
 (function () {
-  const { h, fmtNum } = window.Dom;
+  const { h, fmtNum, fmtDate } = window.Dom;
   let rootEl = null;
   let state = { source: 'curseforge', type: 'mod', query: '', hits: [], total: 0, effectiveGv: '' };
   let autoLoaded = false;
@@ -138,8 +138,8 @@
       h('div.res-toolbar', null, search, sourceSeg, typeSeg,
         h('span.spacer'),
         h('div.seg', null,
-          h('button.seg-item' + (viewMode === 'grid' ? '.active' : ''), { title: '网格视图', onclick: (e) => { viewMode = 'grid'; localStorage.setItem('swustmcl.resView', viewMode); syncViewSeg(e.currentTarget.parentElement); drawHits(); } }, iconSvg('grid', 15)),
-          h('button.seg-item' + (viewMode === 'list' ? '.active' : ''), { title: '列表视图', onclick: (e) => { viewMode = 'list'; localStorage.setItem('swustmcl.resView', viewMode); syncViewSeg(e.currentTarget.parentElement); drawHits(); } }, iconSvg('list', 15)),
+          h('button.seg-item' + (viewMode === 'grid' ? '.active' : ''), { title: '网格视图', onclick: (e) => { viewMode = 'grid'; localStorage.setItem('swustmcl.resView.v2', viewMode); syncViewSeg(e.currentTarget.parentElement); drawHits(); } }, iconSvg('grid', 15)),
+          h('button.seg-item' + (viewMode === 'list' ? '.active' : ''), { title: '列表视图', onclick: (e) => { viewMode = 'list'; localStorage.setItem('swustmcl.resView.v2', viewMode); syncViewSeg(e.currentTarget.parentElement); drawHits(); } }, iconSvg('list', 15)),
         ),
       ),
       h('div.res-ver-group', null,
@@ -239,7 +239,8 @@
     hint.textContent = '按 ' + (filters.gameVersion || '任意版本') + ldr + ' 筛选（选择实例可自动对齐该实例的版本与加载器）';
   }
 
-  let viewMode = localStorage.getItem('swustmcl.resView') || 'grid';
+  // PCL 风格列表作为默认视图；旧版网格偏好不迁移，避免升级后仍停留在卡片视图
+  let viewMode = localStorage.getItem('swustmcl.resView.v2') || 'list';
   let page = 1; // 当前页（从 1 开始）
   const PAGE_SIZE = 24;
   let searching = false;
@@ -394,6 +395,7 @@
     for (const hit of state.hits) {
       grid.append(viewMode === 'list' ? resRow(hit) : resCard(hit));
     }
+    if (viewMode === 'list') grid.prepend(resTableHead());
     // 分页栏
     const totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
     const pager = h('div', { style: { gridColumn: '1/-1', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', padding: '12px 0 4px' } },
@@ -404,27 +406,53 @@
     grid.append(pager);
   }
 
+  function resTableHead() {
+    return h('div.res-table-head', null,
+      h('span', null, ''),
+      h('span', null, '资源'),
+      h('span.res-col-source', null, '来源'),
+      h('span.res-col-downloads', null, '下载量'),
+      h('span.res-col-updated', null, '更新'),
+      h('span.res-col-versions', null, '支持版本'),
+      h('span', null, ''),
+    );
+  }
+
+  function dateText(value) {
+    const ms = Date.parse(value || '');
+    return Number.isFinite(ms) ? fmtDate(ms) : '';
+  }
+
   function resRow(hit) {
     const img = h('img.res-row-thumb', {
       src: hit.iconUrl || 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
       loading: 'lazy',
       onerror: (e) => { e.target.style.visibility = 'hidden'; },
     });
-    return h('div.card.hoverable.res-row.pressable', {
+    const updated = dateText(hit.dateModified);
+    const versions = (hit.versions || []).slice(-2).reverse();
+    const tags = (hit.categories || []).slice(0, 2);
+    return h('div.card.hoverable.res-row.res-table-row.pressable', {
       onclick: () => showVersions(hit, hit.__src || state.source),
     },
       img,
-      h('div.grow', { style: { minWidth: 0 } },
-        h('div.res-title', null, hit.title),
-        h('div.res-desc.res-row-desc', null, hit.description || ''),
-        h('div.res-meta', null,
-          hit.__src ? h('span.badge.' + (hit.__src === 'curseforge' ? 'badge-orange' : 'badge-green'), null, hit.__src === 'curseforge' ? 'CF' : 'MR') : null,
-          h('span', null, '⬇ ' + fmtNum(hit.downloads)),
-          h('span', null, '❤ ' + fmtNum(hit.follows)),
-          h('span.ellipsis.grow', null, hit.author || ''),
-          hit.versions && hit.versions.length ? h('span.badge.badge-blue', null, hit.versions[hit.versions.length - 1]) : null,
+      h('div.res-main', { style: { minWidth: 0 } },
+        h('div.res-title.ellipsis', { title: hit.title }, hit.title),
+        h('div.res-desc.res-row-desc', { title: hit.description || '' }, hit.description || ''),
+        h('div.res-tags', null,
+          tags.map((c) => h('span.badge', null, c)),
+          hit.author ? h('span.faint.ellipsis', { title: hit.author, style: { minWidth: 0, flex: '1' } }, hit.author) : null,
         ),
       ),
+      h('div.res-cell.res-col-source', null,
+        hit.__src ? h('span.badge.' + (hit.__src === 'curseforge' ? 'badge-orange' : 'badge-green'), null, hit.__src === 'curseforge' ? 'CF' : 'MR') : h('span.faint', null, '—')),
+      h('div.res-cell.res-col-downloads', null, '⬇ ' + fmtNum(hit.downloads)),
+      h('div.res-cell.res-col-updated', null, updated || '—'),
+      h('div.res-cell.res-col-versions', null,
+        versions.length ? versions.map((v) => h('span.badge.badge-blue', null, v)) : h('span.faint', null, '—')),
+      h('button.btn.btn-primary.btn-sm.res-install-btn.pressable', {
+        onclick: (e) => { e.stopPropagation(); showVersions(hit, hit.__src || state.source); },
+      }, '安装'),
     );
   }
 

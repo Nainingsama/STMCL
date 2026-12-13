@@ -549,12 +549,42 @@ body.theme-light .srv-addr-row { background: rgba(20, 30, 50, 0.05); }
 .srv-join { width: 100%; justify-content: center; gap: 6px; }
 .srv-name-row .badge { white-space: nowrap; flex: none; }
 
-/* 资源页：列表视图 */
+/* 资源页：列表视图（PCL 风格表格） */
 .res-list { display: flex; flex-direction: column; gap: 8px; }
 .res-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
 .res-row-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; flex: none; background: rgba(255, 255, 255, 0.06); }
 .res-row-desc { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .res-row .res-meta { margin-top: 4px; }
+.res-table-head,
+.res-table-row {
+  display: grid;
+  grid-template-columns: 44px minmax(240px, 1fr) 64px 88px 92px minmax(130px, 180px) 76px;
+  gap: 12px;
+  align-items: center;
+}
+.res-table-head { padding: 0 12px 2px; font-size: 11px; color: var(--text-faint); }
+.res-table-row { padding: 8px 12px; cursor: pointer; }
+.res-table-row.hoverable:hover { transform: none; }
+.res-table-row .res-row-thumb { width: 44px; height: 44px; border-radius: 8px; }
+.res-table-row .res-title { font-size: 13px; }
+.res-table-row .res-row-desc { margin-top: 1px; font-size: 11px; min-height: 0; }
+.res-main { min-width: 0; }
+.res-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 4px; min-width: 0; }
+.res-tags .badge { font-size: 10px; padding: 1px 5px; }
+.res-cell { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; color: var(--text-faint); flex-wrap: wrap; }
+.res-col-versions .badge { font-size: 10px; padding: 1px 5px; }
+.res-install-btn { justify-content: center; }
+@media (max-width: 980px) {
+  .res-table-head,
+  .res-table-row { grid-template-columns: 40px minmax(180px, 1fr) 58px 80px minmax(100px, 140px) 72px; }
+  .res-col-updated { display: none; }
+}
+@media (max-width: 760px) {
+  .res-table-head,
+  .res-table-row { grid-template-columns: 40px minmax(150px, 1fr) 64px 68px; }
+  .res-col-source,
+  .res-col-versions { display: none; }
+}
 
 /* 日历：内容限宽居中，拉大后日期格也不会过肥 */
 .cal-card .cal-grid { max-width: 520px; margin: 0 auto; width: 100%; }

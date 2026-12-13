@@ -228,7 +228,8 @@ async function search(q) {
   const data = await cfFetch('/mods/search', params);
   return {
     source: 'curseforge',
-    total: (data.data && data.data.length) || 0,
+    // CurseForge 的总数在 pagination 里；data.data.length 只是当前页数量
+    total: Number(data.pagination && data.pagination.totalCount) || (data.data && data.data.length) || 0,
     hits: (data.data || []).map((m) => ({
       id: String(m.id),
       slug: m.slug,

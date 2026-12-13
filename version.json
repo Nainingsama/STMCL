@@ -1,24 +1,24 @@
 {
-  "version": "1.2.36",
-  "notes": "1.2.36：启动优化（首帧约 1.05 秒）、日志/头像/Java 检测延后、账户密钥与目录/整合包状态缓存；包含 1.2.35 的无账号站点域自动登录。",
+  "version": "1.2.37",
+  "notes": "1.2.37：资源列表改为 PCL 风格表格并默认列表视图；修复 CurseForge 把当前页 24 条当成总数导致无法翻页。",
   "assets": [
     {
-      "name": "app-1.2.36.zip",
-      "size": 209333996,
-      "sha256": "535aec8e122bed6b34f023af1edb5039d6f9b82fa2e3a589f06dd3d0c25bfc9a",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.36/app-1.2.36.zip"
+      "name": "app-1.2.37.zip",
+      "size": 209335078,
+      "sha256": "02a6685ae49b58d9a525261bacdbae5a14ff3a6427760388e89c129ab33312a6",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.37/app-1.2.37.zip"
     },
     {
-      "name": "STMCL-1.2.36-win-x64.zip",
-      "size": 124869005,
-      "sha256": "4a2744c55509d437ef0c536de3fa8b97f3ae6cb9c029c9c24e77e2182f65a321",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.36/STMCL-1.2.36-win-x64.zip"
+      "name": "STMCL-1.2.37-win-x64.zip",
+      "size": 124870077,
+      "sha256": "482b8b8756bb75b79ade52a9f18652b90bd822c6b577ecb27cf4014f277f5147",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.37/STMCL-1.2.37-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.36-Setup-x64.exe",
-      "size": 94500802,
-      "sha256": "8417656a97c8866e74c09b5a20d44d31ac7176ec00c4031a6d7c37fe658d1d36",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.36/STMCL-1.2.36-Setup-x64.exe"
+      "name": "STMCL-1.2.37-Setup-x64.exe",
+      "size": 94431230,
+      "sha256": "1bb4a3297e6dcaf3515b0008b555c55442c072b5f3106bed2245779c8259ecdd",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.37/STMCL-1.2.37-Setup-x64.exe"
     }
   ]
 }
