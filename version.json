@@ -1,24 +1,24 @@
 {
-  "version": "1.2.32",
-  "notes": "1.2.32：服务器手动换实例、可选整合包下载/更新与发布源识别，主页内存手输、版本名单行显示；修复取消启动卡顿、发布删除无反馈、窗口切回刷新和公告 null。",
+  "version": "1.2.33",
+  "notes": "1.2.33：清理重复代码，统一服务器操作、实例命名、目录统计与哈希/格式化工具；无功能变化。",
   "assets": [
     {
-      "name": "app-1.2.32.zip",
-      "size": 209332135,
-      "sha256": "0bd26a582baf17186d687f1232b0a974ad26dc3ec7d83beebeacc486d3ec48a5",
-      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.32/app-1.2.32.zip"
+      "name": "app-1.2.33.zip",
+      "size": 209332304,
+      "sha256": "81f5d0cbe770785af0fd2d6554c1d967eefffd42c2a20ed6616f3834bddfe421",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.33/app-1.2.33.zip"
     },
     {
-      "name": "STMCL-1.2.32-win-x64.zip",
-      "size": 124867120,
-      "sha256": "ec8ca32650121d52d07b9e33657d9083b65697e13a68986912100124f3a4026f",
-      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.32/STMCL-1.2.32-win-x64.zip"
+      "name": "STMCL-1.2.33-win-x64.zip",
+      "size": 124867301,
+      "sha256": "b3c1602a0b64d4896334a1df0d77786e7336aa045845182ee12babb60a1ee2a3",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.33/STMCL-1.2.33-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.32-Setup-x64.exe",
-      "size": 94431138,
-      "sha256": "1fa1de59d518794fa09ba3890cb54638127ed5deebb0d375c43aa1a1335f34fd",
-      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.32/STMCL-1.2.32-Setup-x64.exe"
+      "name": "STMCL-1.2.33-Setup-x64.exe",
+      "size": 94429841,
+      "sha256": "610d86c0159bb7acd6d75a2cd1569ad27d4ee504ccec9c6f3316aa5fd54e83e9",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.33/STMCL-1.2.33-Setup-x64.exe"
     }
   ]
 }
