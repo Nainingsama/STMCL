@@ -1,24 +1,24 @@
 {
-  "version": "1.2.34",
-  "notes": "1.2.34：修复 1.2.33 因误删 auth.sleep 导致启动器无法打开的问题；新增核心模块加载回归测试。",
+  "version": "1.2.35",
+  "notes": "1.2.35：进入站点型域后，如果没有该域对应的皮肤站账号，自动进入账户页并打开登录界面。",
   "assets": [
     {
-      "name": "app-1.2.34.zip",
-      "size": 209332488,
-      "sha256": "ef668a26f4172714d864fc986d44df8a99e07ff0d2e23e9dc1f8b9f569969ca1",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.34/app-1.2.34.zip"
+      "name": "app-1.2.35.zip",
+      "size": 209333060,
+      "sha256": "47d76cd6981230a24f843e8dfda3b8faa31ff162c6fbbc4488eb87eadf51e60d",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.35/app-1.2.35.zip"
     },
     {
-      "name": "STMCL-1.2.34-win-x64.zip",
-      "size": 124867486,
-      "sha256": "7489e26e8840e4820bf8847e4c0a9b8884f7fdab4868103d883b7353cb3fe5a5",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.34/STMCL-1.2.34-win-x64.zip"
+      "name": "STMCL-1.2.35-win-x64.zip",
+      "size": 124868057,
+      "sha256": "d8e2c39b961722a6ec9ebfc951a16fee56cdb18ef450bcc3d03a57636c2457a0",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.35/STMCL-1.2.35-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.34-Setup-x64.exe",
-      "size": 94429874,
-      "sha256": "13dd846a8abdd87998453d1b51eb7b72fecbe52db86c564bd68d9b71f7db0868",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.34/STMCL-1.2.34-Setup-x64.exe"
+      "name": "STMCL-1.2.35-Setup-x64.exe",
+      "size": 94430316,
+      "sha256": "38a1ba4791767d7d259cc4cbf736a01678724a970e1c1dcc47dfb3d758522998",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.35/STMCL-1.2.35-Setup-x64.exe"
     }
   ]
 }

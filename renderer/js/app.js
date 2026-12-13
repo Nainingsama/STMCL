@@ -482,6 +482,10 @@
     requestAnimationFrame(() => requestAnimationFrame(() => {
       try { document.getElementById('bootSplash')?.remove(); } catch {}
       try { window.smcl.uiReady && window.smcl.uiReady(); } catch {}
+      // 启动时已在站点型域且没有对应账号：直接进入登录界面
+      if (window.DomainContext && window.DomainContext.needsLogin && window.DomainContext.needsLogin()) {
+        window.DomainContext.promptLogin().catch(() => {});
+      }
     }));
 
     // 并行加载数据

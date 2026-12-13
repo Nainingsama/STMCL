@@ -26,6 +26,46 @@
     return String((manifest.auth && manifest.auth.yggdrasilUrl) || manifest.yggdrasilUrl || '').replace(/\/+$/, '');
   }
 
+  function normalizeRoot(value) {
+    return String(value || '').replace(/\/+$/, '');
+  }
+
+  /** 当前域是否已有匹配的皮肤站账号。 */
+  function hasDomainAccount() {
+    const item = active();
+    if (!item || item.personal) return true;
+    const root = normalizeRoot(authRoot());
+    if (!root) return false;
+    const account = window.Store.state.account || null;
+    return Boolean(account && account.mode === 'authlib' && normalizeRoot(account.root) === root);
+  }
+
+  function needsLogin() {
+    const item = active();
+    if (!item || item.personal) return false;
+    // 域未配置认证地址时无法登录，账户页会给出提示，启动时不反复弹警告。
+    if (!authRoot()) return false;
+    return !hasDomainAccount();
+  }
+
+  /** 进入域后没有匹配账号：跳到账户页并打开域登录弹窗。 */
+  async function promptLogin() {
+    if (!needsLogin()) return false;
+    const root = authRoot();
+    if (!root) {
+      window.Toast.warn('该域未配置认证地址，请联系域管理员');
+      return false;
+    }
+    if (window.app && window.app.goto) await window.app.goto('account');
+    const page = window.Pages && window.Pages.account;
+    if (page && page.openDomainLogin) {
+      setTimeout(() => {
+        try { page.openDomainLogin(); } catch {}
+      }, 80);
+    }
+    return true;
+  }
+
   function iconSvg(size = 16) {
     const el = h('span', { style: { display: 'inline-flex', width: size + 'px', height: size + 'px', alignItems: 'center' } });
     el.innerHTML = '<svg viewBox="0 0 20 20" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M3.5 10h13M10 3.5c2.2 2.2 2.2 10.8 0 13M10 3.5c-2.2 2.2-2.2 10.8 0 13" stroke-width="1.3"/></svg>';
@@ -101,6 +141,7 @@
       window.app.reloadView();
       const item = active();
       window.Toast.success('已切换到：' + (item ? item.name : '个人域'));
+      await promptLogin();
     } catch (e) {
       window.Toast.error(String((e && e.message) || e));
     }
@@ -325,6 +366,6 @@
 
   window.DomainContext = {
     init, active, managed, authRoot, paint, openSwitcher, renderResources,
-    switchTo, reloadState, ensureFresh, freshServer,
+    switchTo, reloadState, ensureFresh, freshServer, needsLogin, promptLogin,
   };
 })();
