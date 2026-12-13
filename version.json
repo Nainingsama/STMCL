@@ -1,24 +1,24 @@
 {
-  "version": "1.2.31",
-  "notes": "1.2.31：整合包发布支持文件/文件夹勾选与最小默认集合；可选增强包、实例接管、域名刷新、启动取消与皮肤站登录提示修复。",
+  "version": "1.2.32",
+  "notes": "1.2.32：服务器手动换实例、可选整合包下载/更新与发布源识别，主页内存手输、版本名单行显示；修复取消启动卡顿、发布删除无反馈、窗口切回刷新和公告 null。",
   "assets": [
     {
-      "name": "app-1.2.31.zip",
-      "size": 209325345,
-      "sha256": "ff55fc5f8ea1a2d8cd7e8b14fd132ba0e23820d02baed96ee2864a5bc94d38b8",
-      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.31/app-1.2.31.zip"
+      "name": "app-1.2.32.zip",
+      "size": 209332135,
+      "sha256": "0bd26a582baf17186d687f1232b0a974ad26dc3ec7d83beebeacc486d3ec48a5",
+      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.32/app-1.2.32.zip"
     },
     {
-      "name": "STMCL-1.2.31-win-x64.zip",
-      "size": 124860333,
-      "sha256": "a24fa09c5d420de8b4588981e0ee9c9e984fdd633488efaa692da3776b3737fe",
-      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.31/STMCL-1.2.31-win-x64.zip"
+      "name": "STMCL-1.2.32-win-x64.zip",
+      "size": 124867120,
+      "sha256": "ec8ca32650121d52d07b9e33657d9083b65697e13a68986912100124f3a4026f",
+      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.32/STMCL-1.2.32-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.31-Setup-x64.exe",
-      "size": 94426670,
-      "sha256": "080f4b4eff6e53b1df37ccee81c7a547b78907d89845088bdb45611177469dd8",
-      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.31/STMCL-1.2.31-Setup-x64.exe"
+      "name": "STMCL-1.2.32-Setup-x64.exe",
+      "size": 94431138,
+      "sha256": "1fa1de59d518794fa09ba3890cb54638127ed5deebb0d375c43aa1a1335f34fd",
+      "url": "https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.32/STMCL-1.2.32-Setup-x64.exe"
     }
   ]
 }

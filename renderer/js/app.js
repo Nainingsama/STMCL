@@ -124,7 +124,14 @@
     async goto(view, opts) {
       if (!VIEW_TITLES[view]) return;
       if (view === pendingView) return;
-      if (view === this.current && !pendingView) return;
+      if (view === this.current && !pendingView) {
+        // 重复点击当前导航：不重新切页，但允许页面做一次受控刷新（如首页重新探测服务器）。
+        if (opts && opts.reclick) {
+          const page = Pages[view];
+          if (page && page.onReclick) page.onReclick();
+        }
+        return;
+      }
       const fromHistory = Boolean(opts && opts.fromHistory);
 
       // 取消上一次尚未完成的切换，最后一次点击优先
@@ -148,6 +155,7 @@
         // 保证任何时刻只有一个页面 active
         document.querySelectorAll('.view[data-view]').forEach((v) => v.classList.toggle('active', v === next));
         window.Store.set({ view });
+        const entered = this.current !== view;
         this.current = view;
         if (!fromHistory && navHistory[navPos] !== view) {
           navHistory.splice(navPos + 1);
@@ -171,6 +179,9 @@
           }
         }
         if (page && page.onShow) page.onShow();
+        // 只有真正从其它页面进入时才触发“页面进入”动作（如服务器探测）；
+        // 程序化 onShow、窗口 focus 都不算。
+        if (entered && page && page.onEnter) page.onEnter();
         // 切换页面回到顶部：避免沿用上一页的滚动位置（首页看起来像布局变了）
         const mainEl = document.getElementById('main');
         if (mainEl) mainEl.scrollTop = 0;
@@ -511,7 +522,7 @@
 
     // ---------- 导航 ----------
     document.querySelectorAll('.nav-item').forEach((btn) => {
-      btn.addEventListener('click', () => window.app.goto(btn.dataset.view));
+      btn.addEventListener('click', () => window.app.goto(btn.dataset.view, { reclick: true }));
     });
     document.getElementById('accountCard').addEventListener('click', () => window.app.goto('account'));
     document.getElementById('navBack').addEventListener('click', goBack);
@@ -827,7 +838,7 @@
         window.app.refreshInstalled().catch(() => {});
       };
       window.smcl.onVersionsChanged(refreshVersions);
-      window.addEventListener('focus', refreshVersions);
+      // 不在窗口 focus 时刷新：从其他软件切回来不应触发实例扫描或服务器探测。
     }
     window.smcl.onUpdateAvailable((r) => {
       window.Store.set({ updateInfo: r });

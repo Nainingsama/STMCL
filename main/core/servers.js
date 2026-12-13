@@ -110,16 +110,22 @@ function motdText(desc) {
 }
 
 /** Minecraft Server List Ping：返回 { online, players, version, motd, latency } */
-const PING_CACHE_TTL_MS = 60 * 1000;
 const pingCache = new Map();
+const pingInflight = new Map();
+// 连续点首页/刷新时合并同一服务器的探测，避免重复建连接和回调风暴。
+const FORCE_MIN_INTERVAL_MS = 1200;
 
 function ping(host, port, timeoutMs = 4500, force = false) {
   const cacheKey = String(host || '') + ':' + (Number(port) || 25565);
   const cached = pingCache.get(cacheKey);
-  if (!force && cached && Date.now() - cached.at < PING_CACHE_TTL_MS) {
+  // 普通重绘永远使用上一次结果；只有进入页面/启动/手动刷新才传 force。
+  if (!force && cached) return Promise.resolve(cached.result);
+  if (force && cached && Date.now() - cached.at < FORCE_MIN_INTERVAL_MS) {
     return Promise.resolve(cached.result);
   }
-  return new Promise((resolve) => {
+  const running = pingInflight.get(cacheKey);
+  if (running) return running;
+  const task = new Promise((resolve) => {
     const t0 = Date.now();
     let done = false;
     const sock = net.connect({ host, port: Number(port) || 25565 });
@@ -172,6 +178,10 @@ function ping(host, port, timeoutMs = 4500, force = false) {
       }
     });
   });
+  pingInflight.set(cacheKey, task);
+  const clear = () => { if (pingInflight.get(cacheKey) === task) pingInflight.delete(cacheKey); };
+  task.then(clear, clear);
+  return task;
 }
 
 module.exports = { DEFAULTS, list, saveOne, remove, ping };

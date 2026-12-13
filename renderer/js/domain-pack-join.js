@@ -37,19 +37,41 @@
     if (!key) return null;
     return installedList().find((v) => instKey(v) === key) || null;
   }
-  function remember(srv, inst) {
-    if (!srv || !inst) return;
+  function forget(srv) {
+    if (!srv) return;
     try {
       const map = bindings();
-      map[bindingKey(srv)] = instKey(inst);
+      delete map[bindingKey(srv)];
       localStorage.setItem(BIND_KEY, JSON.stringify(map));
     } catch {}
+    notifyServersChanged();
+  }
+  function remember(srv, inst) {
+    if (!srv) return;
+    try {
+      const map = bindings();
+      if (inst) map[bindingKey(srv)] = instKey(inst);
+      else delete map[bindingKey(srv)];
+      localStorage.setItem(BIND_KEY, JSON.stringify(map));
+    } catch {}
+    notifyServersChanged();
+  }
+  function notifyServersChanged() {
+    try { window.dispatchEvent(new CustomEvent('swustmcl:servers-changed')); } catch {}
+  }
+
+  /** 26.3 与 26.3.build.273 视为同一游戏版本，避免没必要的“不一致”提示。 */
+  function versionCompatible(client, server) {
+    const a = String(client || '').trim();
+    const b = String(server || '').trim();
+    if (!a || !b) return true;
+    return a === b || b.startsWith(a + '.') || a.startsWith(b + '.');
   }
 
   function matchingLocal(pack) {
     const mc = String((pack.instance && pack.instance.mcVersion) || '');
     if (!mc) return null;
-    const list = installedList().filter((inst) => String(inst.mcVersion || '') === mc);
+    const list = installedList().filter((inst) => versionCompatible(inst.mcVersion, mc));
     if (!list.length) return null;
     const loader = String((pack.instance && pack.instance.loader) || '');
     return list.find((inst) => loader && inst.loader === loader) || list[0];
@@ -240,25 +262,158 @@
   async function installedFor(srv) {
     const pack = srv && srv.pack;
     if (!pack || !pack.id) return null;
-    const installed = (await installedPacks()).filter((item) => item.packId === pack.id);
+    const installed = (await installedPacks()).filter((item) => item.packId === pack.id && item.origin !== 'publish');
     return currentInstalled(installed);
+  }
+
+  /** 手动切换某个服务器的进服实例；清除选择则恢复自动匹配。 */
+  async function pickInstance(srv) {
+    if (!srv) return null;
+    const installed = installedList();
+    if (!installed.length) {
+      window.Toast.warn('还没有安装实例，请先到「下载游戏」安装');
+      return null;
+    }
+    const pack = srv.pack && srv.pack.id ? srv.pack : null;
+    const allPacks = await installedPacks();
+    const packList = pack ? allPacks.filter((item) => item.packId === pack.id && item.origin !== 'publish') : [];
+    const packKeys = new Set(packList.map((item) => instKey(item)));
+    let current = srv.domain
+      ? remembered(srv)
+      : (installed.find((item) => item.id === srv.instanceId) || remembered(srv));
+    if (current && pack && allPacks.some((item) => item.packId === pack.id
+      && item.origin === 'publish'
+      && item.id === current.id
+      && (item.dir || '') === (current.dir || ''))) {
+      forget(srv);
+      current = null;
+    }
+    const autoPack = currentInstalled(packList);
+    const serverVer = String(srv.mcVersion || srv.version || '');
+    const ordered = installed.slice().sort((a, b) => {
+      const ap = packKeys.has(instKey(a)) ? 0 : 1;
+      const bp = packKeys.has(instKey(b)) ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      const am = serverVer && String(a.mcVersion || '') === serverVer ? 0 : 1;
+      const bm = serverVer && String(b.mcVersion || '') === serverVer ? 0 : 1;
+      if (am !== bm) return am - bm;
+      return String(a.displayName || a.id).localeCompare(String(b.displayName || b.id), 'zh-CN');
+    });
+    const byKey = new Map(ordered.map((item) => [instKey(item), item]));
+    const autoOutdated = Boolean(autoPack && (Number(autoPack.version) || 0) < (Number(pack && pack.latestVersion) || 0));
+    const autoText = pack
+      ? ('自动选择（推荐） · ' + (autoPack
+        ? '整合包「' + (autoPack.packName || autoPack.id) + '」v' + (autoPack.version || 0)
+          + (autoOutdated ? '（需更新到 v' + (Number(pack.latestVersion) || 0) + '）' : '')
+        : '尚未下载整合包'))
+      : '自动选择（推荐） · 按服务器版本匹配';
+    const sel = h('select.select', { style: { width: '100%' } },
+      h('option', { value: '', selected: !current }, autoText),
+      ...ordered.map((item) => {
+        const isPack = packKeys.has(instKey(item));
+        const name = item.displayName || item.id;
+        const bits = [isPack ? '整合包' : '本地', name];
+        if (item.mcVersion && !name.includes(item.mcVersion)) bits.push(item.mcVersion);
+        if (item.loader && item.loader !== '原版' && !name.includes(item.loader)) bits.push(item.loader);
+        if (item.dirName && item.dirName !== '主目录' && !name.includes(item.dirName)) bits.push(item.dirName);
+        let text = bits.join(' · ');
+        if (!versionCompatible(item.mcVersion, serverVer)) text += '（与服务器 ' + serverVer + ' 不一致）';
+        return h('option', { value: instKey(item), selected: Boolean(current && instKey(current) === instKey(item)) }, text);
+      }),
+    );
+    const note = current
+      ? '当前手动指定：' + (current.displayName || current.id)
+      : (pack && autoPack ? '当前自动使用已下载的整合包实例。' : '当前为自动匹配。');
+    const warning = pack && pack.policy === 'required'
+      ? h('div', {
+        style: {
+          marginBottom: '10px', padding: '8px 10px', borderRadius: '8px',
+          background: 'rgba(240, 160, 32, 0.12)', color: '#f0b04a',
+          lineHeight: '1.65', fontSize: '12.5px',
+        },
+      }, '这是必装整合包服务器：手动指定其他实例会跳过整合包校验，仅在确认版本和模组都匹配时使用。')
+      : null;
+    let modal = null;
+    let pickedInstance = null;
+    const saveBtn = h('button.btn.btn-primary', {
+      onclick: async () => {
+        saveBtn.disabled = true;
+        const picked = sel.value ? byKey.get(sel.value) || null : null;
+        pickedInstance = picked;
+        try {
+          if (!srv.domain) {
+            await window.smcl.serversSave({ ...srv, instanceId: picked ? picked.id : '' });
+          }
+          if (picked) remember(srv, picked);
+          else forget(srv);
+          window.Toast.success(picked
+            ? '已切换进服实例：' + (picked.displayName || picked.id)
+            : '已恢复自动选择进服实例');
+          modal.close(true);
+        } catch (e) {
+          window.Toast.error(String(e.message || e));
+          saveBtn.disabled = false;
+        }
+      },
+    }, '保存');
+    modal = window.Modal.open({
+      title: '切换进服实例 · ' + (srv.name || srv.host || ''),
+      body: (el) => el.append(
+        warning || h('div', { style: { height: '2px' } }),
+        h('div.muted', { style: { marginBottom: '10px', lineHeight: '1.7' } },
+          '选择进入 ' + (srv.host || '') + ':' + (srv.port || 25565) + ' 使用的本地实例。'),
+        sel,
+        h('div.faint', { style: { marginTop: '8px', lineHeight: '1.7' } }, note),
+      ),
+      footer: [
+        h('button.btn', { onclick: () => modal.close(null) }, '取消'),
+        saveBtn,
+      ],
+    });
+    return modal.then((value) => (value ? pickedInstance : null));
   }
 
   /**
    * 处理服务器整合包，并返回用于启动的实例。
-   * 必装包强制安装/更新；可选增强包只复用已安装实例，首次进服不弹下载框。
+   * 必装包强制安装/更新；可选包已安装则复用，未安装或版本落后时先下载/更新。
    * @returns {Promise<{id:string,dir:string}|null>}
    */
   async function prepareJoin(srv) {
     const domain = activeDomain();
     const pack = srv && srv.pack;
-    if (!domain || domain.personal || !pack || !pack.id) return { id: srv.instanceId, dir: srv.dir || '' };
-    const installed = (await installedPacks()).filter((item) => item.packId === pack.id);
+    let bound = remembered(srv);
+    if (!domain || domain.personal || !pack || !pack.id) {
+      return bound ? { id: bound.id, dir: bound.dir } : { id: srv.instanceId, dir: srv.dir || '' };
+    }
+    const allPacks = await installedPacks();
+    // 旧版本可能把“发布源实例”手动绑定到这个服务器；它不是下载安装的客户端，忽略并清掉。
+    if (bound && allPacks.some((item) => item.packId === pack.id
+      && item.origin === 'publish'
+      && item.id === bound.id
+      && (item.dir || '') === (bound.dir || ''))) {
+      forget(srv);
+      bound = null;
+    }
+    // 可选包允许玩家手动换实例；必装包必须使用启动器管理的整合包实例。
+    if (bound && pack.policy !== 'required') return { id: bound.id, dir: bound.dir };
+    const installed = allPacks.filter((item) => item.packId === pack.id && item.origin !== 'publish');
     const current = currentInstalled(installed);
 
     if (pack.policy !== 'required') {
-      // 可选增强包：已安装就直接用；没安装则交给未绑定流程选本地实例。
-      return current ? { id: current.id, dir: current.dir } : { id: srv.instanceId, dir: srv.dir || '' };
+      const latest = Number(pack.latestVersion) || 0;
+      if (current && (Number(current.version) || 0) >= latest) {
+        return { id: current.id, dir: current.dir };
+      }
+      // 可选包没有真正安装过/版本落后时，点“进服”也应下载或更新，而不是误用同名本地实例。
+      const result = await runInstall({
+        mode: 'pack',
+        domainId: domain.id,
+        packId: pack.id,
+        serverId: srv.id,
+        mcDir: current ? current.dir : '',
+        instanceId: current ? current.id : '',
+      }, current ? '正在更新可选整合包…' : '正在下载可选整合包…');
+      return result ? { id: result.instanceId, dir: result.dir } : null;
     }
 
     const latest = Number(pack.latestVersion) || 0;
@@ -281,7 +436,7 @@
   async function state(srv) {
     const pack = srv && srv.pack;
     if (!pack || !pack.id) return { pack: null, installed: [], current: null, latest: 0, upToDate: false };
-    const installed = (await installedPacks()).filter((item) => item.packId === pack.id);
+    const installed = (await installedPacks()).filter((item) => item.packId === pack.id && item.origin !== 'publish');
     const current = currentInstalled(installed);
     const latest = Number(pack.latestVersion) || 0;
     const value = {
@@ -320,13 +475,32 @@
         },
       });
       window.app.refreshInstalled(true);
-      // 不调用 reloadView：只刷新实例列表和当前按钮，避免整页重新加载。
-      if (window.app.refreshServerButtons) window.app.refreshServerButtons();
+      // 不调用 reloadView：只通知服务器列表重绘按钮，避免整页重新加载。
+      notifyServersChanged();
     }
     return result;
   }
 
   async function launchOnly(srv) {
+    let bound = srv && srv.pack && srv.pack.policy === 'required' ? null : remembered(srv);
+    if (bound && srv.pack && srv.pack.id) {
+      const allPacks = await installedPacks();
+      if (allPacks.some((item) => item.packId === srv.pack.id
+        && item.origin === 'publish'
+        && item.id === bound.id
+        && (item.dir || '') === (bound.dir || ''))) {
+        forget(srv);
+        bound = null;
+      }
+    }
+    if (bound) {
+      await window.LaunchFeedback.run(
+        () => window.smcl.launch(bound.id, bound.dir),
+        { title: '正在启动游戏…', success: '游戏启动成功' }
+      );
+      window.setLaunchTarget(bound.id, bound.dir);
+      return true;
+    }
     let st = await state(srv);
     let inst = st.current;
     if (!inst || !st.upToDate) {
@@ -356,8 +530,8 @@
     return true;
   }
 
-  window.ServerBindings = { remembered, remember };
+  window.ServerBindings = { remembered, remember, forget };
   window.DomainPackJoin = {
-    prepareJoin, state, cachedState, installedFor, download, launchOnly, join,
+    prepareJoin, state, cachedState, installedFor, pickInstance, download, launchOnly, join,
   };
 })();

@@ -242,6 +242,7 @@ function normalizeMarker(raw) {
         version: Number(entry.version) || 0,
         policy: entry.policy === 'required' ? 'required' : 'optional',
         minJava: Number(entry.minJava) || 0,
+        origin: entry.origin === 'publish' ? 'publish' : 'install',
       });
     }
   }
@@ -255,6 +256,8 @@ function normalizeMarker(raw) {
       version: Number(marker.version) || 0,
       policy: marker.policy === 'required' ? 'required' : 'optional',
       minJava: Number(marker.minJava) || 0,
+      // 旧标记没有 origin：按已安装处理，避免老用户重新下载整包。
+      origin: marker.origin === 'publish' ? 'publish' : 'install',
     });
   }
   marker.packs = packs;
@@ -444,6 +447,7 @@ async function publish({
     version: Number(result.latestVersion) || 0,
     policy: payload.policy,
     minJava: payload.minJava,
+    origin: 'publish',
   });
   writeMarker(instanceDir, {
     domainId: domain.id,
@@ -624,6 +628,7 @@ async function installPack({ domainId, packId, serverId, mcDir, instanceId, onPr
     version: installedVersion,
     policy: pack.policy,
     minJava: Number(pack.minJava) || 0,
+    origin: 'install',
   });
   writeMarker(instanceDir, {
     domainId: domain.id,

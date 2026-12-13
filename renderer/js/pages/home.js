@@ -67,12 +67,33 @@
   }
   window.setLaunchTarget = setLaunchTarget;
 
-  function instanceLabel(select) {
+  function versionDisplay(select) {
     const list = window.Store.state.installed || [];
     const want = parseInstKey(select && select.value);
-    const cur = list.find((v) => v.id === want.id && (!want.dir || v.dir === want.dir));
-    if (!cur) return '（暂无实例）';
-    return cur.id + (cur.loader && cur.loader !== '原版' ? ' · ' + cur.loader : '');
+    const cur = list.find((v) => v.id === want.id && (!want.dir || v.dir === want.dir))
+      || list.find((v) => v.id === want.id);
+    if (!cur) return { label: '（暂无实例）', meta: '', full: '（暂无实例）' };
+    const label = cur.displayName || cur.id;
+    const metaBits = [];
+    if (cur.mcVersion && !label.includes(cur.mcVersion)) metaBits.push(cur.mcVersion);
+    if (cur.loader && cur.loader !== '原版' && !label.includes(cur.loader)) metaBits.push(cur.loader);
+    if (cur.dirName && cur.dirName !== '主目录' && !label.includes(cur.dirName)) metaBits.push(cur.dirName);
+    const meta = metaBits.join(' · ');
+    const full = label + (meta ? ' · ' + meta : '');
+    return { label, meta, full };
+  }
+
+  /** 只更新文字，不重建按钮，避免版本名过长时换行或把宽度撑开。 */
+  function paintVersionTrigger(select) {
+    const trigger = els.versionTrigger;
+    if (!trigger) return;
+    const info = versionDisplay(select);
+    const label = trigger.querySelector('.version-label');
+    const meta = trigger.querySelector('.version-meta');
+    if (label) label.textContent = info.label;
+    else trigger.textContent = info.label;
+    if (meta) meta.textContent = info.meta;
+    trigger.title = info.full;
   }
 
   /** 当前域下的可用账户判断：站点型域只认对应皮肤站账户。 */
@@ -104,7 +125,7 @@
             chosen = instKey(v);
             select.value = instKey(v);
             window.setLaunchTarget(v.id, v.dir);
-            if (els.versionTrigger) els.versionTrigger.textContent = instanceLabel(select);
+            paintVersionTrigger(select);
             draw();
           },
         },
@@ -127,7 +148,7 @@
         select.value = chosen;
         const pick = parseInstKey(chosen);
         window.setLaunchTarget(pick.id, pick.dir);
-        if (els.versionTrigger) els.versionTrigger.textContent = instanceLabel(select);
+        paintVersionTrigger(select);
         await doLaunch(els.launchBtn);
       },
     }, '启动游戏');
@@ -614,19 +635,30 @@
       body,
     );
     drawServers(body);
-    card.__refresh = () => drawServers(body);
-    if (!home._srvTimer) {
-      home._srvTimer = setInterval(() => {
-        if (window.Store.state.view !== 'home') return;
-        const b = document.querySelector('.server-card .card-body');
-        if (b) drawServers(b);
-      }, 60000);
-    }
+    // 手动刷新/重新进入首页时才强制探测；平时只显示上一次结果。
+    card.__refresh = () => refreshServerCard(true);
     return card;
   }
 
-  async function drawServers(body) {
+  const serverProbeState = { at: 0, busy: false };
+  /** 首页服务器卡统一入口：合并连续点击，避免多次点首页同时探测把界面拖死。 */
+  async function refreshServerCard(forcePing = false) {
+    const body = document.querySelector('.view[data-view="home"] .server-card .card-body')
+      || document.querySelector('.server-card .card-body');
     if (!body) return;
+    if (serverProbeState.busy) return;
+    if (forcePing && Date.now() - serverProbeState.at < 1200) return;
+    serverProbeState.busy = true;
+    try {
+      await drawServers(body, forcePing);
+    } finally {
+      serverProbeState.busy = false;
+    }
+  }
+
+  async function drawServers(body, forcePing = false) {
+    if (!body) return;
+    serverProbeState.at = Date.now();
     const domain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
     const managed = Boolean(domain && !domain.personal);
     let list = [];
@@ -646,6 +678,7 @@
       return;
     }
     const installed = window.Store.get('installed') || [];
+    const pingTasks = [];
     for (const srv of list) {
       const dot = h('span.srv-dot.loading');
       const players = h('span.srv-players', null, '探测中…');
@@ -653,7 +686,14 @@
       const downloadPack = srv.pack || null;
       const pack = downloadPack;
       const requiredPack = downloadPack && downloadPack.policy === 'required' ? downloadPack : null;
-      const boundLocal = srv.domain && !pack && window.ServerBindings ? window.ServerBindings.remembered(srv) : null;
+      // 必装包由启动器自动安装/更新，不允许再手动换实例；可选包和未绑定服务器才需要。
+      const canSwitchInstance = !pack || pack.policy !== 'required';
+      const boundLocal = canSwitchInstance && srv.domain && window.ServerBindings
+        ? window.ServerBindings.remembered(srv)
+        : null;
+      const boundText = boundLocal
+        ? ' · 手动实例「' + (boundLocal.displayName || boundLocal.id) + '」'
+        : '';
       const row = h('div.srv-row', null,
         dot,
         h('div.grow', { style: { minWidth: 0 } },
@@ -667,8 +707,8 @@
           h('div.faint.srv-bind', null,
             srv.domain
               ? (pack
-                ? '来自域 · ' + (pack.policy === 'required' ? '必装整合包' : '可选增强包')
-                : '来自域 · 未绑定整合包' + (boundLocal ? ' · 本地实例「' + (boundLocal.displayName || boundLocal.id) + '」' : ' · 进服时选择本地实例'))
+                ? '来自域 · ' + (pack.policy === 'required' ? '必装整合包' : '可选增强包') + boundText
+                : '来自域 · 未绑定整合包' + (boundLocal ? boundText : ' · 进服时选择本地实例'))
                 + ((srv.altHosts || []).length ? ' · 次 IP ' + srv.altHosts.length + ' 个' : '')
               : srv.instanceId
                 ? (installed.some((v) => v.id === srv.instanceId) ? '已安装「' + srv.instanceId + '」' : '绑定实例「' + srv.instanceId + '」（未安装）')
@@ -678,26 +718,41 @@
           h('button.btn.btn-ghost.btn-xs', { title: '复制服务器地址', onclick: async () => {
             try { await window.smcl.clipboardWrite(srv.host + ':' + srv.port); window.Toast.success('已复制 ' + srv.host + ':' + srv.port); } catch (e) { window.Toast.error(e.message); }
           } }, '⧉'),
+          canSwitchInstance ? h('button.btn.btn-ghost.btn-xs', {
+            title: boundLocal
+              ? '当前手动绑定「' + (boundLocal.displayName || boundLocal.id) + '」，点击切换'
+              : '切换这个服务器的进服实例',
+            onclick: async () => {
+              if (window.DomainPackJoin && window.DomainPackJoin.pickInstance) {
+                await window.DomainPackJoin.pickInstance(srv);
+              }
+            },
+          }, '换实例') : null,
           downloadPack ? (() => {
             const cached = window.DomainPackJoin.cachedState(srv);
             const btn = h('button.btn.btn-ghost.btn-xs', {
               title: '下载/启动整合包（不自动进服）',
               onclick: async () => {
                 btn.disabled = true;
-                const upToDate = btn.dataset.upToDate === '1';
-                if (upToDate) await window.DomainPackJoin.launchOnly(srv);
-                else await window.DomainPackJoin.download(srv);
-                btn.disabled = false;
+                try {
+                  if (btn.dataset.upToDate === '1') await window.DomainPackJoin.launchOnly(srv);
+                  else await window.DomainPackJoin.download(srv);
+                } catch {
+                  // 取消启动不是错误；finally 会恢复按钮。
+                } finally {
+                  btn.disabled = false;
+                }
               },
             }, cached ? (cached.upToDate ? '启动' : '下载') : '…');
             btn.disabled = !cached;
             if (cached) btn.dataset.upToDate = cached.upToDate ? '1' : '0';
-            window.DomainPackJoin.state(srv).then((st) => {
+            const sync = (st) => {
               btn.dataset.upToDate = st.upToDate ? '1' : '0';
               btn.textContent = st.upToDate ? '启动' : '下载';
               btn.title = st.upToDate ? '启动游戏（不自动进服）' : '下载/更新整合包';
               btn.disabled = false;
-            }).catch(() => { btn.disabled = false; });
+            };
+            window.DomainPackJoin.state(srv).then(sync).catch(() => { btn.disabled = false; });
             return btn;
           })() : null,
           h('button.btn.btn-primary.btn-xs.pressable', {
@@ -708,7 +763,7 @@
         ),
       );
       body.append(row);
-      window.smcl.serversPing(srv.host, srv.port).then((r) => {
+      pingTasks.push(window.smcl.serversPing(srv.host, srv.port, forcePing).then((r) => {
         if (!r || !r.online) {
           dot.className = 'srv-dot off';
           players.textContent = ' · 离线';
@@ -717,8 +772,9 @@
         dot.className = 'srv-dot on';
         players.textContent = ' · ' + ((r.players && r.players.online) || 0) + '/' + ((r.players && r.players.max) || 0) + ' 人在线';
         if (r.version && !srv.note) metaEl.append(' · ' + r.version);
-      }).catch(() => { dot.className = 'srv-dot off'; players.textContent = ' · 离线'; });
+      }).catch(() => { dot.className = 'srv-dot off'; players.textContent = ' · 离线'; }));
     }
+    await Promise.allSettled(pingTasks);
   }
 
   async function joinServer(srv) {
@@ -731,23 +787,14 @@
     if (srv.domain && window.DomainContext && window.DomainContext.freshServer) {
       try { srv = await window.DomainContext.freshServer(srv); } catch {}
     }
-    const pack = srv.pack && srv.pack.policy === 'required' ? srv.pack : null;
+    const pack = srv.pack || null;
     if (pack && window.DomainPackJoin) {
+      // 有整合包就统一走整合包流程：未安装时会先下载，手动换过本地实例时优先用本地绑定。
       try {
-        await window.DomainPackJoin.join(srv);
-        window.Store.set({ gameRunning: true });
+        const ok = await window.DomainPackJoin.join(srv);
+        if (ok) window.Store.set({ gameRunning: true });
       } catch {}
       return;
-    }
-    if (srv.pack && window.DomainPackJoin && window.DomainPackJoin.installedFor) {
-      try {
-        const optionalInst = await window.DomainPackJoin.installedFor(srv);
-        if (optionalInst) {
-          await window.DomainPackJoin.join(srv);
-          window.Store.set({ gameRunning: true });
-          return;
-        }
-      } catch {}
     }
     const installed = window.Store.get('installed') || [];
     let inst = installed.find((v) => v.id === srv.instanceId);
@@ -1111,10 +1158,19 @@
       onchange: () => { const p = parseInstKey(versionSelect.value); window.setLaunchTarget(p.id, p.dir); },
     });
     fillVersions(versionSelect);
+    const initialVersion = versionDisplay(versionSelect);
     const versionTrigger = h('button.btn.version-trigger', {
-      style: { width: '100%', maxWidth: '320px', justifyContent: 'space-between', height: '38px' },
+      title: initialVersion.full,
+      style: {
+        width: '100%', minWidth: 0, justifyContent: 'space-between', height: '38px',
+        whiteSpace: 'nowrap', overflow: 'hidden',
+      },
       onclick: () => openInstancePicker(versionTrigger, versionSelect),
-    }, instanceLabel(versionSelect));
+    },
+      h('span.version-label.ellipsis', null, initialVersion.label),
+      h('span.version-meta', null, initialVersion.meta),
+      h('span.version-caret', null, '▾'),
+    );
 
     const avatar = h('canvas.avatar-canvas', { width: 8, height: 8 });
     const domainAcc = domainAccount();
@@ -1141,33 +1197,54 @@
     });
 
     const mem = s.settings ? s.settings.memory : 4096;
-    const autoMem = s.settings ? s.settings.autoMemory !== false && s.settings.autoMemory === true : false;
-    const setSlider = (val, label) => {
-      memSlider.value = String(val);
-      memSlider.style.setProperty('--fill', ((val - memSlider.min) / (memSlider.max - memSlider.min)) * 100 + '%');
-      memValue.textContent = label || (val + ' MB');
+    const autoMem = Boolean(s.settings && s.settings.autoMemory);
+    let memInput = null;
+    const paintMemory = (val, label) => {
+      const n = Math.max(1024, Math.min(memCap(), Math.round(Number(val) || 1024)));
+      memSlider.value = String(n);
+      memSlider.style.setProperty('--fill', ((n - memSlider.min) / (memSlider.max - memSlider.min)) * 100 + '%');
+      if (memInput && document.activeElement !== memInput) memInput.value = String(n);
+      if (memInput) memInput.title = label || '手动输入内存（MB）';
+      return n;
+    };
+    const saveManualMemory = async (value) => {
+      const wasAuto = Boolean(window.Store.state.settings && window.Store.state.settings.autoMemory);
+      const n = Math.max(1024, Math.min(memCap(), Math.round(Number(value) || 1024)));
+      try {
+        const s2 = await window.smcl.save({ autoMemory: false, memory: n });
+        window.Store.set({ settings: s2 });
+        if (autoSwitch) autoSwitch.classList.remove('on');
+        const hint = document.querySelector('#memModeHint');
+        if (hint) hint.textContent = '手动指定';
+        if (wasAuto) window.Toast.info('已切回手动分配：' + n + ' MB');
+      } catch (e) { window.Toast.error(e.message); }
+      return n;
     };
     const memSlider = h('input.slider', {
       type: 'range', min: '1024', max: String(memCap()), step: '512', value: String(mem),
       oninput: () => {
         memSlider.style.setProperty('--fill', ((memSlider.value - memSlider.min) / (memSlider.max - memSlider.min)) * 100 + '%');
-        memValue.textContent = memSlider.value + ' MB';
+        if (memInput) memInput.value = memSlider.value;
+      },
+      onchange: () => { saveManualMemory(Number(memSlider.value)); },
+    });
+    memInput = h('input.input.mem-input', {
+      type: 'number', min: '1024', max: String(memCap()), step: '512', value: String(mem),
+      title: '手动输入内存（MB）',
+      oninput: () => {
+        const n = Number(memInput.value);
+        if (!Number.isFinite(n) || n < 1024 || n > memCap()) return;
+        memSlider.value = String(n);
+        memSlider.style.setProperty('--fill', ((n - memSlider.min) / (memSlider.max - memSlider.min)) * 100 + '%');
       },
       onchange: async () => {
-        // 手动拖动 = 切回自定义分配（自动开关随之关闭），PCL 同款交互
-        if (window.Store.state.settings && window.Store.state.settings.autoMemory) {
-          try {
-            const s2 = await window.smcl.save({ autoMemory: false, memory: Number(memSlider.value) });
-            window.Store.set({ settings: s2 });
-            if (autoSwitch) autoSwitch.classList.remove('on');
-            window.Toast.info('已切回手动分配：' + memSlider.value + ' MB（点开关恢复自动）');
-          } catch (e) { window.Toast.error(e.message); }
-        } else {
-          window.smcl.save({ memory: Number(memSlider.value) }).catch((e) => window.Toast.error(e.message));
-        }
+        const n = Math.max(1024, Math.min(memCap(), Math.round(Number(memInput.value) || 1024)));
+        memInput.value = String(n);
+        paintMemory(n);
+        await saveManualMemory(n);
       },
     });
-    const memValue = h('span.slider-value', null, mem + ' MB');
+    const setSlider = (val, label) => paintMemory(val, label);
     requestAnimationFrame(() => memSlider.style.setProperty('--fill', `${((memSlider.value - memSlider.min) / (memSlider.max - memSlider.min)) * 100}%`));
 
     // 账号变化 → 同步玩家卡片（登录/登出后）
@@ -1203,11 +1280,29 @@
     const autoSwitch = h('span.switch' + (autoMem ? '.on' : ''), {
       title: '按物理内存自动分配（35%，2048~8192 MB）',
       onclick: async () => {
-        const next = !autoMem;
+        // 只更新内存控件，不能重绘整个首页，否则会连带触发服务器刷新/页面闪烁。
+        const next = !autoSwitch.classList.contains('on');
+        const hint = document.querySelector('#memModeHint');
         try {
-          const s2 = await window.smcl.save({ autoMemory: next });
-          window.Store.set({ settings: s2 });
-          render(rootEl2 || document.querySelector('.view[data-view="home"]'));
+          if (next) {
+            let autoValue = Number(memInput.value) || mem;
+            try {
+              const v = await window.smcl.memoryAuto();
+              if (Number(v) > 0) autoValue = Number(v);
+            } catch {}
+            const s2 = await window.smcl.save({ autoMemory: true, memory: autoValue });
+            window.Store.set({ settings: s2 });
+            autoSwitch.classList.add('on');
+            if (hint) hint.textContent = '自动平衡 · 物理 35%';
+            setSlider(autoValue, autoValue + ' MB（自动）');
+          } else {
+            const manualValue = Number(memInput.value) || mem;
+            const s2 = await window.smcl.save({ autoMemory: false, memory: manualValue });
+            window.Store.set({ settings: s2 });
+            autoSwitch.classList.remove('on');
+            if (hint) hint.textContent = '手动指定';
+            setSlider(manualValue, manualValue + ' MB');
+          }
         } catch (e) { window.Toast.error(e.message); }
       },
     });
@@ -1281,7 +1376,7 @@
                 h('span.field-hint', { id: 'memUsageHint' }, `物理 ${fmtSize(physicalMemory())}`),
               ),
             ),
-            h('div.slider-wrap', null, memSlider, memValue),
+            h('div.slider-wrap', null, memSlider, memInput, h('span.mem-unit', null, 'MB')),
           ),
         ),
         runningRow,
@@ -1321,7 +1416,7 @@
         const r = await window.smcl.releaseNotes();
         if (!r || !r.ok) throw new Error('no notes');
         const shown = r.items.slice(0, 2).map((t) => (String(t).length > 48 ? String(t).slice(0, 48) + '…' : String(t)));
-        window.Dom.clear(bodyEl).append(
+        window.Dom.clear(bodyEl).append(...[
           h('div.banner.banner-info.announce-head', null, '✦',
             h('div.grow', null,
               h('div', { style: { fontWeight: '650' } }, 'v' + r.version + ' 更新'),
@@ -1333,7 +1428,7 @@
           r.items.length > shown.length
             ? h('button.announce-more', { onclick: () => openReleaseNotes(r) }, '查看全部 ' + r.items.length + ' 条更新 ›')
             : null,
-        );
+        ].filter(Boolean));
       } catch {
         window.Dom.clear(bodyEl).append(
           h('div.banner.banner-info', null, '✦', h('div.grow', null, '欢迎使用星启 STMCL')),
@@ -1361,7 +1456,7 @@
     const calCard = calendarCard();
     const recent = recentCard();
     const widgets = [
-      { id: 'launch', title: '启动', card: launchCard, refresh: () => { if (els.versionTrigger) els.versionTrigger.textContent = instanceLabel(els.versionSelect); } },
+      { id: 'launch', title: '启动', card: launchCard, refresh: () => paintVersionTrigger(els.versionSelect) },
       { id: 'recent', title: '从最近的项目开始', card: recent, refresh: () => recent.__refresh && recent.__refresh() },
       { id: 'servers', title: '服务器', card: srvCard, refresh: () => srvCard.__refresh && srvCard.__refresh() },
       { id: 'calendar', title: '日历', card: calCard, refresh: () => calCard.__refresh && calCard.__refresh() },
@@ -1387,8 +1482,7 @@
       home._subscribed = true;
       window.Store.on('installed', () => {
         if (home._recentRefresh) home._recentRefresh();
-        const b = document.querySelector('.server-card .card-body');
-        if (b && window.Store.state.view === 'home') drawServers(b);
+        if (window.Store.state.view === 'home') refreshServerCard(false);
       });
       // 游戏运行状态变化（含游戏自行退出）→ 同步启动按钮、运行行与最近项目
       window.Store.on('gameRunning', (running) => {
@@ -1397,6 +1491,9 @@
         if (!running) setTimeout(() => { if (home._recentRefresh) home._recentRefresh(); }, 1200);
       });
       window.Store.on('runningGames', () => { if (home._refreshRunningRow) home._refreshRunningRow(); });
+      window.addEventListener('swustmcl:servers-changed', () => {
+        if (window.Store.state.view === 'home') refreshServerCard(false);
+      });
     }
     // 内存实时模式：自动分配开启时，滑块每 2 秒跟随系统可用内存变化（PCL 同款）
     if (!home._memTimer) {
@@ -1610,10 +1707,18 @@
   const home = {
     render,
     onShow() {
-      if (els.versionSelect) { fillVersions(els.versionSelect); if (els.versionTrigger) els.versionTrigger.textContent = instanceLabel(els.versionSelect); }
+      if (els.versionSelect) { fillVersions(els.versionSelect); paintVersionTrigger(els.versionSelect); }
       if (els.banners) renderBanners(els.banners);
       if (home._refreshTiles) home._refreshTiles();
       drawAvatar(document.querySelector('.player-chip canvas'));
+    },
+    onEnter() {
+      // 真正从其它页面进入首页时才强制探测；窗口 focus/程序化 onShow 不触发。
+      refreshServerCard(true);
+    },
+    onReclick() {
+      // 已经在首页时重复点“首页”：同样强制探测，但由 refreshServerCard 合并连点。
+      refreshServerCard(true);
     },
   };
   window.Pages.home = home;

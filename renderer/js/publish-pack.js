@@ -7,6 +7,7 @@
   const { h, fmtSize } = window.Dom;
 
   const MIN_JAVA_OPTIONS = [0, 8, 11, 16, 17, 21, 25, 26];
+  let publishScanning = false;
 
   function fmtBytes(value) {
     return fmtSize(Number(value) || 0);
@@ -75,12 +76,53 @@
     if (!instance.isolated) {
       return window.Toast.warn('只允许发布版本隔离实例，请先在实例设置中开启版本隔离');
     }
+    if (publishScanning) return;
+    publishScanning = true;
+    // 扫描/哈希在后台进行；超过 150ms 就先给用户一个明确反馈，避免按钮像没响应。
+    let loading = null;
+    let scanDone = false;
+    let scanCanceled = false;
+    const loadingTimer = setTimeout(() => {
+      if (scanDone || scanCanceled) return;
+      loading = window.Modal.open({
+        title: '发布到域',
+        dismissible: false,
+        body: (el) => el.append(
+          h('div.row', { style: { gap: '12px', alignItems: 'center' } },
+            h('span.spinner', null),
+            h('div.grow', { style: { lineHeight: '1.7' } },
+              '正在扫描实例文件…',
+              h('div.faint', { style: { marginTop: '4px' } }, '正在计算文件哈希，实例较大时需要几秒钟。'),
+            ),
+          ),
+        ),
+        footer: [
+          h('button.btn', {
+            onclick: () => {
+              scanCanceled = true;
+              scanDone = true;
+              clearTimeout(loadingTimer);
+              if (loading) loading.close(false);
+            },
+          }, '取消'),
+        ],
+      });
+    }, 150);
     let scan;
     try {
       scan = await window.smcl.domainPackScan(instance.dir, instance.id);
     } catch (e) {
+      scanDone = true;
+      clearTimeout(loadingTimer);
+      publishScanning = false;
+      if (loading) loading.close(false);
       return window.Toast.error(String(e.message || e).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, ''));
     }
+    scanDone = true;
+    clearTimeout(loadingTimer);
+    publishScanning = false;
+    if (scanCanceled) return;
+    if (loading) loading.close(true);
     if (!(await ensureToken(domain))) return;
 
     const servers = ((domain.manifest && domain.manifest.servers) || []).filter((server) => server.visible !== false);

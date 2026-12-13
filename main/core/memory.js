@@ -26,24 +26,46 @@ Write-Output "$n $t"
 /**
  * 清理工作集。
  * @param {number} [timeoutMs] 默认 15s
+ * @param {AbortSignal} [signal] 启动被取消时立即结束 PowerShell
  * @returns {Promise<{ok:boolean, processes:number, total:number, error?:string}>}
  */
-function freeWorkingSets(timeoutMs = 15000) {
+function freeWorkingSets(timeoutMs = 15000, signal) {
   return new Promise((resolve) => {
-    execFile(
+    if (signal && signal.aborted) {
+      resolve({ ok: false, processes: 0, total: 0, error: '已取消' });
+      return;
+    }
+    let settled = false;
+    let onAbort = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (onAbort && signal) signal.removeEventListener('abort', onAbort);
+      resolve(result);
+    };
+    const child = execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', SCRIPT],
       { windowsHide: true, timeout: timeoutMs },
       (err, stdout) => {
+        if (settled) return;
         if (err) {
-          return resolve({ ok: false, processes: 0, total: 0, error: err.message });
+          finish({ ok: false, processes: 0, total: 0, error: err.message });
+          return;
         }
         const m = String(stdout).trim().match(/(\d+)\s+(\d+)/);
         const n = m ? parseInt(m[1], 10) : 0;
         const t = m ? parseInt(m[2], 10) : 0;
-        resolve({ ok: true, processes: Number.isFinite(n) ? n : 0, total: Number.isFinite(t) ? t : 0 });
+        finish({ ok: true, processes: Number.isFinite(n) ? n : 0, total: Number.isFinite(t) ? t : 0 });
       }
     );
+    if (signal) {
+      onAbort = () => {
+        try { child.kill(); } catch {}
+        finish({ ok: false, processes: 0, total: 0, error: '已取消' });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
 }
 

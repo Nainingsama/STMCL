@@ -36,6 +36,9 @@
     window.Store.on('installed', () => {
       if (rootEl && window.Store.state.view === 'servers') draw();
     });
+    window.addEventListener('swustmcl:servers-changed', () => {
+      if (rootEl && window.Store.state.view === 'servers') draw();
+    });
   }
 
   function render(root) {
@@ -154,11 +157,6 @@
     );
   }
 
-  function boundPack(srv) {
-    // 可选增强包不绑定服务器，只有必装整合包才显示下载/更新。
-    return srv && srv.pack && srv.pack.policy === 'required' ? srv.pack : null;
-  }
-
   function packActionButton(srv) {
     if (!srv.pack || !window.DomainPackJoin) return null;
     const cached = window.DomainPackJoin.cachedState(srv);
@@ -166,20 +164,38 @@
       title: '下载/启动整合包（不自动进服）',
       onclick: async () => {
         btn.disabled = true;
-        if (btn.dataset.upToDate === '1') await window.DomainPackJoin.launchOnly(srv);
-        else await window.DomainPackJoin.download(srv);
-        btn.disabled = false;
+        try {
+          if (btn.dataset.upToDate === '1') await window.DomainPackJoin.launchOnly(srv);
+          else await window.DomainPackJoin.download(srv);
+        } catch {
+          // 取消启动不是错误；finally 会恢复按钮。
+        } finally {
+          btn.disabled = false;
+        }
       },
     }, cached ? (cached.upToDate ? '启动' : '下载') : '…');
     btn.disabled = !cached;
     if (cached) btn.dataset.upToDate = cached.upToDate ? '1' : '0';
-    window.DomainPackJoin.state(srv).then((st) => {
+    const sync = (st) => {
       btn.dataset.upToDate = st.upToDate ? '1' : '0';
       btn.textContent = st.upToDate ? '启动' : '下载';
       btn.title = st.upToDate ? '启动游戏（不自动进服）' : '下载/更新整合包';
       btn.disabled = false;
-    }).catch(() => { btn.disabled = false; });
+    };
+    window.DomainPackJoin.state(srv).then(sync).catch(() => { btn.disabled = false; });
     return btn;
+  }
+
+  function bindActionButton(srv, size = 'btn-sm') {
+    if (!window.DomainPackJoin || !window.DomainPackJoin.pickInstance) return null;
+    if (srv.pack && srv.pack.policy === 'required') return null;
+    const bound = window.ServerBindings ? window.ServerBindings.remembered(srv) : null;
+    return h('button.btn.btn-ghost.' + size, {
+      title: bound
+        ? '当前手动绑定「' + (bound.displayName || bound.id) + '」，点击切换'
+        : '切换这个服务器的进服实例',
+      onclick: () => window.DomainPackJoin.pickInstance(srv),
+    }, '换实例');
   }
 
   function serverCard(srv) {
@@ -189,7 +205,13 @@
     const installed = window.Store.get('installed') || [];
     const boundOk = srv.instanceId && installed.some((v) => v.id === srv.instanceId);
     const pack = srv.pack || null;
-    const boundLocal = srv.domain && !pack && window.ServerBindings ? window.ServerBindings.remembered(srv) : null;
+    const canSwitchInstance = !pack || pack.policy !== 'required';
+    const boundLocal = canSwitchInstance && srv.domain && window.ServerBindings
+      ? window.ServerBindings.remembered(srv)
+      : null;
+    const boundText = boundLocal
+      ? ' · 手动实例「' + (boundLocal.displayName || boundLocal.id) + '」'
+      : '';
     const avatarEl = h('div.srv-avatar', null, (srv.name || '?').slice(0, 1));
     const card = h('div.card.srv-card', { dataset: { srvKey: srv.host + ':' + srv.port } },
       h('div.srv-head', null,
@@ -204,8 +226,8 @@
           h('div.faint', null,
             srv.domain
               ? (pack
-                ? '来自域 · ' + (pack.policy === 'required' ? '必装整合包' : '可选增强包')
-                : '来自域 · 未绑定整合包' + (boundLocal ? ' · 本地实例「' + (boundLocal.displayName || boundLocal.id) + '」' : ' · 进服时选择本地实例'))
+                ? '来自域 · ' + (pack.policy === 'required' ? '必装整合包' : '可选增强包') + boundText
+                : '来自域 · 未绑定整合包' + (boundLocal ? boundText : ' · 进服时选择本地实例'))
                 + ((srv.altHosts || []).length ? ' · 次 IP ' + srv.altHosts.length + ' 个' : '')
               : srv.instanceId ? (boundOk ? '绑定实例：' + srv.instanceId : '绑定实例未安装：' + srv.instanceId) : '未绑定整合包'),
         ),
@@ -217,6 +239,7 @@
       addrRow(srv),
       h('div.row', { style: { gap: '6px', marginTop: '8px' } },
         packActionButton(srv),
+        bindActionButton(srv),
         h('button.btn.btn-primary.btn-sm.srv-join.pressable', { style: { flex: '1' }, onclick: () => joinFlow(srv) }, ic('play', 14), '进服'),
       ),
     );
@@ -242,6 +265,7 @@
         onclick: async () => { try { await window.smcl.clipboardWrite(srv.host + ':' + srv.port); window.Toast.success('已复制地址'); } catch (e) { window.Toast.error(e.message); } },
       }, ic('copy', 14)),
       packActionButton(srv),
+      bindActionButton(srv, 'btn-xs'),
       h('button.btn.btn-primary.btn-xs.pressable', { onclick: () => joinFlow(srv) }, ic('play', 13), '进服'),
       srv.domain ? null : h('button.iconbtn', { title: '编辑 / 删除', onclick: () => editServerFlow(srv) }, ic('dots', 16)),
     );
@@ -332,19 +356,11 @@
     if (srv.domain && window.DomainContext && window.DomainContext.freshServer) {
       try { srv = await window.DomainContext.freshServer(srv); } catch {}
     }
-    const pack = boundPack(srv);
+    const pack = srv.pack || null;
     if (pack && window.DomainPackJoin) {
+      // 有整合包就统一走整合包流程：未安装时会先下载，手动换过本地实例时优先用本地绑定。
       window.DomainPackJoin.join(srv).catch(() => {});
       return;
-    }
-    if (srv.pack && window.DomainPackJoin && window.DomainPackJoin.installedFor) {
-      try {
-        const optionalInst = await window.DomainPackJoin.installedFor(srv);
-        if (optionalInst) {
-          window.DomainPackJoin.join(srv).catch(() => {});
-          return;
-        }
-      } catch {}
     }
     const installed = window.Store.get('installed') || [];
     let inst = installed.find((v) => v.id === srv.instanceId);
@@ -435,6 +451,9 @@
   window.Pages = window.Pages || {};
   window.Pages.servers = {
     render,
-    onShow() { ensureSub(); lastPing = {}; draw(); },
+    // 只有真正进入服务器页/再次点击导航时探测；焦点切换、程序化 onShow 不触发。
+    onShow() { ensureSub(); },
+    onEnter() { if (rootEl) { lastPing = {}; draw(true); } },
+    onReclick() { if (rootEl) { lastPing = {}; draw(true); } },
   };
 })();

@@ -20,6 +20,15 @@
     let canceled = false;
     let startedPid = 0;
     let cancelBtn = null;
+    let modalClosed = false;
+    let cancelResolve = null;
+    const canceledToken = {};
+    const cancelPromise = new Promise((resolve) => { cancelResolve = resolve; });
+    const closeModal = (ok) => {
+      if (modalClosed) return;
+      modalClosed = true;
+      modal.close(ok);
+    };
     const offStart = window.smcl.onGameStarted ? window.smcl.onGameStarted((p) => {
       if (!p || !p.pid) return;
       startedPid = p.pid;
@@ -30,8 +39,11 @@
         if (canceled) return;
         canceled = true;
         cancelBtn.disabled = true;
-        cancelBtn.textContent = '正在取消…';
-        detail.textContent = '正在取消启动，请稍候…';
+        cancelBtn.textContent = '已取消';
+        // 取消是本地状态：立即关窗，不能等后台下载/Java 检测/内存整理走完。
+        closeModal(false);
+        window.Toast.info('已取消启动');
+        cancelResolve(canceledToken);
         try { await window.smcl.cancelTask('launch'); } catch {}
         if (startedPid) { try { await window.smcl.kill(startedPid); } catch {} }
       },
@@ -51,23 +63,42 @@
       if (!p || !p.message) return;
       if (p.stage === 'preflight' || p.stage === 'meta' || p.stage === 'verify') detail.textContent = p.message;
     });
+    const taskPromise = Promise.resolve().then(task);
+    // 任务结束后再解除 game:started 监听：取消后延迟启动的进程仍要能立即杀掉。
+    taskPromise.then(() => offStart(), () => offStart());
     try {
-      const result = await task();
-      off(); offStart();
-      modal.close(true);
-      if (canceled) window.Toast.info('已取消启动');
-      else window.Toast.success(options.success || '游戏启动成功');
+      const result = await Promise.race([taskPromise, cancelPromise]);
+      if (result === canceledToken) {
+        off();
+        const error = new Error('已取消启动');
+        error.aborted = true;
+        error.__cancelHandled = true;
+        throw error;
+      }
+      off();
+      if (canceled) {
+        closeModal(false);
+        return result;
+      }
+      closeModal(true);
+      window.Toast.success(options.success || '游戏启动成功');
       return result;
     } catch (error) {
-      off(); offStart();
-      modal.close(false);
+      off();
+      if (error && error.__cancelHandled) throw error;
+      if (canceled) {
+        const canceledError = new Error('已取消启动');
+        canceledError.aborted = true;
+        throw canceledError;
+      }
+      closeModal(false);
       const msg = cleanError(error);
-      if (canceled || /取消/.test(msg)) window.Toast.info('已取消启动');
+      if (/取消/.test(msg)) window.Toast.info('已取消启动');
       else window.Toast.error(msg);
       // 域账号令牌失效时，进服失败后自动弹一次该域的皮肤站登录。
       try {
         const managed = window.DomainContext && window.DomainContext.managed && window.DomainContext.managed();
-        if (!canceled && managed && /登录已失效|重新登录|未登录|Invalid token|无效会话|认证失败/i.test(msg)) {
+        if (managed && /登录已失效|重新登录|未登录|Invalid token|无效会话|认证失败/i.test(msg)) {
           const now = Date.now();
           if (now - (window.__lastDomainLoginPrompt || 0) > 8000) {
             window.__lastDomainLoginPrompt = now;

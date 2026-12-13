@@ -356,9 +356,8 @@ body.theme-light .empty .empty-icon { opacity: 0.75; }
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgba(4, 6, 10, 0.55);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  /* 全屏毛玻璃在低端 GPU 上打开弹窗会卡 1~2 秒；改为纯色遮罩，弹窗本身保持不透明。 */
+  background: rgba(4, 6, 10, 0.72);
   animation: fadeIn 0.18s ease both;
 }
 .modal {

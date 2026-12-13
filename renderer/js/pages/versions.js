@@ -216,7 +216,7 @@
         saveHiddenSet(hidden);
       }
     }
-    let all = installedSorted();
+    let all = installedSorted().filter((v) => !v.__deleting);
     let hiddenBases = 0;
     if (!showBases) {
       hiddenBases = all.filter(isBaseVersion).length;
@@ -1190,11 +1190,17 @@
       danger: true,
     });
     if (!ok) return;
+    // 大实例移入回收站可能要几秒：先从列表隐藏并给出反馈，失败再恢复。
+    v.__deleting = true;
+    drawAll();
+    window.Toast.info('正在移入回收站…');
     try {
       await window.smcl.deleteVersion(v.id, v.dir);
       window.Toast.success('已移入回收站');
-      window.app.refreshInstalled();
+      window.app.refreshInstalled(true);
     } catch (e) {
+      v.__deleting = false;
+      drawAll();
       window.Toast.error(e.message.replace(/^Error: /, ''));
     }
   }

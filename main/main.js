@@ -224,11 +224,16 @@ const gameProcs = new Map(); // 多开：sessionId -> { id, dir, start, proc }
 let busy = { install: null, modpack: null, loader: null, content: null, update: null };
 const taskControllers = new Map(); // key -> AbortController
 function startTask(key) {
+  const previous = taskControllers.get(key);
+  if (previous) { try { previous.abort(); } catch {} }
   const ctl = new AbortController();
   taskControllers.set(key, ctl);
   return ctl;
 }
-function endTask(key) { taskControllers.delete(key); }
+function endTask(key, ctl) {
+  // 旧任务收尾时不能误删刚刚启动的新任务控制器。
+  if (!ctl || taskControllers.get(key) === ctl) taskControllers.delete(key);
+}
 ipcMain.handle('task:cancel', (_e, payload) => {
   const key = String((payload && payload.key) || '');
   const ctl = taskControllers.get(key);
@@ -1267,7 +1272,7 @@ ipcMain.handle('install:start', async (_e, payload) => {
     report({ stage: e && e.aborted ? 'cancelled' : 'failed', message: String((e && e.message) || e), percent: 100 });
     throw e;
   } finally {
-    endTask(key);
+    endTask(key, ctl);
   }
 });
 
@@ -1303,7 +1308,7 @@ ipcMain.handle('game:repair', async (_e, payload) => {
     report({ stage: e && e.aborted ? 'cancelled' : 'failed', message: String((e && e.message) || e), percent: 100 });
     throw e;
   } finally {
-    endTask(key);
+    endTask(key, ctl);
   }
 });
 
@@ -1351,7 +1356,7 @@ ipcMain.handle('game:launch', async (_e, payload) => {
   try {
     return await launchGame(payload, ctl.signal);
   } finally {
-    endTask('launch');
+    endTask('launch', ctl);
   }
 });
 
@@ -1436,6 +1441,7 @@ async function launchGame(payload, signal) {
       javaPath = picked.path;
     }
   }
+  if (signal && signal.aborted) throw abortedError();
 
   // Forge 客户端库补全：从服务端导出的整合包可能缺少安装器本地生成的三个库
   try {
@@ -1464,6 +1470,7 @@ async function launchGame(payload, signal) {
     if (e && e.aborted) throw new Error('已取消启动');
     throw new Error('Forge 客户端库补全失败：' + ((e && e.message) || e));
   }
+  if (signal && signal.aborted) throw abortedError();
 
   // 账号：正版续期 / 皮肤站注入
   let account = null;
@@ -1503,19 +1510,22 @@ async function launchGame(payload, signal) {
     };
   }
 
+  if (signal && signal.aborted) throw abortedError();
+
   // 内存：自动分配（物理内存 35%，2048~8192 取整）或用户设定
   const memoryMB = s.autoMemory ? core.memory.autoMemoryFromUsage() : s.memory;
-  // 启动前自动优化内存（整理工作集，失败不阻塞启动）
+  // 启动前自动优化内存（整理工作集，失败不阻塞启动；取消时立即结束 PowerShell）
   if (s.autoFreeMemory) {
     try {
       log.info('启动前内存优化：整理中…');
-      const fr = await core.memory.freeWorkingSets(12000);
+      const fr = await core.memory.freeWorkingSets(12000, signal);
       if (fr && fr.ok) log.info('启动前内存优化完成：整理 ' + fr.processes + ' / ' + (fr.total || fr.processes) + ' 个进程工作集');
       else log.warn('启动前内存优化未完成（' + ((fr && fr.error) || '超时') + '），继续启动');
     } catch (e) {
       log.warn('启动前内存优化失败：' + e.message + '，继续启动');
     }
   }
+  if (signal && signal.aborted) throw abortedError();
   const options = {
     sourceDir: dir,
     memory: memoryMB,
@@ -1662,7 +1672,7 @@ ipcMain.handle('loader:install', async (_e, payload) => {
     report({ stage: e && e.aborted ? 'cancelled' : 'failed', message: String((e && e.message) || e), percent: 100 });
     throw e;
   } finally {
-    endTask(key);
+    endTask(key, ctl);
   }
 });
 
@@ -1736,7 +1746,7 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
     throw e;
   } finally {
     busy.modpack = null;
-    endTask('modpack');
+    endTask('modpack', ctl);
   }
 });
 
@@ -1825,7 +1835,7 @@ ipcMain.handle('content:install', async (_e, payload) => {
     report({ stage: e && e.aborted ? 'cancelled' : 'failed', message: String((e && e.message) || e), percent: 100 });
     throw e;
   } finally {
-    endTask(key);
+    endTask(key, ctl);
   }
 });
 
@@ -2240,6 +2250,7 @@ ipcMain.handle('domainpacks:installed', () => {
         minJava: entry.minJava,
         policy: entry.policy || '',
         serverId: entry.serverId || '',
+        origin: entry.origin || 'install',
         active: marker.activePackId === entry.packId,
       });
     }
