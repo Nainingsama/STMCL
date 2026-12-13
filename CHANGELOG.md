@@ -3,6 +3,12 @@
 本项目所有值得记录的变更都会写在这里，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.2.34] - 2026-12-13
+
+### 修复
+- 1.2.33 清理时误删 `auth.sleep`，但 `module.exports` 仍导出该符号，导致启动器加载主进程时抛 `ReferenceError` 无法打开
+- 新增核心模块加载回归测试，逐个加载 `main/core` 并检查关键导出，避免同类问题再次漏过
+
 ## [1.2.33] - 2026-12-13
 
 ### 变更

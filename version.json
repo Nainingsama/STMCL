@@ -1,24 +1,24 @@
 {
-  "version": "1.2.33",
-  "notes": "1.2.33：清理重复代码，统一服务器操作、实例命名、目录统计与哈希/格式化工具；无功能变化。",
+  "version": "1.2.34",
+  "notes": "1.2.34：修复 1.2.33 因误删 auth.sleep 导致启动器无法打开的问题；新增核心模块加载回归测试。",
   "assets": [
     {
-      "name": "app-1.2.33.zip",
-      "size": 209332304,
-      "sha256": "81f5d0cbe770785af0fd2d6554c1d967eefffd42c2a20ed6616f3834bddfe421",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.33/app-1.2.33.zip"
+      "name": "app-1.2.34.zip",
+      "size": 209332488,
+      "sha256": "ef668a26f4172714d864fc986d44df8a99e07ff0d2e23e9dc1f8b9f569969ca1",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.34/app-1.2.34.zip"
     },
     {
-      "name": "STMCL-1.2.33-win-x64.zip",
-      "size": 124867301,
-      "sha256": "b3c1602a0b64d4896334a1df0d77786e7336aa045845182ee12babb60a1ee2a3",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.33/STMCL-1.2.33-win-x64.zip"
+      "name": "STMCL-1.2.34-win-x64.zip",
+      "size": 124867486,
+      "sha256": "7489e26e8840e4820bf8847e4c0a9b8884f7fdab4868103d883b7353cb3fe5a5",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.34/STMCL-1.2.34-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.33-Setup-x64.exe",
-      "size": 94429841,
-      "sha256": "610d86c0159bb7acd6d75a2cd1569ad27d4ee504ccec9c6f3316aa5fd54e83e9",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.33/STMCL-1.2.33-Setup-x64.exe"
+      "name": "STMCL-1.2.34-Setup-x64.exe",
+      "size": 94429874,
+      "sha256": "13dd846a8abdd87998453d1b51eb7b72fecbe52db86c564bd68d9b71f7db0868",
+      "url": "https://www.swustmc.com/launcher-updates/1.2.34/STMCL-1.2.34-Setup-x64.exe"
     }
   ]
 }

@@ -26,6 +26,8 @@ const XSTS_URL = 'https://xsts.auth.xboxlive.com/xsts/authorize';
 const MC_LOGIN_URL = 'https://api.minecraftservices.com/authentication/login_with_xbox';
 const MC_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function postJson(url, body) {
   const res = await fetch(url, {
     method: 'POST',
