@@ -10,6 +10,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const nbt = require('./nbt');
+const { dirSize } = require('./fsutil');
 
 const MAX_ICON_BYTES = 256 * 1024;
 
@@ -20,26 +21,6 @@ async function listDirs(p) {
   } catch {
     return [];
   }
-}
-
-/** 递归统计目录体积；await 让出事件循环，避免阻塞主进程 */
-async function dirSize(dir, depth = 0) {
-  if (depth > 6) return 0;
-  let total = 0;
-  let ents = [];
-  try {
-    ents = await fsp.readdir(dir, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const e of ents) {
-    const full = path.join(dir, e.name);
-    try {
-      if (e.isDirectory()) total += await dirSize(full, depth + 1);
-      else if (e.isFile()) total += (await fsp.stat(full)).size;
-    } catch {}
-  }
-  return total;
 }
 
 async function readIcon(saveDir) {
@@ -73,7 +54,7 @@ async function readSave(saveDir, ctx) {
     } catch {}
   }
 
-  const [icon, size] = await Promise.all([readIcon(saveDir), dirSize(saveDir)]);
+  const [icon, size] = await Promise.all([readIcon(saveDir), dirSize(saveDir, { maxDepth: 6, filesOnly: true })]);
   const folderName = path.basename(saveDir);
 
   return {
@@ -156,4 +137,4 @@ async function scan(dirs, onProgress) {
   return results;
 }
 
-module.exports = { scan, dirSize };
+module.exports = { scan };

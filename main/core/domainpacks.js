@@ -9,7 +9,6 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const crypto = require('crypto');
 
 const net = require('./net');
 const safe = require('./safe');
@@ -117,16 +116,6 @@ async function siteFetch(domain, pathname, { method = 'GET', token = '', body, t
   return data;
 }
 
-function sha256File(file) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(file);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('error', reject);
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
-}
-
 function loaderVersionOf(meta) {
   const names = ((meta && meta.libraries) || []).map((lib) => String((lib && lib.name) || ''));
   const pick = (prefix) => {
@@ -184,7 +173,7 @@ async function collectFiles(instanceDir, instanceId) {
       const index = cursor++;
       const item = files[index];
       if (!item) return;
-      out[index] = { path: item.path, hash: await sha256File(item.file), size: item.size, file: item.file };
+      out[index] = { path: item.path, hash: await net.sha256File(item.file), size: item.size, file: item.file };
     }
   });
   await Promise.all(workers);
@@ -360,7 +349,7 @@ async function publish({
       try { stat = fs.statSync(full); } catch { continue; }
       if (!stat.isFile() || stat.size > MAX_FILE) continue;
       if (publishFiles.some((file) => file.path === fileName)) continue;
-      publishFiles.push({ path: fileName, hash: await sha256File(full), size: stat.size, file: full });
+      publishFiles.push({ path: fileName, hash: await net.sha256File(full), size: stat.size, file: full });
     }
   }
   if (!publishFiles.length) throw new Error('请至少勾选一个要上传的文件或文件夹');
@@ -467,19 +456,6 @@ async function fetchPack(domain, { packId, serverId }) {
   return siteFetch(domain, `/pack?${query}`, { timeout: 120000 });
 }
 
-function uniqueInstanceId(mcDir, base) {
-  const root = path.join(mcDir, 'versions');
-  let name = String(base || 'DomainPack').replace(/[\\/:*?"<>|]/g, '-').replace(/^[.\s]+|[.\s]+$/g, '');
-  if (!name) name = 'DomainPack';
-  if (name.length > 60) name = name.slice(0, 60);
-  let candidate = name;
-  for (let i = 2; i < 500; i += 1) {
-    if (!fs.existsSync(path.join(root, candidate))) return candidate;
-    candidate = `${name}-${i}`;
-  }
-  return `${name}-${Date.now()}`;
-}
-
 const EAE17_JAR = 'mods/extendedae-1.20-1.4.17-forge.jar';
 const EAE_CONFIG = 'config/expatternprovider-common.toml';
 const EAE_COMPAT_MARK = 'swustmcl-compat: ExtendedAE 1.4.17';
@@ -549,7 +525,7 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
     let need = true;
     try {
       const stat = await fsp.stat(dest);
-      if (stat.size === size) need = (await sha256File(dest)) !== hash;
+      if (stat.size === size) need = (await net.sha256File(dest)) !== hash;
     } catch {
       need = true;
     }
@@ -588,7 +564,7 @@ async function installPack({ domainId, packId, serverId, mcDir, instanceId, onPr
   const pack = await fetchPack(domain, { packId, serverId });
   const targetMcDir = String(mcDir || '').trim() || settingsLib.ensureGameDir();
   const existingId = String(instanceId || '').trim();
-  const id = existingId || uniqueInstanceId(targetMcDir, pack.name);
+  const id = existingId || versions.uniqueInstanceId(targetMcDir, pack.name, { style: 'dash', sanitize: true, fallback: 'DomainPack' });
   safe.assertVersionId(id, '实例名');
   const instanceDir = safe.safeJoin(path.join(targetMcDir, 'versions'), id);
   const oldMarker = readMarker(instanceDir);

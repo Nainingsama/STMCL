@@ -4,7 +4,7 @@
  * 启动 / 打开目录 / 复制启动命令 / 修复依赖 / 删除 / 导入整合包入口。
  */
 (function () {
-  const { h, fmtSize } = window.Dom;
+  const { h, fmtSize, fmtDate, fmtDateTime } = window.Dom;
   const instPathOf = (v) => v.instDir || [v.dir, 'versions', v.id].join('\\');
   let rootEl = null;
   let searchEl = null;
@@ -725,12 +725,6 @@
   function buildWorldsPane(v) {
     const pane = h('div');
     pane.append(h('div.skeleton', { style: { height: '120px' } }));
-    const fmtTime = (ms) => {
-      if (!ms) return '未知';
-      const d = new Date(ms);
-      return d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0')
-        + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    };
     const savesDir = [instPathOf(v), 'saves'].join('\\');
     window.smcl.saves().then((all) => {
       const list = (Array.isArray(all) ? all : [])
@@ -751,7 +745,7 @@
           h('div.save-thumb', { style: { width: '44px', height: '44px', borderRadius: '8px', backgroundImage: s.icon ? 'url("' + s.icon + '")' : 'none', backgroundSize: 'cover', flex: 'none' } }),
           h('div.grow', { style: { minWidth: 0 } },
             h('div', { style: { fontWeight: '600', fontSize: '13px' } }, s.name + (s.hardcore ? ' 💀' : '')),
-            h('div.faint', null, (s.version || '?') + ' · ' + (s.gameType || '生存') + ' · 上次游玩 ' + fmtTime(s.lastPlayed)),
+            h('div.faint', null, (s.version || '?') + ' · ' + (s.gameType || '生存') + ' · 上次游玩 ' + fmtDateTime(s.lastPlayed)),
           ),
           h('button.btn.btn-ghost.btn-xs', { onclick: () => window.smcl.openPath(s.path).catch((e) => window.Toast.error(e.message)) }, svgIcon('folder', 15)),
           h('button.btn.btn-ghost.btn-xs.btn-danger', { title: '移入回收站', onclick: async () => {
@@ -771,10 +765,6 @@
     let view = localStorage.getItem(stKey) || (kind === 'screenshots' ? 'grid' : 'list');
     let sort = 'mtime-desc';
     let data = { items: [], folder: '' };
-    const fmtTime = (ms) => {
-      const d = new Date(ms);
-      return d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
-    };
     const bodyBox = h('div', { style: { marginTop: '8px' } });
     const pane = h('div');
     const viewSeg = h('div.seg', null,
@@ -823,7 +813,7 @@
       },
         thumb,
         h('div', { style: { fontSize: '12px', fontWeight: '600', marginTop: '6px', wordBreak: 'break-all' } }, it.name),
-        h('div.faint', { style: { fontSize: '11px' } }, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtTime(it.mtime)),
+        h('div.faint', { style: { fontSize: '11px' } }, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)),
         h('button.iconbtn', { title: '移到回收站', style: { position: 'absolute', right: '4px', top: '4px' }, onclick: (e) => { e.stopPropagation(); trash(it); } }, svgIcon('trash', 15)),
       );
     }
@@ -835,7 +825,7 @@
         h('span', { style: { display: 'inline-flex', flex: 'none' } }, svgIcon(kind === 'screenshots' ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 18)),
         h('div.grow', { style: { minWidth: 0 } },
           h('div', { style: { fontWeight: '600', fontSize: '13px', wordBreak: 'break-all' } }, it.name),
-          h('div.faint', null, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtTime(it.mtime)),
+          h('div.faint', null, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)),
         ),
         h('button.btn.btn-ghost.btn-xs', { onclick: (e) => { e.stopPropagation(); trash(it); } }, svgIcon('trash', 15)),
       );

@@ -9,6 +9,7 @@ const { fetchJson } = require('./net');
 const mirror = require('./mirror');
 const safe = require('./safe');
 const dirsLib = require('./dirs');
+const { dirSize } = require('./fsutil');
 
 let manifestCache = { time: 0, data: null };
 const TTL = 10 * 60 * 1000;
@@ -260,31 +261,6 @@ function listInstalled(gameDirs) {
   return out;
 }
 
-/**
- * 异步统计目录体积。
- * 关键：必须用 fs.promises 并逐项 await 让出事件循环 —— 同步递归遍历
- * 几万文件会把主进程堵死几十秒，期间所有 IPC（下拉/点击/列表）全部无响应。
- */
-async function dirSize(dir, depth = 0) {
-  if (depth > 4) return 0;
-  let total = 0;
-  let ents = [];
-  try {
-    ents = await fs.promises.readdir(dir, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const e of ents) {
-    const full = path.join(dir, e.name);
-    try {
-      if (e.isDirectory()) total += await dirSize(full, depth + 1);
-      else total += (await fs.promises.stat(full)).size;
-    } catch {}
-  }
-  return total;
-}
-
-/** 读取本地版本 JSON，沿 inheritsFrom 链合并 */
 /** 实例目录：常规 versions/<id>，也兼容第三方启动器的 profiles/<id> 布局 */
 function instanceDir(mcDir, id) {
   const normal = path.join(mcDir, 'versions', id);
@@ -356,4 +332,27 @@ function mergeVersion(parent, child) {
   return merged;
 }
 
-module.exports = { getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson, instanceDir, readJson, loaderOf, dirSize };
+/**
+ * 生成不冲突的实例名。
+ * style='dash' → 名称-2；style='space' → 名称 (2)。
+ * sanitize 仅域整合包使用：去掉文件名非法字符、首尾点/空格并限制 60 字符。
+ */
+function uniqueInstanceId(mcDir, base, options = {}) {
+  const { style = 'space', sanitize = false, fallback = 'Instance' } = options;
+  const root = path.join(mcDir, 'versions');
+  let name = String(base || fallback);
+  if (sanitize) {
+    name = name.replace(/[\\/:*?"<>|]/g, '-').replace(/^[.\s]+|[.\s]+$/g, '');
+    if (!name) name = fallback;
+    if (name.length > 60) name = name.slice(0, 60);
+  }
+  if (!name) name = fallback;
+  if (!fs.existsSync(path.join(root, name))) return name;
+  for (let i = 2; i < 500; i += 1) {
+    const candidate = style === 'dash' ? `${name}-${i}` : `${name} (${i})`;
+    if (!fs.existsSync(path.join(root, candidate))) return candidate;
+  }
+  return `${name}-${Date.now()}`;
+}
+
+module.exports = { getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson, instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId };

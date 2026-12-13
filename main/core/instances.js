@@ -9,12 +9,12 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
-const crypto = require('crypto');
 const AdmZip = require('adm-zip');
 
 const safe = require('./safe');
 const net = require('./net');
 const log = require('./log');
+const { sha1FileSync } = require('./fsutil');
 
 const MODRINTH = 'https://api.modrinth.com/v2';
 const SETTINGS_FILE = 'swustmcl-instance.json';
@@ -280,16 +280,12 @@ async function deleteMod(file) {
 }
 
 // ------------------------------------------------------------ Mod 更新（Modrinth 按 sha1 反查）
-function sha1Of(file) {
-  return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
-}
-
 /**
  * 查询单个 mod 的可用更新。
  * @returns {{known:boolean, current?:object, latest?:{versionNumber:string, url:string, filename:string, date:string}}}
  */
 async function checkModUpdate(file, gameVersion) {
-  const sha1 = sha1Of(file);
+  const sha1 = sha1FileSync(file);
   // 1) 按 sha1 反查当前版本
   const cur = await net.fetchJson(`${MODRINTH}/version_file/${sha1}?algorithm=sha1`, { timeout: 15000 }).catch(() => null);
   if (!cur || !cur.project_id) return { known: false };

@@ -84,23 +84,8 @@
       window.Toast.success('更新包校验完成，即将重启换装…');
     } catch (e) {
       updateJob.running = false;
-      const msg = String(e.message || e).replace(/^Error: /, '');
       if (updateJob.card) updateJob.card.remove();
-      const assetUrl = r.asset && r.asset.url;
-      const manual = Array.isArray(r.manual) ? r.manual : [];
-      const fallback = (manual.find((item) => item.kind === 'setup') || manual[0] || {}).url || assetUrl || r.htmlUrl;
-      window.Modal.confirm({
-        title: '更新包下载失败',
-        message: msg,
-        detail: '可以前往皮肤站手动下载安装包，下载完直接安装/覆盖即可。',
-        okText: '打开下载页',
-      }).then(async (ok) => {
-        if (!ok) return;
-        for (const u of [...manual.map((item) => item.url), assetUrl, r.htmlUrl, fallback].filter(Boolean)) {
-          try { await window.smcl.openUrl(u); return; } catch {}
-        }
-        window.Toast.error('无法打开浏览器，请手动访问 ' + (fallback || r.htmlUrl || '皮肤站'));
-      });
+      window.app.showUpdateFailure(r, e);
     }
   }
 

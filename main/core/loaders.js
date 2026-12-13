@@ -118,20 +118,6 @@ async function listLoaderVersions(loader, mc) {
   return result;
 }
 
-function _deadTail(loader) {
-    throw new Error(`不支持的加载器：${loader}`);
-}
-
-function uniqueInstanceId(mcDir, base) {
-    let id = base;
-    if (!fs.existsSync(path.join(mcDir, 'versions', id))) return id;
-    for (let i = 2; i < 500; i++) {
-      id = base + ' (' + i + ')';
-      if (!fs.existsSync(path.join(mcDir, 'versions', id))) return id;
-    }
-    return base + '-' + Date.now();
-  }
-
 /** Maven 坐标 → libraries/ 下的相对路径 */
 function mavenPathOf(name) {
   const [group, artifact, version, classifier] = String(name).split(':');
@@ -180,7 +166,7 @@ async function downloadProfileLibraries(profile, mcDir, report, from = 62, to = 
 async function installFromProfileJson(profileJson, instanceId, source, opts = {}) {
   const mcDir = ensureMcDir();
   // 整合包导入时目录可能已提前创建：exact 模式直接用传入的名字，不再自动加 (2)
-  if (!opts.exact) instanceId = uniqueInstanceId(mcDir, instanceId);
+  if (!opts.exact) instanceId = versionLib.uniqueInstanceId(mcDir, instanceId);
   safe.assertVersionId(instanceId);
   const dir = safe.safeJoin(path.join(mcDir, 'versions'), instanceId);
   await fsp.mkdir(dir, { recursive: true });
@@ -389,7 +375,7 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     const importing = fs.existsSync(path.join(targetDir, '.swustmcl-importing'));
     if (!opts.exact && !importing) {
       // 普通加载器安装：用户指定的实例名已存在时自动加序号，避免覆盖已有实例
-      instanceId = uniqueInstanceId(mcDir, instanceId);
+      instanceId = versionLib.uniqueInstanceId(mcDir, instanceId);
     }
     safe.assertVersionId(instanceId);
     const from = path.join(mcDir, 'versions', installedId);

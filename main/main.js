@@ -2042,7 +2042,7 @@ ipcMain.handle('avatar:get', async (_e, payload) => {
     }
   }
   const fallbackKey = entry && entry.type === 'authlib'
-    ? 'authlib-' + require('crypto').createHash('sha1').update(String(entry.uid || uuid || name)).digest('hex').slice(0, 16)
+    ? 'authlib-' + crypto.createHash('sha1').update(String(entry.uid || uuid || name)).digest('hex').slice(0, 16)
     : '';
   const r = await core.account.fetchSkinTexture(uuid, name, force, hintSkinUrl, {
     key: uuid || fallbackKey || (entry && entry.uid) || '',

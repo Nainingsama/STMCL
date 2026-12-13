@@ -269,10 +269,6 @@ async function check(opts = {}) {
   };
 }
 
-function isZip(file) {
-  return net.isZipFile(file);
-}
-
 /** 校验 zip 结构：必须包含主程序 exe 与 resources，防止残缺包覆盖安装 */
 function explain(zipPath) {
   let zip;
@@ -550,4 +546,4 @@ async function showChangelogIfUpdated(mainWindow, checkResult) {
   }
 }
 
-module.exports = { check, prepare, apply, cachedPrepared, install, compareVersion, selectNewestManifest, fetchPreferredManifest, sha256File: net.sha256File, isZip, explain, isAllowedUpdateUrl, UPDATE_BASE };
+module.exports = { check, prepare, apply, cachedPrepared, install, compareVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };

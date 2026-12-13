@@ -160,18 +160,6 @@ function inspect(file) {
   };
 }
 
-/** 目标实例名与现有实例同名时自动加序号：「Fabric 1.20.1」→「Fabric 1.20.1 (2)」 */
-function uniqueInstanceId(mcDir, base) {
-  let id = base;
-  const taken = () => fs.existsSync(path.join(mcDir, 'versions', id));
-  if (!taken()) return id;
-  for (let i = 2; i < 500; i++) {
-    id = `${base} (${i})`;
-    if (!taken()) return id;
-  }
-  return `${base}-${Date.now()}`;
-}
-
 /**
  * 导入整合包。返回 { id, warnings }。
  * @param {string} file zip 路径
@@ -201,7 +189,7 @@ async function importPack(file, info, hooks = {}) {
       }
     }
   } catch {}
-  if (!resuming) instanceId = uniqueInstanceId(mcDir, baseName);
+  if (!resuming) instanceId = versionLib.uniqueInstanceId(mcDir, baseName);
   safe.assertVersionId(instanceId);
   const instanceDir = safe.safeJoin(path.join(mcDir, 'versions'), instanceId);
   await fsp.mkdir(instanceDir, { recursive: true });
@@ -767,12 +755,4 @@ async function exportPack(mcDir, instanceId, destZip, onProgress, dirOverride, f
   return { file: destZip, count: total, bytes: plan.totalBytes };
 }
 
-function sha1Of(file) {
-  try {
-    return require('crypto').createHash('sha1').update(fs.readFileSync(file)).digest('hex');
-  } catch {
-    return '';
-  }
-}
-
-module.exports = { inspect, importPack, exportPlan, exportPack, uniqueInstanceId, parseExportConfig, includeMatches, excludeMatches, collectAllFiles, normExportPattern };
+module.exports = { inspect, importPack, exportPlan, exportPack, parseExportConfig };

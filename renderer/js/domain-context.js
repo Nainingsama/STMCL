@@ -4,7 +4,7 @@
  * 切换域会切换可见账号、首页与服务器页内容，并限制域内只能登录对应皮肤站。
  */
 (function () {
-  const { h } = window.Dom;
+  const { h, fmtSize } = window.Dom;
   let state = { activeId: 'personal', items: [] };
   let bound = false;
 
@@ -208,14 +208,6 @@
     } catch (e) { window.Toast.error(String((e && e.message) || e)); }
   }
 
-  function formatBytes(bytes) {
-    const value = Number(bytes) || 0;
-    if (value < 1024) return value + ' B';
-    if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB';
-    if (value < 1024 * 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + ' MB';
-    return (value / 1024 / 1024 / 1024).toFixed(2) + ' GB';
-  }
-
   function resourceLabel(type) {
     return { modpack: '整合包', resourcepack: '资源包', shaderpack: '光影', other: '资源' }[type] || type;
   }
@@ -232,7 +224,7 @@
         h('div.domain-res-icon', null, iconSvg(18)),
         h('div.grow', { style: { minWidth: 0 } },
           h('div.domain-res-name', null, resource.name),
-          h('div.faint', null, resourceLabel(resource.type) + (resource.version ? ' · ' + resource.version : '') + (resource.size ? ' · ' + formatBytes(resource.size) : '')),
+          h('div.faint', null, resourceLabel(resource.type) + (resource.version ? ' · ' + resource.version : '') + (resource.size ? ' · ' + fmtSize(resource.size) : '')),
           resource.description ? h('div.muted.ellipsis', { title: resource.description }, resource.description) : null,
         ),
         h('div.domain-res-actions', null,

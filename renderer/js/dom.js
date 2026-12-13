@@ -66,6 +66,19 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
+  const fmtDate = (ms) => {
+    const d = new Date(ms);
+    const pad = (x) => String(x).padStart(2, '0');
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  };
+
+  const fmtDateTime = (ms) => {
+    if (!ms) return '未知';
+    const d = new Date(ms);
+    const pad = (x) => String(x).padStart(2, '0');
+    return `${fmtDate(ms)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
   const fmtRelative = (ms) => {
     if (!ms) return '从未';
     const diff = Date.now() - ms;
@@ -118,5 +131,5 @@
     return el;
   }
 
-  window.Dom = { h, clear, fmtSize, fmtTime, fmtRelative, fmtNum, debounce, setProgress, icon };
+  window.Dom = { h, clear, fmtSize, fmtTime, fmtDate, fmtDateTime, fmtRelative, fmtNum, debounce, setProgress, icon };
 })();

@@ -9,10 +9,6 @@
   const MIN_JAVA_OPTIONS = [0, 8, 11, 16, 17, 21, 25, 26];
   let publishScanning = false;
 
-  function fmtBytes(value) {
-    return fmtSize(Number(value) || 0);
-  }
-
   function promptToken(domain) {
     return new Promise((resolve) => {
       let settled = false;
@@ -218,7 +214,7 @@
     const info = h('div.muted', { style: { lineHeight: '1.8' } },
       `实例：${scan.instance.name} · ${scan.instance.mcVersion || '未知版本'} · ${scan.instance.loader || '原版'}`,
       h('br'),
-      `文件：${scan.fileCount} 个 · ${fmtBytes(scan.totalSize)}`,
+      `文件：${scan.fileCount} 个 · ${fmtSize(scan.totalSize)}`,
       boundText ? h('span', null, h('br'), `已发布：${boundText}`) : null,
     );
     // 发布文件选择：按目录树勾选文件夹/文件；默认全选。
@@ -273,7 +269,7 @@
     );
     const pickerSummary = h('div.faint', { style: { marginTop: '6px' } });
     const syncSummary = () => {
-      pickerSummary.textContent = `已选 ${selected.size} / ${allPaths.length} 个文件 · ${fmtBytes(selectedSize())}`;
+      pickerSummary.textContent = `已选 ${selected.size} / ${allPaths.length} 个文件 · ${fmtSize(selectedSize())}`;
     };
     const renderTree = (node, host) => {
       for (const child of [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))) {
@@ -311,7 +307,7 @@
         },
           cb,
           h('span.ellipsis', { title: file.path, style: { flex: '1' } }, file.name),
-          h('span.faint', null, fmtBytes(fileSizes.get(file.path) || 0)),
+          h('span.faint', null, fmtSize(fileSizes.get(file.path) || 0)),
         );
         cb.addEventListener('change', () => {
           if (cb.checked) selected.add(file.path);

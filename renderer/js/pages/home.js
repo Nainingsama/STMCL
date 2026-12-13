@@ -299,23 +299,43 @@
     updateCanvasHeight(canvas);
   }
 
+  /** 给首页卡片补统一标题栏和刷新按钮；域布局与本地布局共用。 */
+  function prepareWidgetCard(w) {
+    const card = w.card;
+    card.classList.add('widget-card');
+    let head = card.querySelector('.card-head');
+    if (!head) {
+      head = h('div.card-head');
+      const body = card.querySelector('.card-body');
+      const innerTitle = body && body.querySelector(':scope > .section-title');
+      if (innerTitle) innerTitle.remove();
+      card.insertBefore(head, card.firstChild);
+      head.append(h('div.card-title', null, w.title));
+    }
+    head.classList.add('widget-head');
+    head.append(h('button.iconbtn', { title: '刷新', onclick: (e) => { e.stopPropagation(); if (w.refresh) w.refresh(); } }, '↻'));
+    return card;
+  }
+
+  /** 窗口尺寸变化后重算首页卡片位置；整个页面只绑定一次。 */
+  function bindHomeResize() {
+    if (home._resizeBound) return;
+    home._resizeBound = true;
+    let rt = null;
+    window.addEventListener('resize', () => {
+      if (rt) clearTimeout(rt);
+      rt = setTimeout(() => {
+        const c = document.querySelector('.home-canvas');
+        if (c) applyResponsiveLayout(c);
+      }, 160);
+    });
+  }
+
   function mountDomainWidgets(canvas, widgets, layout) {
     const holders = {};
     canvas.__domainLayout = layout;
     for (const w of widgets) {
-      const card = w.card;
-      card.classList.add('widget-card');
-      let head = card.querySelector('.card-head');
-      if (!head) {
-        head = h('div.card-head');
-        const body = card.querySelector('.card-body');
-        const innerTitle = body && body.querySelector(':scope > .section-title');
-        if (innerTitle) innerTitle.remove();
-        card.insertBefore(head, card.firstChild);
-        head.append(h('div.card-title', null, w.title));
-      }
-      head.classList.add('widget-head');
-      head.append(h('button.iconbtn', { title: '刷新', onclick: (e) => { e.stopPropagation(); if (w.refresh) w.refresh(); } }, '↻'));
+      const card = prepareWidgetCard(w);
       const holder = h('div.home-widget', { style: { display: 'none' } });
       holder.dataset.widget = w.id;
       holder.dataset.domainLocked = '1';
@@ -326,17 +346,7 @@
       holders[w.id] = holder;
     }
     applyDomainLayout(canvas, layout);
-    if (!home._resizeBound) {
-      home._resizeBound = true;
-      let rt = null;
-      window.addEventListener('resize', () => {
-        if (rt) clearTimeout(rt);
-        rt = setTimeout(() => {
-          const c = document.querySelector('.home-canvas');
-          if (c) applyResponsiveLayout(c);
-        }, 160);
-      });
-    }
+    bindHomeResize();
     return holders;
   }
 
@@ -374,19 +384,7 @@
         w: clampNum(d.w, W_MIN.w, mx.w),
         h: clampNum(d.h, W_MIN.h, mx.h),
       };
-      const card = w.card;
-      card.classList.add('widget-card');
-      let head = card.querySelector('.card-head');
-      if (!head) {
-        head = h('div.card-head');
-        const body = card.querySelector('.card-body');
-        const innerTitle = body && body.querySelector(':scope > .section-title');
-        if (innerTitle) innerTitle.remove();
-        card.insertBefore(head, card.firstChild);
-        head.append(h('div.card-title', null, w.title));
-      }
-      head.classList.add('widget-head');
-      head.append(h('button.iconbtn', { title: '刷新', onclick: (e) => { e.stopPropagation(); if (w.refresh) w.refresh(); } }, '↻'));
+      const card = prepareWidgetCard(w);
       const holder = h('div.home-widget', { style: { left: pos.x + 'px', top: pos.y + 'px', width: pos.w + 'px', height: pos.h + 'px' } });
       holder.dataset.widget = w.id;
       if (w.hidden) holder.style.display = 'none';
@@ -426,17 +424,7 @@
     } catch {}
 
     // 默认布局不写缓存：只有用户手动拖动/缩放时才保存，避免启动过程中的中间态被固化
-    if (!home._resizeBound) {
-      home._resizeBound = true;
-      let rt = null;
-      window.addEventListener('resize', () => {
-        if (rt) clearTimeout(rt);
-        rt = setTimeout(() => {
-          const c = document.querySelector('.home-canvas');
-          if (c) applyResponsiveLayout(c);
-        }, 160);
-      });
-    }
+    bindHomeResize();
     return holders;
   }
 
@@ -683,9 +671,8 @@
       const dot = h('span.srv-dot.loading');
       const players = h('span.srv-players', null, '探测中…');
       const metaEl = h('div.srv-meta', null, srv.host + ':' + srv.port, players, srv.note ? ' · ' + srv.note : '');
-      const downloadPack = srv.pack || null;
-      const pack = downloadPack;
-      const requiredPack = downloadPack && downloadPack.policy === 'required' ? downloadPack : null;
+      const pack = srv.pack || null;
+      const requiredPack = pack && pack.policy === 'required' ? pack : null;
       // 必装包由启动器自动安装/更新，不允许再手动换实例；可选包和未绑定服务器才需要。
       const canSwitchInstance = !pack || pack.policy !== 'required';
       const boundLocal = canSwitchInstance && srv.domain && window.ServerBindings
@@ -728,33 +715,7 @@
               }
             },
           }, '换实例') : null,
-          downloadPack ? (() => {
-            const cached = window.DomainPackJoin.cachedState(srv);
-            const btn = h('button.btn.btn-ghost.btn-xs', {
-              title: '下载/启动整合包（不自动进服）',
-              onclick: async () => {
-                btn.disabled = true;
-                try {
-                  if (btn.dataset.upToDate === '1') await window.DomainPackJoin.launchOnly(srv);
-                  else await window.DomainPackJoin.download(srv);
-                } catch {
-                  // 取消启动不是错误；finally 会恢复按钮。
-                } finally {
-                  btn.disabled = false;
-                }
-              },
-            }, cached ? (cached.upToDate ? '启动' : '下载') : '…');
-            btn.disabled = !cached;
-            if (cached) btn.dataset.upToDate = cached.upToDate ? '1' : '0';
-            const sync = (st) => {
-              btn.dataset.upToDate = st.upToDate ? '1' : '0';
-              btn.textContent = st.upToDate ? '启动' : '下载';
-              btn.title = st.upToDate ? '启动游戏（不自动进服）' : '下载/更新整合包';
-              btn.disabled = false;
-            };
-            window.DomainPackJoin.state(srv).then(sync).catch(() => { btn.disabled = false; });
-            return btn;
-          })() : null,
+          window.ServerActions.packButton(srv, 'btn-xs'),
           h('button.btn.btn-primary.btn-xs.pressable', {
             title: requiredPack ? '启动并进入服务器' : '进入服务器',
             onclick: () => joinServer(srv),
@@ -800,7 +761,7 @@
     let inst = installed.find((v) => v.id === srv.instanceId);
     if (!inst && window.ServerBindings) inst = window.ServerBindings.remembered(srv);
     if (!inst) {
-      const picked = await pickInstanceForServer(srv, installed);
+      const picked = await window.ServerActions.pickInstance(srv, installed, { title: '加入 ' + srv.name });
       if (!picked) return;
       inst = picked;
     }
@@ -813,66 +774,6 @@
       window.setLaunchTarget(inst.id, inst.dir);
       window.Store.set({ gameRunning: true });
     } catch {}
-  }
-
-  function pickInstanceForServer(srv, installed) {
-    return new Promise((resolve) => {
-      if (!installed.length) {
-        window.Toast.warn('还没有安装实例，请先到「下载游戏」安装');
-        return resolve(null);
-      }
-      const serverVer = String(srv.mcVersion || srv.version || '');
-      // 与服务器版本一致的实例排前面，避免默认选中错误的客户端
-      const ordered = installed.slice().sort((a, b) => {
-        const am = serverVer && String(a.mcVersion || '') === serverVer ? 0 : 1;
-        const bm = serverVer && String(b.mcVersion || '') === serverVer ? 0 : 1;
-        if (am !== bm) return am - bm;
-        return String(a.displayName || a.id).localeCompare(String(b.displayName || b.id), 'zh-CN');
-      });
-      const remembered = window.ServerBindings ? window.ServerBindings.remembered(srv) : null;
-      const firstCompatible = ordered.find((v) => !serverVer || String(v.mcVersion || '') === serverVer);
-      const selectedKey = remembered ? instKey(remembered) : (firstCompatible ? instKey(firstCompatible) : instKey(ordered[0]));
-      const sel = h('select.select', { style: { width: '100%' } },
-        ...ordered.map((v) => {
-          const mismatch = Boolean(serverVer && String(v.mcVersion || '') !== serverVer);
-          return h('option', { value: instKey(v), selected: instKey(v) === selectedKey },
-            (v.displayName || v.id)
-            + (v.mcVersion ? ' · ' + v.mcVersion : '')
-            + (v.dirName ? ' · ' + v.dirName : '')
-            + (mismatch ? '（与服务器 ' + serverVer + ' 不一致）' : ''));
-        }));
-      const warning = srv.domain && !srv.pack
-        ? h('div', {
-          style: {
-            marginBottom: '10px', padding: '8px 10px', borderRadius: '8px',
-            background: 'rgba(240, 160, 32, 0.12)', color: '#f0b04a',
-            lineHeight: '1.65', fontSize: '12.5px',
-          },
-        }, `该服务器未绑定整合包，启动器无法自动准备对应客户端。${serverVer ? `服务器版本为 ${serverVer}，` : ''}请选择版本和模组都匹配的本地实例，否则可能崩溃或无法进服。`)
-        : null;
-      const m = window.Modal.open({
-        title: '加入 ' + srv.name,
-        body: (el) => el.append(
-          warning || h('div', { style: { height: '2px' } }),
-          h('div.muted', { style: { marginBottom: '10px' } },
-            srv.domain
-              ? '选择用于加入 ' + srv.host + ':' + srv.port + ' 的本地实例（会记住你的选择）：'
-              : '选择用于加入 ' + srv.host + ':' + srv.port + ' 的实例（同时保存为该服务器的默认实例）：'),
-          sel,
-        ),
-        footer: [
-          h('button.btn', { onclick: () => m.close(null) }, '取消'),
-          h('button.btn.btn-primary', { onclick: async () => {
-            const inst = ordered.find((v) => instKey(v) === sel.value);
-            if (inst && !srv.domain) {
-              try { await window.smcl.serversSave(Object.assign({}, srv, { instanceId: inst.id })); } catch {}
-            }
-            m.close(inst || null);
-          } }, '启动并记住'),
-        ],
-      });
-      m.then((r) => resolve(r || null));
-    });
   }
 
   function openAddServer() {
