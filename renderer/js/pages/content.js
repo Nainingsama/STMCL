@@ -580,7 +580,8 @@
     const modal = window.Modal.open({ title: hit.title, size: 'lg' });
     const body = modal.bodyEl;
     body.append(h('div.skeleton', { style: { height: '160px' } }));
-    const VERSION_PAGE = 200;
+    const VERSION_PAGE = 50;
+    const LOAD_PAGE = 200;
     let list = [];
     try {
       // 先取一批版本，旧版本按需继续加载
@@ -749,7 +750,7 @@
       draw();
       try {
         const more = await window.smcl.contentVersions({
-          source, projectId: hit.id, type: state.type, offset: loadedCount, limit: VERSION_PAGE,
+          source, projectId: hit.id, type: state.type, offset: loadedCount, limit: LOAD_PAGE,
         });
         const seen = new Set(versions.map((v) => v.id));
         for (const v of more || []) {
@@ -759,7 +760,7 @@
           }
         }
         loadedCount += (more || []).length;
-        hasMore = (more || []).length >= VERSION_PAGE;
+        hasMore = (more || []).length >= LOAD_PAGE;
         mcVersions = collectMcVersions();
       } catch (e) {
         window.Toast.error(String((e && e.message) || e));
