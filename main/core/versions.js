@@ -129,11 +129,118 @@ function countEntries(dir) {
   }
 }
 
+function isDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 美西螈（YMCL）布局：实例在 resources/profiles/<实例名>，
+ * 版本 JSON / 库 / 资源在共享的 resources/meta 下。
+ * 也兼容直接把 profiles 目录添加为游戏目录的情况。
+ */
+function ymclLayout(gameDir) {
+  const root = String(gameDir || '');
+  if (!root) return null;
+  const candidates = [];
+  if (path.basename(root).toLowerCase() === 'profiles') {
+    candidates.push({ profiles: root, resource: path.join(path.dirname(root), 'meta') });
+  }
+  candidates.push(
+    { profiles: path.join(root, 'profiles'), resource: path.join(root, 'meta') },
+    { profiles: path.join(root, 'resources', 'profiles'), resource: path.join(root, 'resources', 'meta') },
+  );
+  for (const item of candidates) {
+    if (isDirectory(item.profiles) && isDirectory(path.join(item.resource, 'versions'))) return item;
+  }
+  return null;
+}
+
+/** 实际存放 libraries/asset/versions 的目录；普通 .minecraft 就是自身 */
+function resourceDirOf(gameDir) {
+  const layout = ymclLayout(gameDir);
+  return layout ? layout.resource : String(gameDir || '');
+}
+
+/** log4j 配置位置：YMCL 单独放在 meta/log_configs，普通布局在 assets/log_configs */
+function logConfigDirOf(gameDir) {
+  const layout = ymclLayout(gameDir);
+  return layout ? path.join(layout.resource, 'log_configs') : path.join(String(gameDir || ''), 'assets', 'log_configs');
+}
+
+function ymclVersionId(cfg, resourceDir) {
+  const content = (cfg && cfg.content_set) || {};
+  const gv = String(content.game_version || '').trim();
+  const loader = String(content.loader || '').toLowerCase();
+  const lv = String(content.loader_version || '').trim();
+  if (!gv) return '';
+  const ids = [];
+  if (loader && loader !== 'vanilla' && lv) ids.push(`${gv}-${lv}`, `${gv}-${loader}-${lv}`);
+  ids.push(gv);
+  for (const id of [...new Set(ids)]) {
+    if (fs.existsSync(path.join(resourceDir, 'versions', id, `${id}.json`))) return id;
+  }
+  // YMCL 目录名变化时按 JSON 里的游戏版本兜底匹配
+  try {
+    for (const ent of fs.readdirSync(path.join(resourceDir, 'versions'), { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const json = readJson(path.join(resourceDir, 'versions', ent.name, `${ent.name}.json`));
+      if (!json) continue;
+      const shown = String(json.clientVersion || json.id || '');
+      if (shown !== gv && !shown.startsWith(gv + '-')) continue;
+      if (!lv || String(json.id || '').includes(lv)) return ent.name;
+    }
+  } catch {}
+  return '';
+}
+
+/** 解析一个 YMCL 实例：优先实例自带的版本 JSON，否则按 axolotl_config 映射到共享 meta */
+function ymclProfile(gameDir, id) {
+  const layout = ymclLayout(gameDir);
+  if (!layout) return null;
+  const profileDir = path.join(layout.profiles, id);
+  if (!isDirectory(profileDir)) return null;
+  const rawCfg = readJson(path.join(profileDir, 'axolotl_config.json'));
+  const cfg = rawCfg && typeof rawCfg === 'object' ? rawCfg : {};
+  const localPath = path.join(profileDir, `${id}.json`);
+  let json = readJson(localPath);
+  let jsonPath = localPath;
+  let versionId = json && json.id ? String(json.id) : id;
+  if (!json) {
+    versionId = ymclVersionId(cfg, layout.resource);
+    if (!versionId) return null;
+    jsonPath = path.join(layout.resource, 'versions', versionId, `${versionId}.json`);
+    json = readJson(jsonPath);
+  }
+  if (!json) return null;
+  const gameVersion = String((cfg.content_set && cfg.content_set.game_version) || '').trim();
+  if (!json.clientVersion && gameVersion) json.clientVersion = gameVersion;
+  return { layout, profileDir, cfg, json, jsonPath, versionId };
+}
+
+function clientJarPath(mcDir, id, meta) {
+  const inst = instanceDir(mcDir, id);
+  const own = path.join(inst, `${id}.jar`);
+  if (fs.existsSync(own)) return own;
+  const layout = ymclLayout(mcDir);
+  if (layout) {
+    const versionId = String((meta && meta.id) || id);
+    return path.join(layout.resource, 'versions', versionId, `${versionId}.jar`);
+  }
+  return own;
+}
+
 /**
  * 推断实例对应的原版版本。优先级：
  * --fml.mcVersion → 加载器主库坐标 → 实例名里的版本号（Fabric 靠这个）
  */
 function guessMcVersion(id, json) {
+  // 发布到域的整合包会在 version.json 写入 clientVersion（如 26.3），优先使用它。
+  const clientVersion = String((json && json.clientVersion) || '').trim();
+  if (/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/.test(clientVersion)) return clientVersion;
   const args = (json && json.arguments && json.arguments.game) || [];
   for (let i = 0; i < args.length - 1; i++) {
     if (args[i] === '--fml.mcVersion' && typeof args[i + 1] === 'string' && /^[\d.]{2,10}$/.test(args[i + 1])) {
@@ -191,12 +298,15 @@ function listInstalled(gameDirs) {
   const seen = new Set();
 
   for (const d of dirs) {
-    // 常规 .minecraft/versions；美西螈等启动器直接把每个实例放在 profiles/ 下
-    let root = path.join(d.path, 'versions');
-    try {
-      if (!fs.statSync(root).isDirectory()) root = d.path;
-    } catch {
-      root = d.path;
+    // 常规 .minecraft/versions；美西螈（YMCL）的实例在 profiles/，共享库在 meta/
+    const layout = ymclLayout(d.path);
+    let root = layout ? layout.profiles : path.join(d.path, 'versions');
+    if (!layout) {
+      try {
+        if (!fs.statSync(root).isDirectory()) root = d.path;
+      } catch {
+        root = d.path;
+      }
     }
     let entries = [];
     try {
@@ -206,14 +316,27 @@ function listInstalled(gameDirs) {
     }
 
     for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
       const id = ent.name;
-      const instDir = path.join(root, id);
-      if (fs.existsSync(path.join(instDir, '.swustmcl-importing'))) continue; // 未完成导入，续传中
-      const jsonPath = path.join(instDir, `${id}.json`);
-      if (!fs.existsSync(jsonPath)) continue;
-      const json = readJson(jsonPath);
-      if (!json) continue;
+      let instDir;
+      let jsonPath;
+      let json;
+      let ymcl = null;
+      if (layout) {
+        ymcl = ymclProfile(d.path, id);
+        if (!ymcl) continue;
+        instDir = ymcl.profileDir;
+        jsonPath = ymcl.jsonPath;
+        json = ymcl.json;
+      } else {
+        instDir = path.join(root, id);
+        if (fs.existsSync(path.join(instDir, '.swustmcl-importing'))) continue; // 未完成导入，续传中
+        jsonPath = path.join(instDir, `${id}.json`);
+        if (!fs.existsSync(jsonPath)) continue;
+        json = readJson(jsonPath);
+        if (!json) continue;
+      }
+      if (fs.existsSync(path.join(instDir, '.swustmcl-importing'))) continue;
 
       const key = `${d.path}|${id}`;
       if (seen.has(key)) continue;
@@ -227,6 +350,8 @@ function listInstalled(gameDirs) {
       let meta = {};
       try { meta = JSON.parse(fs.readFileSync(path.join(instDir, 'swustmcl-instance.json'), 'utf8')) || {}; } catch {}
 
+      const content = (ymcl && ymcl.cfg && ymcl.cfg.content_set) || {};
+      const ymclGameVersion = String(content.game_version || '').trim();
       out.push({
         id,
         dir: d.path,
@@ -236,13 +361,17 @@ function listInstalled(gameDirs) {
         type: json.type || 'release',
         mainClass: json.mainClass || '',
         javaMajor: (json.javaVersion && json.javaVersion.majorVersion) || 8,
-        mcVersion: guessMcVersion(id, json) || guessMcVersion(json.inheritsFrom, null) || pclMcVersion(instDir),
+        mcVersion: (layout && ymclGameVersion)
+          || guessMcVersion(id, json)
+          || guessMcVersion(json.inheritsFrom, null)
+          || pclMcVersion(instDir),
         inheritsFrom: json.inheritsFrom || '',
-        loader: loaderOf(id, json),
-        hasJar: fs.existsSync(path.join(instDir, `${id}.jar`)),
-        isolated: dirsLib.isIsolatedInstance(instDir),
-        displayName: meta.displayName || '',
+        loader: layout ? loaderOf(ymcl.versionId, json) : loaderOf(id, json),
+        hasJar: fs.existsSync(clientJarPath(d.path, id, json)),
+        isolated: layout ? true : dirsLib.isIsolatedInstance(instDir),
+        displayName: meta.displayName || (layout && String(ymcl.cfg.name || '')) || '',
         mergedFrom: meta.mergedFrom || '',
+        versionId: layout ? ymcl.versionId : '',
         mods: countEntries(path.join(instDir, 'mods')),
         size: null, // 体积由后台异步补齐
         updatedAt,
@@ -263,6 +392,14 @@ function listInstalled(gameDirs) {
 
 /** 实例目录：常规 versions/<id>，也兼容第三方启动器的 profiles/<id> 布局 */
 function instanceDir(mcDir, id) {
+  const layout = ymclLayout(mcDir);
+  if (layout) {
+    const profile = path.join(layout.profiles, id);
+    if (isDirectory(profile)) return profile;
+    const shared = path.join(layout.resource, 'versions', id);
+    if (isDirectory(shared)) return shared;
+    return profile;
+  }
   const normal = path.join(mcDir, 'versions', id);
   try {
     if (fs.existsSync(path.join(normal, id + '.json'))) return normal;
@@ -279,11 +416,27 @@ function loadVersionJson(mcDir, id, depth = 0) {
   safe.assertVersionId(id);
   const inst = instanceDir(mcDir, id);
   const file = safe.safeJoin(inst, `${id}.json`);
-  const json = readJson(file);
+  let json = readJson(file);
+  let effectiveId = id;
+  if (!json) {
+    const ymcl = ymclProfile(mcDir, id);
+    if (ymcl) {
+      json = ymcl.json;
+      effectiveId = ymcl.versionId;
+    } else {
+      // 继承链里的父版本（例如 YMCL 的共享 meta/versions/<id>）没有对应 profile
+      const layout = ymclLayout(mcDir);
+      if (layout) {
+        const shared = path.join(layout.resource, 'versions', id, `${id}.json`);
+        json = readJson(shared);
+        if (json) effectiveId = id;
+      }
+    }
+  }
   if (!json) throw new Error(`未找到版本 ${id} 的 JSON（${inst}），可能尚未安装或目录不正确`);
-  if (!json.inheritsFrom) return { ...json, id };
+  if (!json.inheritsFrom) return { ...json, id: effectiveId };
   const parent = loadVersionJson(mcDir, json.inheritsFrom, depth + 1);
-  return mergeVersion(parent, { ...json, id });
+  return mergeVersion(parent, { ...json, id: effectiveId });
 }
 
 /**
@@ -355,4 +508,8 @@ function uniqueInstanceId(mcDir, base, options = {}) {
   return `${name}-${Date.now()}`;
 }
 
-module.exports = { getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson, instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId };
+module.exports = {
+  getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson,
+  instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId,
+  ymclLayout, resourceDirOf, logConfigDirOf, clientJarPath,
+};

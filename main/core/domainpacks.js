@@ -44,6 +44,18 @@ const SKIP_FILES = new Set([
   'swustmcl-instance.json', MARKER,
 ]);
 
+// MineKUmusic 会把网易云/QQ 音乐的登录凭据写进实例目录；这类文件绝不能进入整合包。
+// 除已知文件名外，再按关键词拦截未来可能新增的 cookie/session/token 文件。
+const PRIVATE_PACK_PATTERNS = [
+  /^config\/dangomusic\/(?:qq_session\.json|netease_cookie\.txt)$/i,
+  /^config\/dangomusic\/[^/]*(?:cookie|session|token|account|login)[^/]*\.(?:json|txt|properties|ya?ml)$/i,
+];
+
+function isPrivatePackFile(rel) {
+  const value = String(rel || '').replace(/\\/g, '/');
+  return PRIVATE_PACK_PATTERNS.some((pattern) => pattern.test(value));
+}
+
 function domainById(id) {
   if (!id) return domains.active();
   return domains.find(String(id));
@@ -151,6 +163,7 @@ async function collectFiles(instanceDir, instanceId) {
       }
       if (!entry.isFile()) continue;
       if (SKIP_FILES.has(entry.name)
+        || isPrivatePackFile(rel)
         || /\.(log(\.\d+)?|lck|tmp)$/i.test(entry.name)
         || /^(hs_err_pid|replay_pid)/i.test(entry.name)) continue;
       if (!relBase && (entry.name === `${instanceId}.json` || entry.name === `${instanceId}.jar`)) continue;
@@ -184,7 +197,7 @@ async function collectFiles(instanceDir, instanceId) {
 async function scanInstance(dir, instanceId) {
   const mcDir = String(dir || '');
   const id = safe.assertVersionId(String(instanceId || ''), '实例名');
-  const instanceDir = safe.safeJoin(path.join(mcDir, 'versions'), id);
+  const instanceDir = versions.instanceDir(mcDir, id);
   if (!fs.existsSync(instanceDir)) throw new Error('实例目录不存在');
   if (!dirs.isIsolatedInstance(instanceDir)) {
     throw new Error('只允许发布版本隔离实例：请先在实例设置中开启版本隔离，或复制为隔离实例');
@@ -337,7 +350,7 @@ async function publish({
   const scan = await scanInstance(dir, instanceId);
   const hasSelection = Array.isArray(selectedFiles);
   const selected = hasSelection ? new Set(selectedFiles.map((item) => String(item))) : null;
-  const instanceDir = safe.safeJoin(path.join(dir, 'versions'), instanceId);
+  const instanceDir = versions.instanceDir(dir, instanceId);
   const publishFiles = hasSelection
     ? scan.files.filter((file) => selected.has(file.path))
     : scan.files;

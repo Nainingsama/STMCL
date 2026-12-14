@@ -19,7 +19,7 @@ const APPDATA = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
 
 const LAUNCHER_EXES = [
   'Plain Craft Launcher 2.exe', 'Plain Craft Launcher.exe',
-  'PCL2.exe', 'PCL.exe', 'HMCL.exe', 'BakaXL.exe',
+  'PCL2.exe', 'PCL.exe', 'HMCL.exe', 'BakaXL.exe', 'YMCL.exe',
 ];
 
 function norm(p) {
@@ -72,7 +72,7 @@ function shortcutPaths() {
       continue;
     }
     for (const e of ents) {
-      if (e.isFile() && e.name.toLowerCase().endsWith('.lnk') && /craft|pcl|hmcl|bakaxl|minecraft/i.test(e.name)) {
+      if (e.isFile() && e.name.toLowerCase().endsWith('.lnk') && /craft|pcl|hmcl|bakaxl|ymcl|美西螈|minecraft/i.test(e.name)) {
         out.push(path.join(dir, e.name));
       }
     }
@@ -145,7 +145,10 @@ function findLauncherRoots(force = false) {
   for (const exe of exes) {
     const dir = path.dirname(exe);
     const lower = path.basename(exe).toLowerCase();
-    const kind = lower.includes('hmcl') ? 'HMCL' : lower.includes('bakaxl') ? 'BakaXL' : 'PCL';
+    const kind = lower.includes('hmcl') ? 'HMCL'
+      : lower.includes('bakaxl') ? 'BakaXL'
+        : lower.includes('ymcl') ? 'Axolotl'
+          : 'PCL';
     roots.push({ dir, kind });
   }
   rootsCache = roots;
@@ -156,6 +159,7 @@ function findLauncherRoots(force = false) {
 /** 综合当前设置，得出用于扫描的全部游戏目录 */
 function all(settings) {
   const list = [];
+  const extraNorm = new Set((settings.extraDirs || []).map(norm));
   const push = (p, kind, name) => {
     if (!p) return;
     const key = norm(p);
@@ -168,6 +172,13 @@ function all(settings) {
   push(path.join(APPDATA, '.minecraft'), 'official', '官方启动器');
 
   for (const root of findLauncherRoots()) {
+    if (root.kind === 'Axolotl') {
+      const profiles = path.join(root.dir, 'resources', 'profiles');
+      if (isDir(profiles) && !extraNorm.has(norm(profiles))) {
+        push(profiles, 'Axolotl', '美西螈启动器');
+        continue;
+      }
+    }
     let mc = path.join(root.dir, '.minecraft');
     if (!isDir(mc)) mc = path.join(root.dir, 'minecraft');
     push(mc, root.kind, root.kind);

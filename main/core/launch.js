@@ -47,11 +47,11 @@ function offlineUuid(name) {
 
 /** 客户端 jar 可能落在父版本目录（整合包实例 → 加载器 → 原版） */
 function resolveClientJar(mcDir, id, meta) {
-  const own = path.join(versionLib.instanceDir(mcDir, id), `${id}.jar`);
+  const own = versionLib.clientJarPath(mcDir, id, meta);
   if (fs.existsSync(own)) return own;
   let cur = meta && meta.inheritsFrom;
   for (let i = 0; cur && i < 5; i++) {
-    const jar = path.join(versionLib.instanceDir(mcDir, cur), `${cur}.jar`);
+    const jar = versionLib.clientJarPath(mcDir, cur, null);
     if (fs.existsSync(jar)) return jar;
     let next = null;
     try {
@@ -154,10 +154,10 @@ function extractNatives(nativeJars, nativesDir) {
   }
 }
 
-function findLoggingConfig(mcDir, meta) {
+function findLoggingConfig(gameDir, meta) {
   const id = meta.logging && meta.logging.client && meta.logging.client.file && meta.logging.client.file.id;
   if (!id) return null;
-  const p = path.join(mcDir, 'assets', 'log_configs', id);
+  const p = path.join(versionLib.logConfigDirOf(gameDir), id);
   return fs.existsSync(p) ? p : null;
 }
 
@@ -179,6 +179,7 @@ function build(id, options = {}) {
   safe.assertVersionId(id);
   const settings = settingsLib.all();
   const mcDir = options.sourceDir || settings.mcDir;
+  const resourceDir = versionLib.resourceDirOf(mcDir);
   const meta = versionLib.loadVersionJson(mcDir, id);
   // 旧版导入合并 bug：实例 JSON 没有继承链也丢了原版 classpath/游戏参数，直接启动会 CNFE
   if (!meta.inheritsFrom && !meta.minecraftArguments) {
@@ -209,11 +210,11 @@ function build(id, options = {}) {
     else if (instCfg.isolate === false) isolated = false;
     else if (settings.isolateByDefault) isolated = true;
   }
-  const gameDir = isolated ? instanceDir : mcDir;
+  const gameDir = (versionLib.ymclLayout(mcDir) || isolated) ? instanceDir : mcDir;
   const nativesDir = resolveNativesDir(instanceDir);
 
   const clientJar = resolveClientJar(mcDir, id, meta);
-  const { classpath: libs, nativeJars } = libraryEntries(meta, mcDir);
+  const { classpath: libs, nativeJars } = libraryEntries(meta, resourceDir);
   const classpath = [clientJar, ...libs].join(path.delimiter);
   extractNatives(nativeJars, nativesDir);
 
@@ -240,15 +241,15 @@ function build(id, options = {}) {
 
   const assetsName = (meta.assetIndex && meta.assetIndex.id) || meta.assets || 'legacy';
   const legacyAssetsRoot = assetsName === 'pre-1.6'
-    ? path.join(mcDir, 'resources')
-    : path.join(mcDir, 'assets', 'virtual', assetsName);
+    ? path.join(resourceDir, 'resources')
+    : path.join(resourceDir, 'assets', 'virtual', assetsName);
 
   const authlibMode = acc && acc.mode === 'authlib' && options.authlibJar;
   const replacements = {
     '${auth_player_name}': acc ? acc.name : playerName,
     '${version_name}': id,
     '${game_directory}': gameDir,
-    '${assets_root}': path.join(mcDir, 'assets'),
+    '${assets_root}': path.join(resourceDir, 'assets'),
     '${game_assets}': legacyAssetsRoot,
     '${assets_index_name}': assetsName,
     '${auth_uuid}': acc ? acc.uuid : offlineUuid(playerName),
@@ -259,7 +260,7 @@ function build(id, options = {}) {
     '${user_type}': acc ? (authlibMode ? 'mojang' : 'msa') : 'mojang',
     '${version_type}': meta.type || 'release',
     '${natives_directory}': nativesDir,
-    '${library_directory}': path.join(mcDir, 'libraries'),
+    '${library_directory}': path.join(resourceDir, 'libraries'),
     '${classpath_separator}': path.delimiter,
     '${classpath}': classpath,
     '${launcher_name}': 'SWUSTMCL',

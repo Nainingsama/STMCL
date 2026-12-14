@@ -1,24 +1,24 @@
 {
-  "version": "0.1.5",
-  "notes": "0.1.5：版本分组默认只显示最新 5 个，组内加载更多旧版本；游戏版本标签预加载，点击 1.14 等旧版本按需拉取。",
+  "version": "0.1.6",
+  "notes": "0.1.6：美西螈（YMCL）实例识别与启动支持；发布整合包可后台运行并自动关闭；自动排除 MineKUmusic 个人音乐登录凭据。",
   "assets": [
     {
-      "name": "app-0.1.5.zip",
-      "size": 209341625,
-      "sha256": "9d365eae5f68a79055b3ae894803e281e49648370afed2580d124f973236826e",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.5/app-0.1.5.zip"
+      "name": "app-0.1.6.zip",
+      "size": 209345820,
+      "sha256": "139d34140fe826fcf5b8455bbf36e25edf04080826186bd0ad3daa7c422aa6cb",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.6/app-0.1.6.zip"
     },
     {
-      "name": "STMCL-0.1.5-win-x64.zip",
-      "size": 124876638,
-      "sha256": "3e753767946d3992d07aabce17c1b85d33971b98a2dd36ba1a2ac31a2a8e9500",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.5/STMCL-0.1.5-win-x64.zip"
+      "name": "STMCL-0.1.6-win-x64.zip",
+      "size": 124880846,
+      "sha256": "797c0ce2b147fe1e9739127d8ac71d1ba170aefde211aef4d1986b32b084fa0d",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.6/STMCL-0.1.6-win-x64.zip"
     },
     {
-      "name": "STMCL-0.1.5-Setup-x64.exe",
-      "size": 94435522,
-      "sha256": "d59abf7ab0f139589980c0bd003b807947589912d8b54a86b61e4d9bc6b9fc01",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.5/STMCL-0.1.5-Setup-x64.exe"
+      "name": "STMCL-0.1.6-Setup-x64.exe",
+      "size": 94554293,
+      "sha256": "10a5ffd296b85d1e4fea1d7f3bf23c13c6369750feb5614a718e4ca2859d71e5",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.6/STMCL-0.1.6-Setup-x64.exe"
     }
   ]
 }

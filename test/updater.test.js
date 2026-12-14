@@ -44,6 +44,11 @@ const AdmZip = require('adm-zip');
     assert.equal(updater.compareVersion('1.2.3', '1.2.2'), 1);
     assert.equal(updater.compareVersion('1.2.3', '1.2.3'), 0);
     assert.equal(updater.compareVersion('1.2.3', '1.3.0'), -1);
+    // 旧 1.x 属于测试阶段；0.x 测试版优先；0.1.0 之后发布的 1.x 才是正式版阶段。
+    assert.equal(updater.isNewerVersion('0.1.0', '1.2.38'), true);
+    assert.equal(updater.isNewerVersion('1.2.38', '0.1.0', '2026-12-14T01:00:00Z'), false);
+    assert.equal(updater.isNewerVersion('1.0.0', '0.1.0', '2026-12-14T03:00:00Z'), true);
+    assert.equal(updater.isNewerVersion('1.2.38', '1.2.37'), true);
   });
 
   await test('测试版通道取 beta/stable 中较新版本', async () => {

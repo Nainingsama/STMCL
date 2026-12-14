@@ -550,7 +550,7 @@ async function planInstall(payload) {
     throw new Error('实例「' + instance + '」的版本 JSON 缺失（已查找：' + tried.join('、') + '），请先在「版本管理」体检补全，或确认该实例目录');
   }
 
-  const instDir = safe.safeJoin(path.join(mcDir, 'versions'), instance);
+  const instDir = versionLib.instanceDir(mcDir, instance);
   const targetDir = kind.dir ? path.join(instDir, kind.dir) : instDir;
 
   const installed = new Set();

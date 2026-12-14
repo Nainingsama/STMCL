@@ -348,6 +348,7 @@
         h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: selectNone }, '全不选'),
         h('span.faint', { style: { marginLeft: '6px' } }, '取消勾选的文件不会上传，也不会出现在新版本清单里。'),
       ),
+      h('div.faint', { style: { marginTop: '4px' } }, 'MineKUmusic 的个人登录凭据（qq_session.json / netease_cookie.txt）会自动排除，不会上传。'),
       treeBox,
       pickerSummary,
     );
@@ -368,25 +369,69 @@
 
     let modal = null;
     let finished = false;
+    let publishing = false;
+    let modalClosed = false;
+    let card = null;
+    let cardText = null;
+    let cardBar = null;
+    let cardPct = null;
+    let lastProgress = null;
     const okBtn = h('button.btn.btn-primary.pressable', { onclick: () => submit() }, '开始发布');
-    const unsub = window.smcl.onDomainPackProgress((p) => {
-      if (!p) return;
+    const cancelBtn = h('button.btn', { onclick: () => modal.close(false) }, '取消');
+
+    const percentOf = (p) => {
+      if (!p) return 0;
+      if (p.stage === 'upload' && p.total) return Math.min(100, Math.round(((p.uploaded || 0) / p.total) * 100));
+      if (p.stage === 'files' && p.total) return Math.min(100, Math.round(((p.done || 0) / p.total) * 100));
+      return Math.max(0, Math.min(100, Number(p.percent) || 0));
+    };
+
+    const applyProgress = (p) => {
+      if (p) lastProgress = p;
+      if (!lastProgress) return;
+      const pct = percentOf(lastProgress);
+      const message = lastProgress.message || '处理中…';
       progressWrap.style.display = 'block';
-      if (p.stage === 'diff') {
-        progressText.textContent = p.message || '清单比对完成';
-      } else if (p.stage === 'upload') {
-        progressText.textContent = p.message || '上传中…';
-        if (p.total) progressBar.style.width = Math.min(100, Math.round(((p.uploaded || 0) / p.total) * 100)) + '%';
-        else progressBar.style.width = '50%';
-      } else if (p.stage === 'base') {
-        progressText.textContent = p.message || '准备基础版本…';
-        progressBar.style.width = Math.max(2, Number(p.percent) || 2) + '%';
-      } else if (p.stage === 'files') {
-        progressText.textContent = p.message || '同步文件…';
-        if (p.total) progressBar.style.width = Math.min(100, Math.round(((p.done || 0) / p.total) * 100)) + '%';
-      } else if (p.message) {
-        progressText.textContent = p.message;
+      progressBar.style.width = pct + '%';
+      progressText.textContent = message;
+      if (card) {
+        cardBar.style.width = pct + '%';
+        cardPct.textContent = Math.round(pct) + '%';
+        cardText.textContent = message;
       }
+    };
+
+    const ensurePublishCard = () => {
+      if (card) return card;
+      cardText = h('div.faint', { style: { minHeight: '22px', lineHeight: '1.7' } }, '准备发布…');
+      cardBar = h('div.progress-bar', { style: { width: '0%' } });
+      cardPct = h('span.pack-task-pct', null, '0%');
+      const close = h('button.iconbtn', {
+        title: '收起（后台继续发布）',
+        onclick: (e) => {
+          e.stopPropagation();
+          if (card) card.remove();
+          card = null;
+        },
+      }, '×');
+      card = h('div.task-card.pack-task-card', null,
+        h('div.row', { style: { gap: '6px' } },
+          h('div.task-title.grow', null, h('span.task-ico', null, '⬆'), '发布整合包', cardPct),
+          close,
+        ),
+        h('div.pack-task-body', null,
+          cardText,
+          h('div.progress', { style: { marginTop: '10px' } }, cardBar),
+        ),
+      );
+      document.body.append(card);
+      applyProgress();
+      return card;
+    };
+
+    const unsub = window.smcl.onDomainPackProgress((p) => {
+      if (!p || p.task !== 'publish') return;
+      applyProgress(p);
     });
 
     async function submit() {
@@ -394,6 +439,9 @@
       if (!servers.length) return window.Toast.warn('当前域还没有服务器，请先在域管理添加服务器');
       if (!serverSel.value) return window.Toast.warn('请选择绑定服务器');
       if (!selected.size) return window.Toast.warn('请至少勾选一个要上传的文件或文件夹');
+      publishing = true;
+      cancelBtn.textContent = '后台运行';
+      cancelBtn.title = '关闭窗口，发布继续在后台进行';
       okBtn.disabled = true;
       okBtn.textContent = '发布中…';
       errorBox.style.display = 'none';
@@ -417,23 +465,48 @@
           includeSettings: includeSettings.checked,
         });
         finished = true;
-        progressBar.style.width = '100%';
+        publishing = false;
         const diff = result.diff || {};
-        progressText.textContent = `发布成功：v${result.pack && result.pack.latestVersion ? result.pack.latestVersion : ''} · 新增 ${diff.added || 0} / 修改 ${diff.modified || 0} / 移动 ${diff.moved || 0} / 删除 ${diff.deleted || 0}`;
+        const summary = `发布成功：v${result.pack && result.pack.latestVersion ? result.pack.latestVersion : ''} · 新增 ${diff.added || 0} / 修改 ${diff.modified || 0} / 移动 ${diff.moved || 0} / 删除 ${diff.deleted || 0}`;
+        progressBar.style.width = '100%';
+        progressText.textContent = summary;
+        if (card) {
+          cardBar.style.width = '100%';
+          cardPct.textContent = '100%';
+          cardText.textContent = summary;
+          setTimeout(() => {
+            if (card) { card.remove(); card = null; }
+          }, 2200);
+        }
         okBtn.textContent = '完成';
         okBtn.disabled = false;
         window.Toast.success('整合包已发布');
+        unsub();
+        // 发布完成自动关闭弹窗；如果用户已经转入后台，就只更新后台任务卡。
+        if (!modalClosed) modal.close(true);
         try {
           await window.smcl.domainsRefresh(domain.id);
           if (window.DomainContext && window.DomainContext.reloadState) await window.DomainContext.reloadState();
         } catch {}
         window.app.reloadView();
       } catch (e) {
+        publishing = false;
         okBtn.disabled = false;
         okBtn.textContent = '开始发布';
+        cancelBtn.textContent = '取消';
+        cancelBtn.title = '';
         const message = String(e.message || e).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '').replace(/^Error:\s*/, '');
         errorBox.textContent = message;
         errorBox.style.display = 'block';
+        if (card) {
+          card.classList.add('fail');
+          cardPct.textContent = '失败';
+          cardText.textContent = message;
+        }
+        if (modalClosed) {
+          window.Toast.error(message);
+          unsub();
+        }
       }
     }
 
@@ -455,13 +528,19 @@
         progressWrap,
         errorBox,
       ),
-      footer: [
-        h('button.btn', { onclick: () => modal.close(false) }, '取消'),
-        okBtn,
-      ],
+      footer: [cancelBtn, okBtn],
     });
     applySelectedServer();
-    modal.then(() => { unsub(); if (!finished) okBtn.textContent = '开始发布'; });
+    modal.then(() => {
+      modalClosed = true;
+      if (publishing) {
+        ensurePublishCard();
+        window.Toast.info('已转入后台发布，完成后会提示');
+      } else {
+        unsub();
+      }
+      if (!finished) okBtn.textContent = '开始发布';
+    });
   }
 
   window.PublishPack = { open: openPublish };

@@ -295,7 +295,13 @@
           ),
         ),
         footer: [
-          h('button.btn.btn-ghost', { onclick: () => window.smcl.win.minimize() }, '最小化'),
+          h('button.btn.btn-ghost', {
+            title: '隐藏更新窗口，在后台继续下载',
+            onclick: () => {
+              modalRef.close(false);
+              window.Toast.info('已转入后台下载');
+            },
+          }, '后台下载'),
           h('button.btn.btn-danger.pressable', {
             onclick: async (e) => {
               e.currentTarget.disabled = true;
@@ -321,10 +327,12 @@
       let downloadBtn = null;
       let laterBtn = null;
       let cancelBtn = null;
+      let backgroundBtn = null;
       let downloadStarted = false;
       const showCancelOnly = () => {
         if (laterBtn) laterBtn.style.display = 'none';
         if (downloadBtn) downloadBtn.style.display = 'none';
+        if (backgroundBtn) backgroundBtn.style.display = '';
         if (cancelBtn) cancelBtn.style.display = '';
       };
       modalRef = window.Modal.open({
@@ -349,7 +357,14 @@
           el.append(...nodes.filter(Boolean));
         },
         footer: [
-          h('button.btn.btn-ghost', { onclick: () => window.smcl.win.minimize() }, '最小化'),
+          backgroundBtn = h('button.btn.btn-ghost', {
+            style: { display: downloading ? '' : 'none' },
+            title: '隐藏更新窗口，在后台继续下载',
+            onclick: () => {
+              modalRef.close(false);
+              window.Toast.info('已转入后台下载');
+            },
+          }, '后台下载'),
           laterBtn = h('button.btn.pressable', {
             style: { display: downloading ? 'none' : '' },
             onclick: () => modalRef.close(false),

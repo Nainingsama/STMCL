@@ -11,6 +11,7 @@ const { nativeImage } = require('electron');
 
 const safe = require('./safe');
 const dirs = require('./dirs');
+const versionLib = require('./versions');
 
 const KINDS = {
   resourcepacks: { folder: 'resourcepacks', exts: ['.zip'] },
@@ -19,13 +20,8 @@ const KINDS = {
 };
 
 function gameDirOf(dir, id) {
-  let inst = safe.safeJoin(path.join(dir, 'versions'), id);
-  try {
-    if (!fs.existsSync(path.join(inst, id + '.json'))) {
-      const direct = safe.safeJoin(dir, id);
-      if (fs.existsSync(path.join(direct, id + '.json'))) inst = direct;
-    }
-  } catch {}
+  const inst = versionLib.instanceDir(dir, id);
+  if (versionLib.ymclLayout(dir)) return inst;
   return dirs.isIsolatedInstance(inst) ? inst : dir;
 }
 

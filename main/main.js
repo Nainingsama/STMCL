@@ -595,7 +595,7 @@ app.whenReady().then(async () => {
   try {
     const cached = core.updater.cachedPrepared();
     if (cached) {
-      bgUpdate = { status: 'ready', version: cached.version, percent: 100, message: '更新包已下载', asset: null };
+      bgUpdate = { status: 'ready', version: cached.version, percent: 100, message: '更新包已下载', asset: null, publishedAt: cached.publishedAt || cached.preparedAt || '' };
       log.info('发现已下载的更新包：v' + cached.version);
     }
   } catch {}
@@ -868,6 +868,15 @@ function updateStatePayload() {
   };
 }
 
+/** 清掉旧版本方案留下的已下载状态（例如 1.2.38 在 0.1.0 上仍显示可更新）。 */
+function clearStaleUpdateState() {
+  if (bgUpdate.status !== 'ready') return false;
+  if (core.updater.isNewerVersion(bgUpdate.version, app.getVersion(), bgUpdate.publishedAt || (bgUpdate.asset && bgUpdate.asset.publishedAt) || '')) return false;
+  bgUpdate = { status: 'idle', version: '', percent: 0, message: '', asset: null };
+  send('update:state', updateStatePayload());
+  return true;
+}
+
 /**
  * 后台下载并校验更新包；下载完成后只进入 ready 状态，
  * 真正换装要等用户在顶栏点“确认更新”。
@@ -920,6 +929,7 @@ function startUpdateWatch() {
   const run = async () => {
     try {
       const r = await core.updater.check({ silent: true, channel: settingsLib.all().updateChannel });
+      if (!r.available) clearStaleUpdateState();
       if (r.available && r.asset) {
         send('update:available', r);
         prepareUpdate(r.version, r.asset, r.notes).catch((e) => {
@@ -1236,7 +1246,7 @@ ipcMain.handle('version:delete', async (_e, payload) => {
   const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
   const dir = String((payload && payload.dir) || '');
   if (!dir) throw new Error('缺少游戏目录');
-  const instDir = core.safe.safeJoin(path.join(dir, 'versions'), id);
+  const instDir = core.versions.instanceDir(dir, id);
   if (!fs.existsSync(instDir)) {
     // 已被删除（例如上一次其实成功但回报失败）：清掉历史记录并让列表刷新
     try { core.history.remove(id, dir); } catch {}
@@ -1552,13 +1562,13 @@ async function launchGame(payload, signal) {
     ...(joinServer ? { server: joinServer } : {}),
   };
 
-  log.info(`启动游戏：${id}（隔离=${core.dirs.isIsolatedInstance(core.safe.safeJoin(path.join(dir, 'versions'), id)) ? '是' : '否'}，内存 ${s.memory}M）`);
+  log.info(`启动游戏：${id}（隔离=${(core.versions.ymclLayout(dir) || core.dirs.isIsolatedInstance(core.versions.instanceDir(dir, id))) ? '是' : '否'}，内存 ${s.memory}M）`);
 
   // 启动前确保中文（MC 只在启动时读 options.txt）
   // 注意：gameDir 可能因「默认版本隔离」或实例设置而指向 versions/<id>，不能只看目录特征
   try {
     const instDir0 = core.versions.instanceDir(dir, id);
-    let isolated0 = core.dirs.isIsolatedInstance(instDir0);
+    let isolated0 = Boolean(core.versions.ymclLayout(dir)) || core.dirs.isIsolatedInstance(instDir0);
     if (!isolated0) {
       const cfg0 = core.instances.mergedLaunchOptions(instDir0, {});
       if (cfg0.isolate === true) isolated0 = true;
@@ -2217,14 +2227,14 @@ ipcMain.handle('domainpacks:publish', async (_e, payload) => {
     selectedFiles: Array.isArray(payload && payload.files) ? payload.files.map(String) : undefined,
     packId: String((payload && payload.packId) || ''),
     includeSettings: Boolean(payload && payload.includeSettings),
-    onProgress: (progress) => send('domainpacks:progress', progress),
+    onProgress: (progress) => send('domainpacks:progress', { ...progress, task: 'publish' }),
   });
   invalidateInstalledPacksCache();
   return result;
 });
 ipcMain.handle('domainpacks:install', async (_e, payload) => {
   const mode = String((payload && payload.mode) || 'pack');
-  const onProgress = (progress) => send('domainpacks:progress', progress);
+  const onProgress = (progress) => send('domainpacks:progress', { ...progress, task: 'install' });
   if (mode === 'vanilla') {
     return core.domainpacks.installVanilla({
       mcVersion: String((payload && payload.mcVersion) || ''),
@@ -2426,14 +2436,14 @@ ipcMain.handle('wallpaper:palette', (_e, payload) => {
 ipcMain.handle('instance:settings:get', (_e, payload) => {
   const dir = String((payload && payload.dir) || '');
   const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
-  return core.instances.getSettings(core.safe.safeJoin(path.join(dir, 'versions'), id));
+  return core.instances.getSettings(core.versions.instanceDir(dir, id));
 });
 
 ipcMain.handle('instance:settings:save', (_e, payload) => {
   const dir = String((payload && payload.dir) || '');
   const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
   const patch = (payload && payload.patch) || {};
-  const instDir = core.safe.safeJoin(path.join(dir, 'versions'), id);
+  const instDir = core.versions.instanceDir(dir, id);
   return core.instances.saveSettings(instDir, patch);
 });
 
@@ -2449,7 +2459,7 @@ ipcMain.handle('instance:rename', async (_e, payload) => {
 ipcMain.handle('mods:list', async (_e, payload) => {
   const dir = String((payload && payload.dir) || '');
   const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
-  return core.instances.listMods(core.safe.safeJoin(path.join(dir, 'versions'), id));
+  return core.instances.listMods(core.versions.instanceDir(dir, id));
 });
 
 ipcMain.handle('mods:toggle', async (_e, payload) => {
@@ -2681,6 +2691,7 @@ ipcMain.handle('update:check', async (_e, opts = {}) => {
   const channel = opts.channel || settingsLib.all().updateChannel || 'stable';
   const r = await core.updater.check({ ...opts, channel });
   if (r.available) send('update:available', r);
+  else clearStaleUpdateState();
   return r;
 });
 

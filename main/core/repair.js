@@ -18,13 +18,14 @@ const osName = rules.OS_NAME;
 
 function collectExpected(mcDir, id) {
   const meta = versionLib.loadVersionJson(mcDir, id);
+  const resourceDir = versionLib.resourceDirOf(mcDir);
   const out = [];
 
   if (meta.downloads && meta.downloads.client && meta.downloads.client.url) {
     const c = meta.downloads.client;
     out.push({
       url: c.url,
-      dest: path.join(versionLib.instanceDir(mcDir, id), `${id}.jar`),
+      dest: versionLib.clientJarPath(mcDir, id, meta),
       size: c.size || 0,
       sha1: c.sha1 || '',
       expectZip: true,
@@ -32,7 +33,7 @@ function collectExpected(mcDir, id) {
     });
   }
 
-  const libRoot = path.join(mcDir, 'libraries');
+  const libRoot = path.join(resourceDir, 'libraries');
   for (const lib of meta.libraries || []) {
     if (!rules.allowed(lib.rules, {})) continue;
     const name = String(lib.name || '');
@@ -70,7 +71,7 @@ function collectExpected(mcDir, id) {
     } else {
       out.push({
         url: logFile.url,
-        dest: safe.safeJoin(path.join(mcDir, 'assets', 'log_configs'), candidate),
+        dest: safe.safeJoin(versionLib.logConfigDirOf(mcDir), candidate),
         size: logFile.size || 0,
         sha1: logFile.sha1 || '',
         expectZip: false,

@@ -100,6 +100,9 @@ async function renameInstance(mcDir, oldId, newId) {
   safe.assertVersionId(oldId, '原实例名');
   safe.assertVersionId(newId, '新实例名');
   if (oldId === newId) return { id: newId };
+  if (require('./versions').ymclLayout(mcDir)) {
+    throw new Error('美西螈实例请在美西螈启动器内改名');
+  }
   const oldDir = safe.safeJoin(path.join(mcDir, 'versions'), oldId);
   const newDir = safe.safeJoin(path.join(mcDir, 'versions'), newId);
   if (!fs.existsSync(oldDir)) throw new Error('原实例不存在');

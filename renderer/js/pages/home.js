@@ -340,7 +340,6 @@
       holder.dataset.widget = w.id;
       holder.dataset.domainLocked = '1';
       holder.dataset.gameHidden = w.hidden ? '1' : '0';
-      card.title = '卡片布局由域管理员统一管理';
       holder.append(card);
       canvas.append(holder);
       holders[w.id] = holder;

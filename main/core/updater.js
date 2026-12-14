@@ -69,7 +69,7 @@ function readPreparedCache() {
 function cachedPrepared() {
   const cached = readPreparedCache();
   if (!cached) return null;
-  if (!isNewerVersion(cached.version, currentVersion())) return null;
+  if (!isNewerVersion(cached.version, currentVersion(), cached.publishedAt || cached.preparedAt)) return null;
   const desired = settingsLib.all().updateChannel === 'beta' ? 'beta' : 'stable';
   if (cached.channel && cached.channel !== desired) return null;
   return {
@@ -79,6 +79,8 @@ function cachedPrepared() {
     sha256: cached.sha256 || '',
     notes: cached.notes || '',
     channel: cached.channel || desired,
+    publishedAt: cached.publishedAt || '',
+    preparedAt: cached.preparedAt || '',
   };
 }
 
@@ -86,11 +88,39 @@ function currentVersion() {
   return app.getVersion();
 }
 
-/** 一次性版本号迁移：当前 1.x 测试阶段允许皮肤站的 0.x 测试版作为更新。 */
-function isNewerVersion(version, current = currentVersion()) {
+// 0.1.0 测试版发布时间：此后的 1.x 视为正式版阶段，此前的 1.x 视为旧的测试阶段。
+const SCHEME_CUTOFF = Date.parse('2026-12-14T02:24:55Z');
+
+/** 版本阶段：0 = 旧 1.x 测试，1 = 0.x 测试版，2 = 正式版。 */
+function releaseStage(version, publishedAt = '') {
+  const v = String(version || '').replace(/^v/, '');
+  if (/^0\./.test(v)) return 1;
+  if (/^1\./.test(v)) {
+    const at = Date.parse(publishedAt || '') || 0;
+    return at > SCHEME_CUTOFF ? 2 : 0;
+  }
+  return 2;
+}
+
+function currentStage(current = currentVersion()) {
+  const cur = String(current || '').replace(/^v/, '');
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'update-stage.json'), 'utf8'));
+    if (meta && meta.version === cur && Number.isFinite(Number(meta.stage))) return Number(meta.stage);
+  } catch {}
+  const m = String(cur).match(/^1\.(\d+)/);
+  // 1.2.x 是旧的测试版本；1.0/1.1 等从正式版开始。
+  if (m) return Number(m[1]) >= 2 ? 0 : 2;
+  return /^0\./.test(cur) ? 1 : 2;
+}
+
+/** 比较两个版本所处阶段；同一阶段再按语义版本比较。 */
+function isNewerVersion(version, current = currentVersion(), publishedAt = '') {
   const a = String(version || '').replace(/^v/, '');
   const b = String(current || '').replace(/^v/, '');
-  if (/^1\./.test(b) && /^0\./.test(a)) return true;
+  const ca = releaseStage(a, publishedAt);
+  const cb = currentStage(b);
+  if (ca !== cb) return ca > cb;
   return compareVersion(a, b) > 0;
 }
 
@@ -193,13 +223,9 @@ async function fetchManifest(channel) {
 /** 从多份清单中取版本较新的一份；同版本优先测试版，保持测试通道语义。 */
 function selectNewestManifest(manifests) {
   const list = (manifests || []).filter(Boolean);
-  // 1.x 测试阶段迁移到 0.x 版本号：优先选择 0.x 清单。
-  if (/^1\./.test(currentVersion())) {
-    const zero = list.filter((m) => /^0\./.test(String(m.version || '')))
-      .sort((a, b) => compareVersion(b.version, a.version))[0];
-    if (zero) return zero;
-  }
   return list.slice().sort((a, b) => {
+    const stage = releaseStage(b.version, b.publishedAt) - releaseStage(a.version, a.publishedAt);
+    if (stage) return stage;
     const byVersion = compareVersion(b.version, a.version);
     if (byVersion) return byVersion;
     return (b.channel === 'beta' ? 1 : 0) - (a.channel === 'beta' ? 1 : 0);
@@ -240,7 +266,7 @@ async function check(opts = {}) {
   const manifest = await fetchPreferredManifest(channel);
   const version = String(manifest.version || '').replace(/^v/, '');
   if (!version) throw new Error('皮肤站更新清单缺少版本号');
-  const newer = isNewerVersion(version, currentVersion());
+  const newer = isNewerVersion(version, currentVersion(), manifest.publishedAt || '');
   const list = Array.isArray(manifest.assets) ? manifest.assets : [];
   const appAsset = list.find((a) => a && a.kind === 'app')
     || list.find((a) => a && /^app-.*\.zip$/i.test(String(a.name || '')));
@@ -264,6 +290,7 @@ async function check(opts = {}) {
       sha256,
       url: resolveAssetUrl(appAsset.url),
       notes: String(manifest.notes || ''),
+      publishedAt: manifest.publishedAt || '',
       channel,
     };
   }
@@ -458,6 +485,7 @@ async function prepare(asset, onProgress, signal) {
     sha256,
     notes: String(asset.notes || ''),
     channel: asset.channel === 'beta' ? 'beta' : 'stable',
+    publishedAt: String(asset.publishedAt || ''),
     stagedDir: updateDir,
     preparedAt: new Date().toISOString(),
   };
@@ -476,6 +504,11 @@ async function apply() {
   if (!prepared || !prepared.stagedDir || !fs.existsSync(prepared.stagedDir)) {
     throw new Error('更新包尚未下载完成，请重新检查更新');
   }
+  // 持久化本次安装的阶段，下次启动据此判断 1.x 是正式还是旧测试。
+  try {
+    const stage = releaseStage(prepared.version, prepared.publishedAt || prepared.preparedAt);
+    await fsp.writeFile(path.join(app.getPath('userData'), 'update-stage.json'), JSON.stringify({ version: prepared.version, stage, publishedAt: prepared.publishedAt || '', installedAt: new Date().toISOString() }, null, 2), 'utf8');
+  } catch {}
   const tmpDir = updatesDir();
   const updateDir = prepared.stagedDir;
   const appDir = path.dirname(app.getPath('exe'));
@@ -572,4 +605,4 @@ async function showChangelogIfUpdated(mainWindow, checkResult) {
   }
 }
 
-module.exports = { check, prepare, apply, cachedPrepared, install, compareVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };
+module.exports = { check, prepare, apply, cachedPrepared, install, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };

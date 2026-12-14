@@ -596,17 +596,29 @@
       const msg = String((e && e.message) || e)
         .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
         .replace(/^Error:\s*/, '');
-      window.Dom.clear(body).append(h('div.empty', null,
-        h('div.empty-icon', null, '📡'),
-        h('div', null, msg),
-        h('div.faint', { style: { marginTop: '4px' } }, 'CurseForge 中转偶尔超时，可以稍后重试'),
-        h('button.btn.btn-primary.btn-sm.pressable', {
-          style: { marginTop: '12px' },
-          onclick: () => {
-            modal.close(true);
-            showVersions(hit, sourceOverride);
-          },
-        }, '重试'),
+      const isCf = source === 'curseforge' || /CurseForge/i.test(msg);
+      const notConfigured = /API Key|未启用|尚未配置/i.test(msg);
+      const isRelay = /中转/.test(msg);
+      const headline = notConfigured ? 'CurseForge 未启用'
+        : isCf ? 'CurseForge 暂时不可用'
+          : '版本列表加载失败';
+      const detail = notConfigured ? msg
+        : isRelay ? '皮肤站的 CurseForge 中转当前无法连接，可能是网络波动或站点中转暂时不可用。'
+          : isCf ? 'CurseForge 当前无法连接，可能是网络波动，请稍后重试。'
+            : msg;
+      window.Dom.clear(body).append(h('div.empty', { style: { gap: '10px' } },
+        h('div.empty-icon', null, '⚠'),
+        h('div', null, headline),
+        h('div.faint', { style: { maxWidth: '520px', lineHeight: '1.7' } }, detail),
+        h('div.row', { style: { justifyContent: 'center', marginTop: '4px' } },
+          h('button.btn.btn-primary.btn-sm.pressable', {
+            onclick: () => {
+              modal.close(false);
+              showVersions(hit, sourceOverride);
+            },
+          }, '重试'),
+          h('button.btn.btn-sm', { onclick: () => modal.close(false) }, '关闭'),
+        ),
       ));
       return;
     }

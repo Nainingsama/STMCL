@@ -10,6 +10,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const nbt = require('./nbt');
+const versionLib = require('./versions');
 const { dirSize } = require('./fsutil');
 
 const MAX_ICON_BYTES = 256 * 1024;
@@ -89,6 +90,21 @@ async function scan(dirs, onProgress) {
 
     for (const ent of await listDirs(path.join(dir.path, 'saves'))) {
       jobs.push({ saveDir: path.join(dir.path, 'saves', ent.name), ctx: { dir: dir.path, dirName: dir.name } });
+    }
+
+    // 美西螈（YMCL）的实例在 profiles/ 下，不在 versions/ 下
+    if (versionLib.ymclLayout(dir.path)) {
+      for (const inst of versionLib.listInstalled([dir])) {
+        const instSaves = path.join(inst.instDir, 'saves');
+        if (!fs.existsSync(instSaves)) continue;
+        for (const ent of await listDirs(instSaves)) {
+          jobs.push({
+            saveDir: path.join(instSaves, ent.name),
+            ctx: { dir: dir.path, dirName: dir.name, instanceId: inst.id },
+          });
+        }
+      }
+      continue;
     }
 
     const versionsDir = path.join(dir.path, 'versions');

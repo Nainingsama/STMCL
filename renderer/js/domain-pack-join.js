@@ -126,7 +126,7 @@
     };
 
     unsub = window.smcl.onDomainPackProgress((p) => {
-      if (!p) return;
+      if (!p || (p.task && p.task !== 'install')) return;
       text.textContent = p.message || '处理中…';
       if (p.stage === 'upload') {
         setPercent(p.total ? Math.round(((p.uploaded || 0) / p.total) * 100) : 60);
