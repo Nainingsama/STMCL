@@ -1,24 +1,24 @@
 {
-  "version": "0.1.3",
-  "notes": "0.1.3：版本弹窗首屏改为 50 条（CurseForge 单请求），打开更快；加载更多旧版本每次 200 条。",
+  "version": "0.1.4",
+  "notes": "0.1.4：资源搜索、版本列表和中文译名缓存落盘，重启后仍可直接命中；搜索 10 分钟、版本 1 小时、译名 7 天。",
   "assets": [
     {
-      "name": "app-0.1.3.zip",
-      "size": 209339956,
-      "sha256": "4ecc701b0779cd4561ee671de7a4f18d9db25ea6e191b11a751d54dda24893ee",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.3/app-0.1.3.zip"
+      "name": "app-0.1.4.zip",
+      "size": 209340618,
+      "sha256": "a83831f0cd8f1d3934c6c74437454515e7f6d9d42587b8fd2a92cb6d6b880983",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.4/app-0.1.4.zip"
     },
     {
-      "name": "STMCL-0.1.3-win-x64.zip",
-      "size": 124874968,
-      "sha256": "c2efefd84144f5609b42653de696a203cf447d41dbde4fdf5ffc32517e0ca5c0",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.3/STMCL-0.1.3-win-x64.zip"
+      "name": "STMCL-0.1.4-win-x64.zip",
+      "size": 124875631,
+      "sha256": "cfe88b31c06afffcf3bc8314753e3da77abff4a3a3c46842d24586de030e95ff",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.4/STMCL-0.1.4-win-x64.zip"
     },
     {
-      "name": "STMCL-0.1.3-Setup-x64.exe",
-      "size": 94434278,
-      "sha256": "3ff8977ca9defda58c764bb1c85ba6228e39d98792aed9ff6c37dd59fde23216",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.3/STMCL-0.1.3-Setup-x64.exe"
+      "name": "STMCL-0.1.4-Setup-x64.exe",
+      "size": 94434674,
+      "sha256": "8c7eedf74325181edb5b1463dd4bd2ae768116b0f85552f6346ac3eb5c3334d0",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.4/STMCL-0.1.4-Setup-x64.exe"
     }
   ]
 }

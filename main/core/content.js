@@ -9,6 +9,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const { app } = require('electron');
 
 const net = require('./net');
 const safe = require('./safe');
@@ -26,10 +27,64 @@ const MODRINTH = 'https://api.modrinth.com/v2';
  */
 const translation = require('./translation');
 
-// 资源搜索/版本列表短缓存：重复查询、翻页返回、反复打开版本弹窗时直接命中。
-const searchCache = new Map();
-const versionsCache = new Map();
-const aliasCache = new Map();
+// 资源搜索/版本列表缓存：内存命中优先，同时落盘，重启后仍能加速。
+const SEARCH_TTL = 10 * 60 * 1000;
+const VERSIONS_TTL = 60 * 60 * 1000;
+let searchCache = new Map();
+let versionsCache = new Map();
+let aliasCache = new Map();
+let diskCacheLoaded = false;
+const persistTimers = new Map();
+
+function cacheDir() {
+  return path.join(app.getPath('userData'), 'stmcl-cache');
+}
+
+function cacheFile(name) {
+  return path.join(cacheDir(), name);
+}
+
+function loadDiskCache(name, maxAgeMs, maxSize) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(cacheFile(name), 'utf8'));
+    const now = Date.now();
+    const entries = Object.entries(raw)
+      .filter(([, v]) => v && typeof v.at === 'number' && now - v.at <= maxAgeMs)
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, maxSize);
+    return new Map(entries);
+  } catch {
+    return new Map();
+  }
+}
+
+function ensureDiskCache() {
+  if (diskCacheLoaded) return;
+  diskCacheLoaded = true;
+  try {
+    searchCache = loadDiskCache('content-search.json', 60 * 60 * 1000, 120);
+    versionsCache = loadDiskCache('content-versions.json', 7 * 24 * 60 * 60 * 1000, 30);
+    aliasCache = loadDiskCache('content-alias.json', 7 * 24 * 60 * 60 * 1000, 300);
+  } catch {
+    // 用户数据目录不可用时退回纯内存缓存
+  }
+}
+
+function persistCache(name, map) {
+  const prev = persistTimers.get(name);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    persistTimers.delete(name);
+    try {
+      const payload = JSON.stringify(Object.fromEntries(map));
+      fsp.mkdir(cacheDir(), { recursive: true })
+        .then(() => fsp.writeFile(cacheFile(name), payload, 'utf8'))
+        .catch(() => {});
+    } catch {}
+  }, 800);
+  if (timer.unref) timer.unref();
+  persistTimers.set(name, timer);
+}
 
 function cacheGet(map, key, ttlMs) {
   const hit = map.get(key);
@@ -41,22 +96,24 @@ function cacheGet(map, key, ttlMs) {
   return hit.value;
 }
 
-function cacheSet(map, key, value, maxSize = 100) {
+function cacheSet(map, key, value, maxSize = 100, persistName = '') {
   map.set(key, { at: Date.now(), value });
   while (map.size > maxSize) {
     const oldest = map.keys().next().value;
     if (oldest === undefined) break;
     map.delete(oldest);
   }
+  if (persistName) persistCache(persistName, map);
 }
 
 async function chineseAlias(query) {
+  ensureDiskCache();
   // 离线译名库：命中直接返回（零延迟），未命中走 MC百科 在线并学习
   const local = translation.lookup(query);
   if (local) {
     return [{ mcmodId: '', zh: query, en: local, offline: true }];
   }
-  const cached = cacheGet(aliasCache, query, 10 * 60 * 1000);
+  const cached = cacheGet(aliasCache, query, 7 * 24 * 60 * 60 * 1000);
   if (cached) return cached;
   const url = `https://search.mcmod.cn/s?key=${encodeURIComponent(query)}&filter=mod`;
   const html = await net.fetchJson(url, { raw: true, timeout: 4000, retries: 0, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' } });
@@ -74,7 +131,7 @@ async function chineseAlias(query) {
       });
     }
   }
-  cacheSet(aliasCache, query, out, 200);
+  cacheSet(aliasCache, query, out, 300, 'content-alias.json');
   return out;
 }
 
@@ -206,6 +263,7 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
  * @param {object} q { source:'modrinth'|'curseforge', type:'mod'|'shader'|'resourcepack'|'modpack', query, gameVersion, loader, offset, limit }
  */
 async function search(q) {
+  ensureDiskCache();
   const type = PROJECT_TYPES[q.type] || PROJECT_TYPES.mod;
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
@@ -213,7 +271,7 @@ async function search(q) {
     q.source || 'modrinth', q.type || 'mod', String(q.query || '').trim().toLowerCase(),
     q.gameVersion || '', q.loader || '', limit, offset,
   ].join('\u0000');
-  const cached = cacheGet(searchCache, cacheKey, 45_000);
+  const cached = cacheGet(searchCache, cacheKey, SEARCH_TTL);
   if (cached) return cached;
 
   if (q.source !== 'curseforge') {
@@ -248,7 +306,7 @@ async function search(q) {
         categories: (h.categories || []).slice(0, 4),
       })),
     };
-    cacheSet(searchCache, cacheKey, result);
+    cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
     return result;
   }
 
@@ -283,18 +341,19 @@ async function search(q) {
       categories: (m.categories || []).slice(0, 4).map((c) => c.name),
     })),
   };
-  cacheSet(searchCache, cacheKey, result);
+  cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
   return result;
 }
 
 /** 项目下的可选文件版本（支持 offset/limit，CurseForge 自动按 50 条分页拉取）。 */
 async function versions(source, projectId, q = {}) {
+  ensureDiskCache();
   const offset = Math.max(0, Number(q.offset) || 0);
   const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
   const cacheKey = [
     source || 'modrinth', projectId, q.gameVersion || '', q.loader || '', q.type || 'mod', offset, limit,
   ].join('\u0000');
-  const cached = cacheGet(versionsCache, cacheKey, 60_000);
+  const cached = cacheGet(versionsCache, cacheKey, VERSIONS_TTL);
   if (cached) return cached;
 
   if (source !== 'curseforge') {
@@ -330,7 +389,7 @@ async function versions(source, projectId, q = {}) {
         type: d.dependency_type, // required / optional / embedded
       }))),
     })));
-    cacheSet(versionsCache, cacheKey, result, 120);
+    cacheSet(versionsCache, cacheKey, result, 30, 'content-versions.json');
     return result;
   }
 
@@ -385,7 +444,7 @@ async function versions(source, projectId, q = {}) {
     list = list.filter((v) => !v.loaders.length || v.loaders.includes(want));
   }
   const result = list.slice(0, limit);
-  cacheSet(versionsCache, cacheKey, result, 120);
+  cacheSet(versionsCache, cacheKey, result, 30, 'content-versions.json');
   return result;
 }
 
