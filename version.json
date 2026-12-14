@@ -1,24 +1,24 @@
 {
-  "version": "0.1.4",
-  "notes": "0.1.4：资源搜索、版本列表和中文译名缓存落盘，重启后仍可直接命中；搜索 10 分钟、版本 1 小时、译名 7 天。",
+  "version": "0.1.5",
+  "notes": "0.1.5：版本分组默认只显示最新 5 个，组内加载更多旧版本；游戏版本标签预加载，点击 1.14 等旧版本按需拉取。",
   "assets": [
     {
-      "name": "app-0.1.4.zip",
-      "size": 209340618,
-      "sha256": "a83831f0cd8f1d3934c6c74437454515e7f6d9d42587b8fd2a92cb6d6b880983",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.4/app-0.1.4.zip"
+      "name": "app-0.1.5.zip",
+      "size": 209341625,
+      "sha256": "9d365eae5f68a79055b3ae894803e281e49648370afed2580d124f973236826e",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.5/app-0.1.5.zip"
     },
     {
-      "name": "STMCL-0.1.4-win-x64.zip",
-      "size": 124875631,
-      "sha256": "cfe88b31c06afffcf3bc8314753e3da77abff4a3a3c46842d24586de030e95ff",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.4/STMCL-0.1.4-win-x64.zip"
+      "name": "STMCL-0.1.5-win-x64.zip",
+      "size": 124876638,
+      "sha256": "3e753767946d3992d07aabce17c1b85d33971b98a2dd36ba1a2ac31a2a8e9500",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.5/STMCL-0.1.5-win-x64.zip"
     },
     {
-      "name": "STMCL-0.1.4-Setup-x64.exe",
-      "size": 94434674,
-      "sha256": "8c7eedf74325181edb5b1463dd4bd2ae768116b0f85552f6346ac3eb5c3334d0",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.4/STMCL-0.1.4-Setup-x64.exe"
+      "name": "STMCL-0.1.5-Setup-x64.exe",
+      "size": 94435522,
+      "sha256": "d59abf7ab0f139589980c0bd003b807947589912d8b54a86b61e4d9bc6b9fc01",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.5/STMCL-0.1.5-Setup-x64.exe"
     }
   ]
 }

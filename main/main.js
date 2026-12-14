@@ -1828,6 +1828,7 @@ ipcMain.handle('content:chineseAlias', async (_e, payload) => {
 
 ipcMain.handle('content:search', (_e, payload) => core.content.search(payload || {}));
 ipcMain.handle('content:versions', (_e, payload) => core.content.versions(payload.source || 'modrinth', payload.projectId, payload || {}));
+ipcMain.handle('content:projectMeta', (_e, payload) => core.content.projectMeta(payload.source || 'modrinth', payload.projectId));
 
 ipcMain.handle('content:install', async (_e, payload) => {
   const key = 'content:' + String(payload.projectId || '') + ':' + Date.now().toString(36);

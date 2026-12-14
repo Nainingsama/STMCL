@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('smcl', {
   contentChineseAlias: (query) => ipcRenderer.invoke('content:chineseAlias', { query }),
   translationStats: () => ipcRenderer.invoke('translation:stats'),
   contentVersions: (payload) => ipcRenderer.invoke('content:versions', payload),
+  contentProjectMeta: (payload) => ipcRenderer.invoke('content:projectMeta', payload),
   contentInstall: (payload) => ipcRenderer.invoke('content:install', payload),
   onContentProgress: (cb) => on('content:progress', cb),
 

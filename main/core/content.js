@@ -32,6 +32,7 @@ const SEARCH_TTL = 10 * 60 * 1000;
 const VERSIONS_TTL = 60 * 60 * 1000;
 let searchCache = new Map();
 let versionsCache = new Map();
+let metaCache = new Map();
 let aliasCache = new Map();
 let diskCacheLoaded = false;
 const persistTimers = new Map();
@@ -64,6 +65,7 @@ function ensureDiskCache() {
   try {
     searchCache = loadDiskCache('content-search.json', 60 * 60 * 1000, 120);
     versionsCache = loadDiskCache('content-versions.json', 7 * 24 * 60 * 60 * 1000, 30);
+    metaCache = loadDiskCache('content-meta.json', 7 * 24 * 60 * 60 * 1000, 60);
     aliasCache = loadDiskCache('content-alias.json', 7 * 24 * 60 * 60 * 1000, 300);
   } catch {
     // 用户数据目录不可用时退回纯内存缓存
@@ -405,11 +407,19 @@ async function versions(source, projectId, q = {}) {
   const pageSize = 50;
   const indexes = [];
   for (let i = 0; i < limit; i += pageSize) indexes.push(offset + i);
-  const pages = await Promise.all(indexes.map((index) => cfFetch(
-    `/mods/${encodeURIComponent(projectId)}/files`,
-    { index: String(index), pageSize: String(pageSize) },
-    { timeout: 15000, retries: 1 },
-  )));
+  const CF_LOADER = { forge: '1', fabric: '4', quilt: '5', neoforge: '6' };
+  const cfLoader = q.loader && (q.type || 'mod') === 'mod'
+    ? CF_LOADER[String(q.loader).toLowerCase()] : '';
+  const pages = await Promise.all(indexes.map((index) => {
+    const params = { index: String(index), pageSize: String(pageSize) };
+    if (q.gameVersion) params.gameVersion = String(q.gameVersion);
+    if (cfLoader) params.modLoaderType = cfLoader;
+    return cfFetch(
+      `/mods/${encodeURIComponent(projectId)}/files`,
+      params,
+      { timeout: 15000, retries: 1 },
+    );
+  }));
   const seen = new Set();
   let list = [];
   for (const page of pages) {
@@ -445,6 +455,37 @@ async function versions(source, projectId, q = {}) {
   }
   const result = list.slice(0, limit);
   cacheSet(versionsCache, cacheKey, result, 30, 'content-versions.json');
+  return result;
+}
+
+/** 项目支持的游戏版本/加载器，用于在版本弹窗里先展示完整标签，再按需加载文件。 */
+async function projectMeta(source, projectId) {
+  ensureDiskCache();
+  const cacheKey = ['meta', source || 'modrinth', projectId].join('\u0000');
+  const cached = cacheGet(metaCache, cacheKey, VERSIONS_TTL);
+  if (cached) return cached;
+
+  let result;
+  if (source !== 'curseforge') {
+    const data = await net.fetchJson(`${MODRINTH}/project/${encodeURIComponent(projectId)}`, { timeout: 15000 });
+    result = {
+      gameVersions: (data.game_versions || []).filter((g) => /^\d/.test(String(g))),
+      loaders: data.loaders || [],
+    };
+  } else {
+    const data = await cfFetch(`/mods/${encodeURIComponent(projectId)}`, undefined, { timeout: 15000, retries: 1 });
+    const mod = data.data || data || {};
+    const gvs = new Set();
+    for (const f of mod.latestFilesIndexes || []) {
+      const gv = String(f.gameVersion || '');
+      if (/^\d/.test(gv)) gvs.add(gv);
+    }
+    result = {
+      gameVersions: [...gvs].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse(),
+      loaders: [],
+    };
+  }
+  cacheSet(metaCache, cacheKey, result, 60, 'content-meta.json');
   return result;
 }
 
@@ -635,4 +676,4 @@ async function resolveCurseforgeFile(projectId, fileId) {
   };
 }
 
-module.exports = { search, versions, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile };
+module.exports = { search, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile };

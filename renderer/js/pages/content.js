@@ -580,12 +580,18 @@
     const modal = window.Modal.open({ title: hit.title, size: 'lg' });
     const body = modal.bodyEl;
     body.append(h('div.skeleton', { style: { height: '160px' } }));
-    const VERSION_PAGE = 50;
-    const LOAD_PAGE = 200;
+    const PAGE = 50;
     let list = [];
+    let meta = null;
     try {
-      // 先取一批版本，旧版本按需继续加载
-      list = await window.smcl.contentVersions({ source, projectId: hit.id, type: state.type, offset: 0, limit: VERSION_PAGE });
+      const [loaded, info] = await Promise.all([
+        window.smcl.contentVersions({ source, projectId: hit.id, type: state.type, offset: 0, limit: PAGE }),
+        window.smcl.contentProjectMeta
+          ? window.smcl.contentProjectMeta({ source, projectId: hit.id }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      list = loaded || [];
+      meta = info;
     } catch (e) {
       const msg = String((e && e.message) || e)
         .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
@@ -605,15 +611,12 @@
       return;
     }
     window.Dom.clear(body);
-    if (!list.length) {
+    if (!list.length && !(meta && meta.gameVersions && meta.gameVersions.length)) {
       body.append(h('div.empty', null, '该资源没有可用版本'));
       return;
     }
 
-    const versions = list.filter((v) => (v.files || []).length);
-    let loadedCount = list.length;
-    let hasMore = list.length >= VERSION_PAGE;
-    let loadingMore = false;
+    const versions = (list || []).filter((v) => (v.files || []).length);
     const sourceLabel = source === 'curseforge' ? 'CurseForge' : 'Modrinth';
     const updatedMs = Date.parse(hit.dateModified || '');
     const updatedText = Number.isFinite(updatedMs) ? '更新 ' + fmtRelative(updatedMs) : '';
@@ -636,43 +639,63 @@
 
     const loaderNames = { neoforge: 'NeoForge', forge: 'Forge', fabric: 'Fabric', quilt: 'Quilt' };
     const loaderOrder = { NeoForge: 0, Forge: 1, Fabric: 2, Quilt: 3, '原版': 4 };
-    const mcOf = (v) => {
-      const gvs = (v.gameVersions || []).filter((g) => /^\d/.test(String(g)));
-      return gvs[0] || '其他';
-    };
-    const loaderOf = (v) => {
+    const loaderKeyOf = (v) => {
       const lds = (v.loaders || []).map((x) => String(x).toLowerCase());
-      const found = ['neoforge', 'forge', 'fabric', 'quilt'].find((x) => lds.includes(x));
-      return found ? loaderNames[found] : '原版';
+      return ['neoforge', 'forge', 'fabric', 'quilt'].find((x) => lds.includes(x)) || '';
     };
+    const loaderOf = (v) => loaderNames[loaderKeyOf(v)] || '原版';
     const loaderText = (v) => {
       const lds = (v.loaders || []).map((x) => loaderNames[String(x).toLowerCase()] || String(x));
       return lds.length ? lds.join('/') : '原版';
     };
+    const mcOf = (v) => {
+      const gvs = (v.gameVersions || []).filter((g) => /^\d/.test(String(g)));
+      return gvs[0] || '其他';
+    };
+    const metaVersions = (meta && Array.isArray(meta.gameVersions)) ? meta.gameVersions : [];
     const collectMcVersions = () => {
-      const gvSet = new Set();
+      const set = new Set(metaVersions.map(String));
       for (const v of versions) {
         for (const g of v.gameVersions || []) {
-          if (/^\d/.test(String(g))) gvSet.add(String(g));
+          if (/^\d/.test(String(g))) set.add(String(g));
         }
       }
-      return [...gvSet].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse();
+      return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse();
     };
     let mcVersions = collectMcVersions();
     let activeGv = 'all';
     let openKey = null;
+    const groupState = new Map();
+    const tabLoading = new Set();
+    const stateOf = (key) => {
+      if (!groupState.has(key)) groupState.set(key, { visible: 5, hasMore: true, loading: false });
+      return groupState.get(key);
+    };
     const tabs = h('div.res-vtabs');
     const groupsHost = h('div.col', { style: { gap: '8px' } });
-    const moreSlot = h('div', { style: { marginTop: '10px', textAlign: 'center' } });
+
+    const mergeVersions = (more) => {
+      const seen = new Set(versions.map((v) => v.id));
+      let added = 0;
+      for (const v of more || []) {
+        if (!(v.files || []).length || seen.has(v.id)) continue;
+        versions.push(v);
+        seen.add(v.id);
+        added += 1;
+      }
+      mcVersions = collectMcVersions();
+      return added;
+    };
 
     const groups = () => {
       const filtered = activeGv === 'all' ? versions : versions.filter((v) => (v.gameVersions || []).includes(activeGv));
       const map = new Map();
       for (const v of filtered) {
         const gv = activeGv === 'all' ? mcOf(v) : activeGv;
-        const loader = loaderOf(v);
-        const key = loader + '|' + gv;
-        if (!map.has(key)) map.set(key, { key, loader, gv, items: [] });
+        const loaderKey = loaderKeyOf(v);
+        const loader = loaderNames[loaderKey] || '原版';
+        const key = loaderKey + '|' + gv;
+        if (!map.has(key)) map.set(key, { key, loader, loaderKey, gv, items: [] });
         map.get(key).items.push(v);
       }
       const out = [...map.values()];
@@ -682,9 +705,53 @@
       return out;
     };
 
+    const loadTab = async (gv) => {
+      if (!gv || tabLoading.has(gv)) return;
+      tabLoading.add(gv);
+      draw();
+      try {
+        const more = await window.smcl.contentVersions({
+          source, projectId: hit.id, type: state.type, gameVersion: gv, offset: 0, limit: PAGE,
+        });
+        mergeVersions(more);
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e));
+      } finally {
+        tabLoading.delete(gv);
+        draw();
+      }
+    };
+
     const tab = (value, label) => h('button.res-vtab' + (activeGv === value ? '.active' : ''), {
-      onclick: () => { activeGv = value; openKey = null; draw(); },
+      onclick: () => {
+        activeGv = value;
+        openKey = null;
+        draw();
+        if (value !== 'all' && !versions.some((v) => (v.gameVersions || []).includes(value))) loadTab(value);
+      },
     }, label);
+
+    const loadGroup = async (g) => {
+      const st = stateOf(g.key);
+      if (st.loading || !st.hasMore) return;
+      st.loading = true;
+      draw();
+      try {
+        const more = await window.smcl.contentVersions({
+          source, projectId: hit.id, type: state.type,
+          gameVersion: g.gv, loader: g.loaderKey || undefined,
+          offset: g.items.length, limit: PAGE,
+        });
+        const added = mergeVersions(more);
+        st.visible += Math.max(5, added);
+        st.hasMore = (more || []).length >= PAGE;
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e));
+      } finally {
+        st.loading = false;
+        draw();
+      }
+    };
 
     const versionRow = (v) => {
       const file = (v.files || []).find((f) => f.primary) || (v.files || [])[0];
@@ -693,7 +760,7 @@
       const beta = type === 'beta' || type === 'alpha';
       const deps = (v.dependencies || []).filter((d) => d.type === 'required');
       const dateMs = Date.parse(v.date || '');
-      const meta = [
+      const metaText = [
         loaderText(v),
         (v.gameVersions || []).filter((g) => /^\d/.test(String(g))).slice(0, 3).join(', '),
         file.filename,
@@ -704,7 +771,7 @@
         h('span.res-vbadge' + (beta ? '.beta' : ''), null, beta ? (type === 'alpha' ? 'A' : 'B') : 'R'),
         h('div.grow', { style: { minWidth: 0 } },
           h('div.res-vname.ellipsis', { title: v.versionNumber || v.name }, v.versionNumber || v.name),
-          h('div.faint.res-vmeta', { title: meta }, meta),
+          h('div.faint.res-vmeta', { title: metaText }, metaText),
           deps.length ? h('div.faint.res-vmeta', null, '前置：' + deps.map((d) => d.title || d.projectId).join('、')) : null,
         ),
         h('button.btn.btn-primary.btn-sm.pressable', {
@@ -744,32 +811,6 @@
       );
     };
 
-    const loadMore = async () => {
-      if (loadingMore || !hasMore) return;
-      loadingMore = true;
-      draw();
-      try {
-        const more = await window.smcl.contentVersions({
-          source, projectId: hit.id, type: state.type, offset: loadedCount, limit: LOAD_PAGE,
-        });
-        const seen = new Set(versions.map((v) => v.id));
-        for (const v of more || []) {
-          if ((v.files || []).length && !seen.has(v.id)) {
-            versions.push(v);
-            seen.add(v.id);
-          }
-        }
-        loadedCount += (more || []).length;
-        hasMore = (more || []).length >= LOAD_PAGE;
-        mcVersions = collectMcVersions();
-      } catch (e) {
-        window.Toast.error(String((e && e.message) || e));
-      } finally {
-        loadingMore = false;
-        draw();
-      }
-    };
-
     const draw = () => {
       window.Dom.clear(tabs);
       tabs.append(tab('all', '全部'));
@@ -777,38 +818,45 @@
       window.Dom.clear(groupsHost);
       const listGroups = groups();
       if (!listGroups.length) {
-        groupsHost.append(h('div.empty', null, '该游戏版本没有可用文件'));
-      } else {
-        // openKey='' 表示用户主动折叠了全部分组，不能被自动展开
-        if (openKey === null || (openKey && !listGroups.some((g) => g.key === openKey))) {
-          openKey = listGroups[0].key;
-        }
-        for (const g of listGroups) {
-          const open = openKey === g.key;
-          const head = h('button.res-vgroup-head', {
-            onclick: () => { openKey = open ? '' : g.key; draw(); },
-          },
-            h('span.grow', null, g.loader + ' ' + g.gv),
-            h('span.badge', null, String(g.items.length)),
-            h('span.res-vchevron', null, open ? '⌃' : '⌄'),
-          );
-          const box = h('div.res-vgroup-body');
-          if (open) for (const v of g.items) box.append(versionRow(v));
-          groupsHost.append(h('div.res-vgroup' + (open ? '.open' : ''), null, head, box));
-        }
+        groupsHost.append(h('div.empty', null,
+          activeGv !== 'all' && tabLoading.has(activeGv) ? '正在加载该版本…' : '该游戏版本没有可用文件'));
+        return;
       }
-      window.Dom.clear(moreSlot);
-      if (hasMore) {
-        moreSlot.append(h('button.btn.btn-ghost.btn-sm.pressable', {
-          disabled: loadingMore ? true : null,
-          onclick: loadMore,
-        }, loadingMore ? '加载中…' : '加载更多旧版本'));
-      } else if (versions.length) {
-        moreSlot.append(h('div.faint', null, `已加载全部 ${versions.length} 个版本`));
+      // openKey='' 表示用户主动折叠了全部分组，不能被自动展开
+      if (openKey === null || (openKey && !listGroups.some((g) => g.key === openKey))) {
+        openKey = listGroups[0].key;
+      }
+      for (const g of listGroups) {
+        const st = stateOf(g.key);
+        const open = openKey === g.key;
+        const head = h('button.res-vgroup-head', {
+          onclick: () => { openKey = open ? '' : g.key; draw(); },
+        },
+          h('span.grow', null, g.loader + ' ' + g.gv),
+          h('span.res-vchevron', null, open ? '⌃' : '⌄'),
+        );
+        const box = h('div.res-vgroup-body');
+        if (open) {
+          const shown = g.items.slice(0, st.visible);
+          for (const v of shown) box.append(versionRow(v));
+          if (st.visible < g.items.length) {
+            box.append(h('button.btn.btn-ghost.btn-xs.pressable', {
+              style: { marginTop: '6px' },
+              onclick: () => { st.visible += 5; draw(); },
+            }, `显示更多（还有 ${g.items.length - st.visible} 个）`));
+          } else if (st.hasMore) {
+            box.append(h('button.btn.btn-ghost.btn-xs.pressable', {
+              style: { marginTop: '6px' },
+              disabled: st.loading ? true : null,
+              onclick: () => loadGroup(g),
+            }, st.loading ? '加载中…' : '加载更多旧版本'));
+          }
+        }
+        groupsHost.append(h('div.res-vgroup' + (open ? '.open' : ''), null, head, box));
       }
     };
 
-    body.append(tabs, groupsHost, moreSlot);
+    body.append(tabs, groupsHost);
     draw();
   }
 
