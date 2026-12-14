@@ -497,15 +497,10 @@
     );
   }
 
-  /** 安装前选择目标实例：列出全部实例，完全匹配的排在前面。 */
+  /** 安装前选择目标实例或自定义文件夹：完全匹配的实例排在前面。 */
   function pickInstance(file, preferred = null) {
     return new Promise((resolve) => {
       const all = window.Store.get('installed') || [];
-      if (!all.length) {
-        window.Toast.warn('还没有可用的游戏实例，请先到「下载游戏」安装一个版本');
-        resolve(null);
-        return;
-      }
       const gvs = (file && file.gameVersions) || [];
       const lds = ((file && file.loaders) || []).map((x) => String(x).toLowerCase());
       const norm = (x) => String(x || '').toLowerCase();
@@ -533,11 +528,14 @@
       m = window.Modal.open({
         title: '选择安装位置',
         body: (el) => {
-          el.append(h('div.muted', { style: { marginBottom: '6px' } }, `安装「${fileLabel}」到哪个实例？`));
+          el.append(h('div.muted', { style: { marginBottom: '6px' } }, `安装「${fileLabel}」到哪个位置？`));
           el.append(h('div.faint', { style: { marginBottom: '10px' } },
-            matched
-              ? `已按文件版本/加载器排序，前 ${matched} 个实例完全匹配。`
-              : '没有完全匹配的实例，以下实例可能不兼容。'));
+            !ordered.length
+              ? '还没有实例，可以直接选择其他文件夹。'
+              : matched
+                ? `已按文件版本/加载器排序，前 ${matched} 个实例完全匹配；也可以选择其他文件夹。`
+                : '没有完全匹配的实例，以下实例可能不兼容；也可以选择其他文件夹。'));
+          if (!ordered.length) return;
           const box = h('div.col', { style: { gap: '6px' } });
           for (const v of ordered) {
             const ok = compatible(v);
@@ -557,7 +555,21 @@
           }
           el.append(box);
         },
-        footer: [h('button.btn.pressable', { onclick: () => m.close(null) }, '取消')],
+        footer: [
+          h('button.btn.pressable', {
+            title: '自定义文件夹仅安装所选文件，不自动补前置',
+            onclick: async () => {
+              try {
+                const dir = await window.smcl.pickDir();
+                if (dir) m.close({ id: '', dir, custom: true });
+              } catch (e) {
+                window.Toast.error(String((e && e.message) || e));
+              }
+            },
+          }, '选择其他文件夹…'),
+          h('span.spacer'),
+          h('button.btn', { onclick: () => m.close(null) }, '取消'),
+        ],
       });
       m.then((pick) => resolve(pick || null));
     });
@@ -568,10 +580,11 @@
     const modal = window.Modal.open({ title: hit.title, size: 'lg' });
     const body = modal.bodyEl;
     body.append(h('div.skeleton', { style: { height: '160px' } }));
+    const VERSION_PAGE = 200;
     let list = [];
     try {
-      // 先取全部版本，再按 PCL 的方式用游戏版本标签和加载器分组筛选
-      list = await window.smcl.contentVersions({ source, projectId: hit.id, type: state.type });
+      // 先取一批版本，旧版本按需继续加载
+      list = await window.smcl.contentVersions({ source, projectId: hit.id, type: state.type, offset: 0, limit: VERSION_PAGE });
     } catch (e) {
       const msg = String((e && e.message) || e)
         .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
@@ -597,6 +610,9 @@
     }
 
     const versions = list.filter((v) => (v.files || []).length);
+    let loadedCount = list.length;
+    let hasMore = list.length >= VERSION_PAGE;
+    let loadingMore = false;
     const sourceLabel = source === 'curseforge' ? 'CurseForge' : 'Modrinth';
     const updatedMs = Date.parse(hit.dateModified || '');
     const updatedText = Number.isFinite(updatedMs) ? '更新 ' + fmtRelative(updatedMs) : '';
@@ -632,17 +648,21 @@
       const lds = (v.loaders || []).map((x) => loaderNames[String(x).toLowerCase()] || String(x));
       return lds.length ? lds.join('/') : '原版';
     };
-    const gvSet = new Set();
-    for (const v of versions) {
-      for (const g of v.gameVersions || []) {
-        if (/^\d/.test(String(g))) gvSet.add(String(g));
+    const collectMcVersions = () => {
+      const gvSet = new Set();
+      for (const v of versions) {
+        for (const g of v.gameVersions || []) {
+          if (/^\d/.test(String(g))) gvSet.add(String(g));
+        }
       }
-    }
-    const mcVersions = [...gvSet].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse();
+      return [...gvSet].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse();
+    };
+    let mcVersions = collectMcVersions();
     let activeGv = 'all';
     let openKey = null;
     const tabs = h('div.res-vtabs');
     const groupsHost = h('div.col', { style: { gap: '8px' } });
+    const moreSlot = h('div', { style: { marginTop: '10px', textAlign: 'center' } });
 
     const groups = () => {
       const filtered = activeGv === 'all' ? versions : versions.filter((v) => (v.gameVersions || []).includes(activeGv));
@@ -697,6 +717,14 @@
                 : null);
               if (!pick) { btn.disabled = false; btn.textContent = '安装'; return; }
               btn.textContent = '安装中…';
+              if (pick.custom) {
+                const r = await window.smcl.contentInstall({
+                  source, projectId: hit.id, versionId: v.id, customDir: pick.dir, dir: pick.dir, type: state.type,
+                });
+                window.Toast.success(`已安装到 ${pick.dir}：${r.files.map((f) => f.filename).join('、')}`);
+                modal.close(true);
+                return;
+              }
               const target = (window.Store.get('installed') || []).find((x) => x.id === pick.id && (!pick.dir || x.dir === pick.dir))
                 || (window.Store.get('installed') || []).find((x) => x.id === pick.id);
               const r = await window.smcl.contentInstall({
@@ -715,6 +743,32 @@
       );
     };
 
+    const loadMore = async () => {
+      if (loadingMore || !hasMore) return;
+      loadingMore = true;
+      draw();
+      try {
+        const more = await window.smcl.contentVersions({
+          source, projectId: hit.id, type: state.type, offset: loadedCount, limit: VERSION_PAGE,
+        });
+        const seen = new Set(versions.map((v) => v.id));
+        for (const v of more || []) {
+          if ((v.files || []).length && !seen.has(v.id)) {
+            versions.push(v);
+            seen.add(v.id);
+          }
+        }
+        loadedCount += (more || []).length;
+        hasMore = (more || []).length >= VERSION_PAGE;
+        mcVersions = collectMcVersions();
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e));
+      } finally {
+        loadingMore = false;
+        draw();
+      }
+    };
+
     const draw = () => {
       window.Dom.clear(tabs);
       tabs.append(tab('all', '全部'));
@@ -723,25 +777,37 @@
       const listGroups = groups();
       if (!listGroups.length) {
         groupsHost.append(h('div.empty', null, '该游戏版本没有可用文件'));
-        return;
+      } else {
+        // openKey='' 表示用户主动折叠了全部分组，不能被自动展开
+        if (openKey === null || (openKey && !listGroups.some((g) => g.key === openKey))) {
+          openKey = listGroups[0].key;
+        }
+        for (const g of listGroups) {
+          const open = openKey === g.key;
+          const head = h('button.res-vgroup-head', {
+            onclick: () => { openKey = open ? '' : g.key; draw(); },
+          },
+            h('span.grow', null, g.loader + ' ' + g.gv),
+            h('span.badge', null, String(g.items.length)),
+            h('span.res-vchevron', null, open ? '⌃' : '⌄'),
+          );
+          const box = h('div.res-vgroup-body');
+          if (open) for (const v of g.items) box.append(versionRow(v));
+          groupsHost.append(h('div.res-vgroup' + (open ? '.open' : ''), null, head, box));
+        }
       }
-      if (!openKey || !listGroups.some((g) => g.key === openKey)) openKey = listGroups[0].key;
-      for (const g of listGroups) {
-        const open = openKey === g.key;
-        const head = h('button.res-vgroup-head', {
-          onclick: () => { openKey = open ? '' : g.key; draw(); },
-        },
-          h('span.grow', null, g.loader + ' ' + g.gv),
-          h('span.badge', null, String(g.items.length)),
-          h('span.res-vchevron', null, open ? '⌃' : '⌄'),
-        );
-        const box = h('div.res-vgroup-body');
-        if (open) for (const v of g.items) box.append(versionRow(v));
-        groupsHost.append(h('div.res-vgroup' + (open ? '.open' : ''), null, head, box));
+      window.Dom.clear(moreSlot);
+      if (hasMore) {
+        moreSlot.append(h('button.btn.btn-ghost.btn-sm.pressable', {
+          disabled: loadingMore ? true : null,
+          onclick: loadMore,
+        }, loadingMore ? '加载中…' : '加载更多旧版本'));
+      } else if (versions.length) {
+        moreSlot.append(h('div.faint', null, `已加载全部 ${versions.length} 个版本`));
       }
     };
 
-    body.append(tabs, groupsHost);
+    body.append(tabs, groupsHost, moreSlot);
     draw();
   }
 

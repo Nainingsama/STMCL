@@ -287,9 +287,13 @@ async function search(q) {
   return result;
 }
 
-/** 项目下的可选文件版本 */
+/** 项目下的可选文件版本（支持 offset/limit，CurseForge 自动按 50 条分页拉取）。 */
 async function versions(source, projectId, q = {}) {
-  const cacheKey = [source || 'modrinth', projectId, q.gameVersion || '', q.loader || '', q.type || 'mod'].join('\u0000');
+  const offset = Math.max(0, Number(q.offset) || 0);
+  const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+  const cacheKey = [
+    source || 'modrinth', projectId, q.gameVersion || '', q.loader || '', q.type || 'mod', offset, limit,
+  ].join('\u0000');
   const cached = cacheGet(versionsCache, cacheKey, 60_000);
   if (cached) return cached;
 
@@ -300,7 +304,10 @@ async function versions(source, projectId, q = {}) {
     list = list.slice().sort((a, b) => (Date.parse(b.date_published) || 0) - (Date.parse(a.date_published) || 0));
     if (q.gameVersion) list = list.filter((v) => (v.game_versions || []).includes(q.gameVersion));
     if (q.loader && q.type === 'mod') list = list.filter((v) => (v.loaders || []).map((x) => x.toLowerCase()).includes(q.loader.toLowerCase()));
-    const result = await Promise.all(list.slice(0, 30).map(async (v) => ({
+    const picked = list.slice(offset, offset + limit);
+    // 只为最近 40 个版本补前置标题，旧版本用 projectId，避免一次打开弹出上百个请求
+    const detailed = new Set(picked.slice(0, 40).map((v) => v.id));
+    const result = await Promise.all(picked.map(async (v) => ({
       id: v.id,
       name: v.name,
       versionNumber: v.version_number,
@@ -317,15 +324,16 @@ async function versions(source, projectId, q = {}) {
       })),
       dependencies: await Promise.all((v.dependencies || []).map(async (d) => ({
         projectId: d.project_id,
-        title: d.dependency_type === 'required' && d.project_id ? await depTitle(d.project_id) : '',
+        title: d.dependency_type === 'required' && d.project_id
+          ? (detailed.has(v.id) ? await depTitle(d.project_id) : d.project_id)
+          : '',
         type: d.dependency_type, // required / optional / embedded
       }))),
     })));
-    cacheSet(versionsCache, cacheKey, result, 80);
+    cacheSet(versionsCache, cacheKey, result, 120);
     return result;
   }
 
-  const data = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files`);
   const parseLoaders = (gvs) => {
     const out = [];
     for (const g of gvs || []) {
@@ -334,32 +342,50 @@ async function versions(source, projectId, q = {}) {
     }
     return out;
   };
-  let list = (data.data || []).map((f) => ({
-    id: String(f.id),
-    name: f.displayName || f.fileName,
-    versionNumber: f.displayName || f.fileName,
-    date: f.fileDate,
-    gameVersions: f.gameVersions || [],
-    loaders: parseLoaders(f.gameVersions),
-    versionType: f.releaseType === 2 ? 'beta' : (f.releaseType === 3 ? 'alpha' : 'release'),
-    files: [{
-      url: f.downloadUrl || '',
-      filename: f.fileName,
-      size: f.fileLength || 0,
-      hashSha1: '',
-      primary: true,
-    }],
-    dependencies: [],
-  }));
-  list = list.slice().sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)); // 新版在前
+  // CurseForge /files 单页最多 50 条，按 offset/limit 并行拉取需要的页
+  const pageSize = 50;
+  const indexes = [];
+  for (let i = 0; i < limit; i += pageSize) indexes.push(offset + i);
+  const pages = await Promise.all(indexes.map((index) => cfFetch(
+    `/mods/${encodeURIComponent(projectId)}/files`,
+    { index: String(index), pageSize: String(pageSize) },
+    { timeout: 15000, retries: 1 },
+  )));
+  const seen = new Set();
+  let list = [];
+  for (const page of pages) {
+    for (const f of page.data || []) {
+      const id = String(f.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      list.push({
+        id,
+        name: f.displayName || f.fileName,
+        versionNumber: f.displayName || f.fileName,
+        date: f.fileDate,
+        gameVersions: f.gameVersions || [],
+        loaders: parseLoaders(f.gameVersions),
+        versionType: f.releaseType === 2 ? 'beta' : (f.releaseType === 3 ? 'alpha' : 'release'),
+        files: [{
+          url: f.downloadUrl || '',
+          filename: f.fileName,
+          size: f.fileLength || 0,
+          hashSha1: '',
+          primary: true,
+        }],
+        dependencies: [],
+      });
+    }
+  }
+  list = list.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
   if (q.gameVersion) list = list.filter((v) => v.gameVersions.includes(q.gameVersion));
   if (q.loader && (q.type || 'mod') === 'mod') {
     const want = String(q.loader).toLowerCase();
     // 没有加载器信息的旧文件保留，避免整页被清空
     list = list.filter((v) => !v.loaders.length || v.loaders.includes(want));
   }
-  const result = list.slice(0, 30);
-  cacheSet(versionsCache, cacheKey, result, 80);
+  const result = list.slice(0, limit);
+  cacheSet(versionsCache, cacheKey, result, 120);
   return result;
 }
 
@@ -370,6 +396,33 @@ async function versions(source, projectId, q = {}) {
 async function planInstall(payload) {
   const { source, projectId, versionId, instance, dir: mcDirIn, type = 'mod' } = payload;
   const kind = PROJECT_TYPES[type] || PROJECT_TYPES.mod;
+
+  // 自定义安装位置：直接把所选文件放进用户选择的目录，不自动补前置。
+  const customDir = String(payload.customDir || '').trim();
+  if (customDir) {
+    const targetDir = path.resolve(customDir);
+    await fsp.mkdir(targetDir, { recursive: true });
+    if (source !== 'curseforge') {
+      const ver = await net.fetchJson(`${MODRINTH}/version/${encodeURIComponent(versionId)}`, { timeout: 15000 });
+      const file = (ver.files || []).find((f) => f.primary) || (ver.files || [])[0];
+      if (!file) throw new Error('该版本没有可用文件');
+      return {
+        items: [{ url: file.url, filename: file.filename, size: file.size, sha1: (file.hashes && file.hashes.sha1) || '', dir: targetDir, dep: false }],
+        gameVersion: '',
+        installedAlready: false,
+        customDir: targetDir,
+      };
+    }
+    const f = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(versionId)}`);
+    const file = f.data || {};
+    if (!file.downloadUrl) throw new Error('该文件没有直链（CF 限制），请改用 Modrinth 源');
+    return {
+      items: [{ url: file.downloadUrl, filename: file.fileName, size: file.fileLength || 0, sha1: '', dir: targetDir, dep: false }],
+      gameVersion: '',
+      installedAlready: false,
+      customDir: targetDir,
+    };
+  }
 
   // 目录兜底：前端传来的目录可能不含该实例（跨目录同名实例 / 旧缓存），
   // 在全部已配置游戏目录里找第一个真正存在版本 JSON 的
