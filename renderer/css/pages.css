@@ -586,6 +586,30 @@ body.theme-light .srv-addr-row { background: rgba(20, 30, 50, 0.05); }
   .res-col-versions { display: none; }
 }
 
+/* 资源版本弹窗：PCL 风格分组列表 */
+.res-vhead { display: flex; gap: 12px; align-items: flex-start; padding: 2px 2px 12px; border-bottom: 1px solid var(--card-border); }
+.res-vhead-icon { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; flex: none; background: rgba(255, 255, 255, 0.06); }
+.res-vhead .res-title { font-size: 16px; }
+.res-vhead .res-desc { min-height: 0; margin-top: 3px; }
+.res-vhead .res-meta { margin-top: 5px; gap: 10px; }
+.res-vtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.res-vtab { border: 1px solid var(--card-border); background: transparent; color: var(--text-dim); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.res-vtab:hover { border-color: var(--card-border-strong); color: var(--text); }
+.res-vtab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.res-vgroup { border: 1px solid var(--card-border); border-radius: 10px; background: rgba(255, 255, 255, 0.02); overflow: hidden; }
+.res-vgroup-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; background: transparent; border: 0; color: var(--text); font-size: 13px; font-weight: 650; text-align: left; cursor: pointer; }
+.res-vgroup-head:hover { background: rgba(255, 255, 255, 0.04); }
+.res-vgroup-body { padding: 0 12px 6px; }
+.res-vrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--card-border); }
+.res-vrow:first-child { border-top: 0; }
+.res-vbadge { width: 24px; height: 24px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(90, 160, 255, 0.15); color: #7fb0ff; font-size: 11px; font-weight: 700; }
+.res-vbadge.beta { background: rgba(240, 160, 32, 0.15); color: #f0b04a; }
+.res-vname { font-size: 13px; font-weight: 600; }
+.res-vmeta { font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.res-vrow .btn { flex: none; }
+.res-vchevron { color: var(--text-faint); }
+body.theme-light .res-vgroup { background: rgba(255, 255, 255, 0.65); }
+
 /* 日历：内容限宽居中，拉大后日期格也不会过肥 */
 .cal-card .cal-grid { max-width: 520px; margin: 0 auto; width: 100%; }
 .cal-card .cal-stats, .cal-card .cal-detail { max-width: 520px; margin-left: auto; margin-right: auto; }

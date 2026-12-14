@@ -158,7 +158,7 @@ function cfUrl(pathname, params) {
 }
 
 /** CurseForge 查询统一入口：有域走站点中转并保留站点错误文案。 */
-async function cfFetch(pathname, params, options = {}) {
+async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retries: retryOption = 2 } = {}) {
   const relay = domainCurseforge();
   if (relay && !relay.configured) {
     throw new Error('当前域尚未配置 CurseForge API Key，请联系域管理员');
@@ -166,8 +166,8 @@ async function cfFetch(pathname, params, options = {}) {
   if (!relay && !hasCfKey()) {
     throw new Error('CurseForge 未启用：请在设置里填写 API Key');
   }
-  const timeout = Math.max(3000, Number(options.timeout) || 20000);
-  const retries = Math.max(0, Number(options.retries) === undefined ? 2 : Number(options.retries));
+  const timeout = Math.max(3000, Number(timeoutOption) || 20000);
+  const retries = Math.max(0, Number(retryOption) || 0);
   const url = cfUrl(pathname, params);
   if (!relay) {
     return net.fetchJson(url, { headers: cfHeaders(), timeout, retries });
@@ -307,6 +307,7 @@ async function versions(source, projectId, q = {}) {
       date: v.date_published,
       gameVersions: (v.game_versions || []).slice(0, 5),
       loaders: v.loaders || [],
+      versionType: v.version_type || 'release',
       files: (v.files || []).map((f) => ({
         url: f.url,
         filename: f.filename,
@@ -340,6 +341,7 @@ async function versions(source, projectId, q = {}) {
     date: f.fileDate,
     gameVersions: f.gameVersions || [],
     loaders: parseLoaders(f.gameVersions),
+    versionType: f.releaseType === 2 ? 'beta' : (f.releaseType === 3 ? 'alpha' : 'release'),
     files: [{
       url: f.downloadUrl || '',
       filename: f.fileName,

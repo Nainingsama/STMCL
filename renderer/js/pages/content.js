@@ -4,7 +4,7 @@
  * 按实例版本与加载器筛选，自动补齐依赖。
  */
 (function () {
-  const { h, fmtNum, fmtDate } = window.Dom;
+  const { h, fmtNum, fmtDate, fmtRelative } = window.Dom;
   let rootEl = null;
   let state = { source: 'curseforge', type: 'mod', query: '', hits: [], total: 0, effectiveGv: '' };
   let autoLoaded = false;
@@ -564,88 +564,185 @@
   }
 
   async function showVersions(hit, sourceOverride) {
+    const source = sourceOverride || state.source;
     const modal = window.Modal.open({ title: hit.title, size: 'lg' });
     const body = modal.bodyEl;
     body.append(h('div.skeleton', { style: { height: '160px' } }));
+    let list = [];
     try {
-      let degradedVer = false;
-      let list = await window.smcl.contentVersions({ source: sourceOverride || state.source, projectId: hit.id, type: state.type, gameVersion: filters.gameVersion, loader: filters.loader });
-      if (!list.length && filters.gameVersion) {
-        // 实例版本没有适配文件：回退为全部版本（保留加载器筛选），并提示
-        degradedVer = true;
-        list = await window.smcl.contentVersions({ source: sourceOverride || state.source, projectId: hit.id, type: state.type, gameVersion: '', loader: filters.loader });
+      // 先取全部版本，再按 PCL 的方式用游戏版本标签和加载器分组筛选
+      list = await window.smcl.contentVersions({ source, projectId: hit.id, type: state.type });
+    } catch (e) {
+      const msg = String((e && e.message) || e)
+        .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
+        .replace(/^Error:\s*/, '');
+      window.Dom.clear(body).append(h('div.empty', null,
+        h('div.empty-icon', null, '📡'),
+        h('div', null, msg),
+        h('div.faint', { style: { marginTop: '4px' } }, 'CurseForge 中转偶尔超时，可以稍后重试'),
+        h('button.btn.btn-primary.btn-sm.pressable', {
+          style: { marginTop: '12px' },
+          onclick: () => {
+            modal.close(true);
+            showVersions(hit, sourceOverride);
+          },
+        }, '重试'),
+      ));
+      return;
+    }
+    window.Dom.clear(body);
+    if (!list.length) {
+      body.append(h('div.empty', null, '该资源没有可用版本'));
+      return;
+    }
+
+    const versions = list.filter((v) => (v.files || []).length);
+    const sourceLabel = source === 'curseforge' ? 'CurseForge' : 'Modrinth';
+    const updatedMs = Date.parse(hit.dateModified || '');
+    const updatedText = Number.isFinite(updatedMs) ? '更新 ' + fmtRelative(updatedMs) : '';
+    const icon = h('img.res-vhead-icon', {
+      src: hit.iconUrl || 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+      onerror: (e) => { e.target.style.visibility = 'hidden'; },
+    });
+    body.append(h('div.res-vhead', null,
+      icon,
+      h('div.grow', { style: { minWidth: 0 } },
+        h('div.res-title', null, hit.title),
+        h('div.res-desc', null, hit.description || ''),
+        h('div.res-meta', null,
+          h('span.badge.' + (source === 'curseforge' ? 'badge-orange' : 'badge-green'), null, sourceLabel),
+          h('span', null, '⬇ ' + fmtNum(hit.downloads)),
+          updatedText ? h('span', null, updatedText) : null,
+        ),
+      ),
+    ));
+
+    const loaderNames = { neoforge: 'NeoForge', forge: 'Forge', fabric: 'Fabric', quilt: 'Quilt' };
+    const loaderOrder = { NeoForge: 0, Forge: 1, Fabric: 2, Quilt: 3, '原版': 4 };
+    const mcOf = (v) => {
+      const gvs = (v.gameVersions || []).filter((g) => /^\d/.test(String(g)));
+      return gvs[0] || '其他';
+    };
+    const loaderOf = (v) => {
+      const lds = (v.loaders || []).map((x) => String(x).toLowerCase());
+      const found = ['neoforge', 'forge', 'fabric', 'quilt'].find((x) => lds.includes(x));
+      return found ? loaderNames[found] : '原版';
+    };
+    const loaderText = (v) => {
+      const lds = (v.loaders || []).map((x) => loaderNames[String(x).toLowerCase()] || String(x));
+      return lds.length ? lds.join('/') : '原版';
+    };
+    const gvSet = new Set();
+    for (const v of versions) {
+      for (const g of v.gameVersions || []) {
+        if (/^\d/.test(String(g))) gvSet.add(String(g));
       }
-      window.Dom.clear(body);
-      if (!list.length) {
-        body.append(h('div.empty', null, '该资源没有匹配当前版本的文件'));
+    }
+    const mcVersions = [...gvSet].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse();
+    let activeGv = 'all';
+    let openKey = null;
+    const tabs = h('div.res-vtabs');
+    const groupsHost = h('div.col', { style: { gap: '8px' } });
+
+    const groups = () => {
+      const filtered = activeGv === 'all' ? versions : versions.filter((v) => (v.gameVersions || []).includes(activeGv));
+      const map = new Map();
+      for (const v of filtered) {
+        const gv = activeGv === 'all' ? mcOf(v) : activeGv;
+        const loader = loaderOf(v);
+        const key = loader + '|' + gv;
+        if (!map.has(key)) map.set(key, { key, loader, gv, items: [] });
+        map.get(key).items.push(v);
+      }
+      const out = [...map.values()];
+      out.sort((a, b) => String(b.gv).localeCompare(String(a.gv), 'zh-CN', { numeric: true })
+        || (loaderOrder[a.loader] ?? 9) - (loaderOrder[b.loader] ?? 9));
+      for (const g of out) g.items.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+      return out;
+    };
+
+    const tab = (value, label) => h('button.res-vtab' + (activeGv === value ? '.active' : ''), {
+      onclick: () => { activeGv = value; openKey = null; draw(); },
+    }, label);
+
+    const versionRow = (v) => {
+      const file = (v.files || []).find((f) => f.primary) || (v.files || [])[0];
+      if (!file) return null;
+      const type = String(v.versionType || 'release').toLowerCase();
+      const beta = type === 'beta' || type === 'alpha';
+      const deps = (v.dependencies || []).filter((d) => d.type === 'required');
+      const dateMs = Date.parse(v.date || '');
+      const meta = [
+        loaderText(v),
+        (v.gameVersions || []).filter((g) => /^\d/.test(String(g))).slice(0, 3).join(', '),
+        file.filename,
+        Number.isFinite(dateMs) ? '更新于 ' + fmtRelative(dateMs) : '',
+        beta ? (type === 'alpha' ? 'Alpha' : '测试版') : '',
+      ].filter(Boolean).join(' · ');
+      return h('div.res-vrow', null,
+        h('span.res-vbadge' + (beta ? '.beta' : ''), null, beta ? (type === 'alpha' ? 'A' : 'B') : 'R'),
+        h('div.grow', { style: { minWidth: 0 } },
+          h('div.res-vname.ellipsis', { title: v.versionNumber || v.name }, v.versionNumber || v.name),
+          h('div.faint.res-vmeta', { title: meta }, meta),
+          deps.length ? h('div.faint.res-vmeta', null, '前置：' + deps.map((d) => d.title || d.projectId).join('、')) : null,
+        ),
+        h('button.btn.btn-primary.btn-sm.pressable', {
+          onclick: async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            btn.textContent = '选择位置…';
+            try {
+              const pick = await pickInstance(v, filters.instance
+                ? { id: filters.instance, dir: filters.instanceDir }
+                : null);
+              if (!pick) { btn.disabled = false; btn.textContent = '安装'; return; }
+              btn.textContent = '安装中…';
+              const target = (window.Store.get('installed') || []).find((x) => x.id === pick.id && (!pick.dir || x.dir === pick.dir))
+                || (window.Store.get('installed') || []).find((x) => x.id === pick.id);
+              const r = await window.smcl.contentInstall({
+                source, projectId: hit.id, versionId: v.id, instance: pick.id,
+                dir: (target && target.dir) || pick.dir, type: state.type,
+              });
+              window.Toast.success(`已安装 ${r.files.map((f) => f.filename).join('、')}${r.files.length > 1 ? '（含依赖）' : ''}`);
+              modal.close(true);
+            } catch (err) {
+              window.Toast.error(err.message.replace(/^Error: /, ''));
+              btn.disabled = false;
+              btn.textContent = '安装';
+            }
+          },
+        }, '安装'),
+      );
+    };
+
+    const draw = () => {
+      window.Dom.clear(tabs);
+      tabs.append(tab('all', '全部'));
+      for (const gv of mcVersions) tabs.append(tab(gv, gv));
+      window.Dom.clear(groupsHost);
+      const listGroups = groups();
+      if (!listGroups.length) {
+        groupsHost.append(h('div.empty', null, '该游戏版本没有可用文件'));
         return;
       }
-      if (degradedVer) {
-        body.append(h('div.banner.banner-warn', { style: { marginBottom: '10px' } },
-          `当前实例版本（${filters.gameVersion}）没有适配文件，已显示全部版本`));
+      if (!openKey || !listGroups.some((g) => g.key === openKey)) openKey = listGroups[0].key;
+      for (const g of listGroups) {
+        const open = openKey === g.key;
+        const head = h('button.res-vgroup-head', {
+          onclick: () => { openKey = open ? '' : g.key; draw(); },
+        },
+          h('span.grow', null, g.loader + ' ' + g.gv),
+          h('span.badge', null, String(g.items.length)),
+          h('span.res-vchevron', null, open ? '⌃' : '⌄'),
+        );
+        const box = h('div.res-vgroup-body');
+        if (open) for (const v of g.items) box.append(versionRow(v));
+        groupsHost.append(h('div.res-vgroup' + (open ? '.open' : ''), null, head, box));
       }
-      const listEl = h('div.col', { style: { gap: '8px' } });
-      for (const v of list.slice(0, 12)) {
-        const file = (v.files || []).find((f) => f.primary) || (v.files || [])[0];
-        if (!file) continue;
-        const requiredDeps = (v.dependencies || []).filter((d) => d.type === 'required');
-        // 安装时前置会自动带上；名称可点击跳到该前置的版本列表
-        listEl.append(h('div.dl-row', null,
-          h('div.grow', { style: { minWidth: 0 } },
-            h('div', { style: { fontWeight: '600', fontSize: '13px' } }, v.versionNumber || v.name),
-            h('div.faint', null, `${(v.gameVersions || []).slice(0, 3).join(', ')} · ${(v.loaders || []).join('/') || '-'}`),
-            requiredDeps.length ? h('div.faint', null,
-              '前置（安装时自动带上）：',
-              ...requiredDeps.map((d, i) => [
-                i > 0 ? '、' : null,
-                h('a', {
-                  style: { color: 'var(--accent-2)', cursor: 'pointer', textDecoration: 'underline' },
-                  title: '查看该前置的版本',
-                  onclick: async (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    try {
-                      const proj = await window.smcl.contentVersions({ source: 'modrinth', projectId: d.projectId, type: state.type, gameVersion: filters.gameVersion, loader: filters.loader });
-                      void proj;
-                      showVersions({ id: d.projectId, title: d.title || d.projectId }, 'modrinth');
-                    } catch (err) { window.Toast.error(err.message); }
-                  },
-                }, d.title || d.projectId),
-              ]),
-            ) : null,
-          ),
-          h('button.btn.btn-primary.btn-sm.pressable', {
-            onclick: async (e) => {
-              const btn = e.currentTarget;
-              btn.disabled = true;
-              btn.textContent = '选择位置…';
-              try {
-                const pick = await pickInstance(v, filters.instance
-                  ? { id: filters.instance, dir: filters.instanceDir }
-                  : null);
-                if (!pick) { btn.disabled = false; btn.textContent = '安装'; return; }
-                btn.textContent = '安装中…';
-                const target = (window.Store.get('installed') || []).find((x) => x.id === pick.id && (!pick.dir || x.dir === pick.dir))
-                  || (window.Store.get('installed') || []).find((x) => x.id === pick.id);
-                const r = await window.smcl.contentInstall({
-                  source: sourceOverride || state.source, projectId: hit.id, versionId: v.id, instance: pick.id,
-                  dir: (target && target.dir) || pick.dir, type: state.type,
-                });
-                window.Toast.success(`已安装 ${r.files.map((f) => f.filename).join('、')}${r.files.length > 1 ? '（含依赖）' : ''}`);
-                modal.close(true);
-              } catch (err) {
-                window.Toast.error(err.message.replace(/^Error: /, ''));
-                btn.disabled = false;
-                btn.textContent = '安装';
-              }
-            },
-          }, '安装'),
-        ));
-      }
-      body.append(listEl);
-    } catch (e) {
-      window.Dom.clear(body).append(h('div.empty', null, e.message.replace(/^Error: /, '')));
-    }
+    };
+
+    body.append(tabs, groupsHost);
+    draw();
   }
 
   window.Pages = window.Pages || {};
