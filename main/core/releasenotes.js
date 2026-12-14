@@ -1,10 +1,11 @@
 'use strict';
 /**
- * 更新日志读取：解析 CHANGELOG.md，按语义化版本取最新一段，供首页公告卡片使用。
+ * 更新日志读取：解析 CHANGELOG.md，优先取当前版本的一段，供首页公告卡片使用。
  * 打包后 CHANGELOG.md 位于 resources/app/CHANGELOG.md。
  */
 const fs = require('fs');
 const path = require('path');
+const { app } = require('electron');
 
 function candidates() {
   const list = [];
@@ -39,23 +40,17 @@ function parse(md) {
   return all;
 }
 
-function sortByVersionDesc(list) {
-  const key = (v) => String(v).split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
-  return list.slice().sort((a, b) => {
-    const ka = key(b.version);
-    const kb = key(a.version);
-    for (let i = 0; i < 4; i++) if ((ka[i] || 0) !== (kb[i] || 0)) return (ka[i] || 0) - (kb[i] || 0);
-    return 0;
-  });
-}
 
 function latest() {
+  // 公告是“当前版本更新了什么”，不能跨版本阶段按语义版本取最大：
+  // 旧 1.2.38 的版本号永远大于 0.1.x，会导致 0.x 公告一直显示 1.2.38。
+  let current = '';
+  try { current = String(app.getVersion() || '').replace(/^v/, ''); } catch {}
   for (const file of candidates()) {
     try {
-      const md = fs.readFileSync(file, 'utf8');
-      const all = sortByVersionDesc(parse(md));
+      const all = parse(fs.readFileSync(file, 'utf8'));
       if (!all.length) continue;
-      const top = all[0];
+      const top = all.find((item) => item.version === current) || all[0];
       return { ok: true, version: top.version, date: top.date, items: top.items };
     } catch {}
   }
