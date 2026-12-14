@@ -195,6 +195,7 @@ contextBridge.exposeInMainWorld('smcl', {
   appInfo: () => ipcRenderer.invoke('app:info'),
   checkUpdate: (opts) => ipcRenderer.invoke('update:check', opts || {}),
   prepareUpdate: (payload) => ipcRenderer.invoke('update:prepare', payload || {}),
+  cancelUpdate: () => ipcRenderer.invoke('update:cancel'),
   applyUpdate: () => ipcRenderer.invoke('update:apply'),
   updateState: () => ipcRenderer.invoke('update:state'),
   installUpdate: (asset) => ipcRenderer.invoke('update:install', { asset }),

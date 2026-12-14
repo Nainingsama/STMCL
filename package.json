@@ -1,12 +1,12 @@
 {
-  "name": "swustmcl",
+  "name": "stmcl",
   "productName": "STMCL",
-  "version": "1.2.38",
+  "version": "0.1.0",
   "description": "STMCL — 西南科技大学 Minecraft 启动器",
   "main": "main/main.js",
-  "author": "SWUSTMCL Contributors",
+  "author": "STMCL Contributors",
   "license": "MIT",
-  "homepage": "https://github.com/Nainingsama/SWUSTMCL",
+  "homepage": "https://github.com/Nainingsama/STMCL",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
@@ -28,12 +28,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Nainingsama/SWUSTMCL.git"
+    "url": "git+https://github.com/Nainingsama/STMCL.git"
   },
   "build": {
     "appId": "cn.swust.stmcl",
     "productName": "STMCL",
-    "copyright": "Copyright © 2026 SWUSTMCL Contributors",
+    "copyright": "Copyright © 2026 STMCL Contributors",
     "directories": {
       "output": "release",
       "buildResources": "build"

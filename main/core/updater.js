@@ -69,7 +69,7 @@ function readPreparedCache() {
 function cachedPrepared() {
   const cached = readPreparedCache();
   if (!cached) return null;
-  if (compareVersion(cached.version, currentVersion()) <= 0) return null;
+  if (!isNewerVersion(cached.version, currentVersion())) return null;
   const desired = settingsLib.all().updateChannel === 'beta' ? 'beta' : 'stable';
   if (cached.channel && cached.channel !== desired) return null;
   return {
@@ -84,6 +84,14 @@ function cachedPrepared() {
 
 function currentVersion() {
   return app.getVersion();
+}
+
+/** 一次性版本号迁移：当前 1.x 测试阶段允许皮肤站的 0.x 测试版作为更新。 */
+function isNewerVersion(version, current = currentVersion()) {
+  const a = String(version || '').replace(/^v/, '');
+  const b = String(current || '').replace(/^v/, '');
+  if (/^1\./.test(b) && /^0\./.test(a)) return true;
+  return compareVersion(a, b) > 0;
 }
 
 /** 语义化版本比较：>0 表示 a 更新 */
@@ -184,7 +192,14 @@ async function fetchManifest(channel) {
 
 /** 从多份清单中取版本较新的一份；同版本优先测试版，保持测试通道语义。 */
 function selectNewestManifest(manifests) {
-  return (manifests || []).filter(Boolean).slice().sort((a, b) => {
+  const list = (manifests || []).filter(Boolean);
+  // 1.x 测试阶段迁移到 0.x 版本号：优先选择 0.x 清单。
+  if (/^1\./.test(currentVersion())) {
+    const zero = list.filter((m) => /^0\./.test(String(m.version || '')))
+      .sort((a, b) => compareVersion(b.version, a.version))[0];
+    if (zero) return zero;
+  }
+  return list.slice().sort((a, b) => {
     const byVersion = compareVersion(b.version, a.version);
     if (byVersion) return byVersion;
     return (b.channel === 'beta' ? 1 : 0) - (a.channel === 'beta' ? 1 : 0);
@@ -225,7 +240,7 @@ async function check(opts = {}) {
   const manifest = await fetchPreferredManifest(channel);
   const version = String(manifest.version || '').replace(/^v/, '');
   if (!version) throw new Error('皮肤站更新清单缺少版本号');
-  const newer = compareVersion(version, currentVersion()) > 0;
+  const newer = isNewerVersion(version, currentVersion());
   const list = Array.isArray(manifest.assets) ? manifest.assets : [];
   const appAsset = list.find((a) => a && a.kind === 'app')
     || list.find((a) => a && /^app-.*\.zip$/i.test(String(a.name || '')));
@@ -295,8 +310,9 @@ function explain(zipPath) {
  * @param {object} asset check() 返回的 asset
  * @param {(p:object)=>void} [onProgress]
  */
-async function prepare(asset, onProgress) {
+async function prepare(asset, onProgress, signal) {
   const report = (p) => onProgress && onProgress(p);
+  if (signal && signal.aborted) throw Object.assign(new Error('已取消更新下载'), { aborted: true });
   if (!app.isPackaged) throw new Error('开发模式下不支持自更新');
   if (!asset || !isAllowedUpdateUrl(asset.url)) throw new Error('更新包地址不在允许的皮肤站范围内');
   const sha256 = String(asset.sha256 || '').toLowerCase();
@@ -344,6 +360,11 @@ async function prepare(asset, onProgress) {
 
   async function fetchWithWatchdog(url, dest, { stallMs = 15000, totalMs = 45 * 60 * 1000 } = {}) {
     const ac = new AbortController();
+    const onAbort = () => { try { ac.abort(); } catch {} };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
     let lastTick = Date.now();
     const killer = setTimeout(() => ac.abort(), totalMs);
     const watch = setInterval(() => {
@@ -369,6 +390,7 @@ async function prepare(asset, onProgress) {
     } finally {
       clearInterval(watch);
       clearTimeout(killer);
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -376,10 +398,12 @@ async function prepare(asset, onProgress) {
     await fetchWithWatchdog(asset.url, zipPath);
   } catch (e) {
     await fsp.unlink(zipPath).catch(() => {});
+    if (signal && signal.aborted) throw Object.assign(new Error('已取消更新下载'), { aborted: true });
     log.warn('皮肤站更新包下载失败：' + (e && e.message));
     throw new Error('皮肤站更新包下载失败：' + ((e && e.message) || '网络错误'));
   }
 
+  if (signal && signal.aborted) throw Object.assign(new Error('已取消更新下载'), { aborted: true });
   // ---------- 校验：体积 → SHA-256 → zip 结构 ----------
   report({ stage: 'verify', message: '校验更新包', percent: 92 });
   const size = fs.statSync(zipPath).size;
@@ -396,6 +420,7 @@ async function prepare(asset, onProgress) {
   }
   const structure = explain(zipPath);
 
+  if (signal && signal.aborted) throw Object.assign(new Error('已取消更新下载'), { aborted: true });
   // ---------- 解压 ----------
   report({ stage: 'extract', message: '解压更新包', percent: 95 });
   // Windows 上杀毒/索引器可能在解压后短暂占用文件，给删除操作重试机会
@@ -412,6 +437,7 @@ async function prepare(asset, onProgress) {
   await fsp.mkdir(updateDir, { recursive: true });
   const zip = new AdmZip(zipPath);
   for (const entry of zip.getEntries()) {
+    if (signal && signal.aborted) throw Object.assign(new Error('已取消更新下载'), { aborted: true });
     if (entry.isDirectory) continue;
     let rel = entry.entryName.split(String.fromCharCode(92)).join('/').replace(/^\.\/+/, '');
     if (structure.nested && rel.startsWith(structure.nested)) rel = rel.slice(structure.nested.length);

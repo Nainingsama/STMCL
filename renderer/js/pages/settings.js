@@ -524,7 +524,7 @@
         row('更新通道', '正式版只接收稳定更新；测试版会提前收到新功能，可能不稳定', updateChannel),
         row('诊断日志', '导出启动器最近日志、崩溃记录和最近 20 个实例日志（zip，不含账号密码）', h('button.btn.btn-sm.pressable', { onclick: () => window.exportDiagnostics() }, '导出日志')),
         row('关于', `星启 STMCL v${(window.Store.state.version || '')} · MIT License`,
-          h('button.btn.btn-ghost.btn-sm', { onclick: () => window.smcl.openUrl('https://github.com/Nainingsama/SWUSTMCL').catch(() => {}) }, 'GitHub')),
+          h('button.btn.btn-ghost.btn-sm', { onclick: () => window.smcl.openUrl('https://github.com/Nainingsama/STMCL').catch(() => {}) }, 'GitHub')),
       ),
     );
   }
@@ -546,7 +546,7 @@
           detail: '可以前往 Releases 页面手动下载；如果页面也打不开，给下载链接加加速前缀，例如 https://gh-proxy.com/ 加在原链接前。',
           okText: '打开下载页',
         }).then((ok) => {
-          if (ok) window.smcl.openUrl('https://github.com/Nainingsama/SWUSTMCL/releases').catch(() => {});
+          if (ok) window.smcl.openUrl('https://github.com/Nainingsama/STMCL/releases').catch(() => {});
         });
       } else {
         window.Toast.error(msg);

@@ -857,6 +857,7 @@ async function startManifestWatch() {
 // ------------------------------------------------------------ 启动器自更新巡查 + 后台预下载
 let bgUpdate = { status: 'idle', version: '', percent: 0, message: '', asset: null };
 let bgPreparePromise = null;
+let bgUpdateAbort = null;
 
 function updateStatePayload() {
   return {
@@ -881,27 +882,37 @@ function prepareUpdate(version, asset, notes) {
   if (bgPreparePromise) return bgPreparePromise;
   bgUpdate = { status: 'downloading', version, percent: 0, message: '准备下载…', asset };
   send('update:state', updateStatePayload());
-  bgPreparePromise = (async () => {
+  const ctl = new AbortController();
+  bgUpdateAbort = ctl;
+  let task = null;
+  task = (async () => {
     try {
       await core.updater.prepare({ ...asset, notes: notes || '' }, (p) => {
         if (p && typeof p.percent === 'number') bgUpdate.percent = p.percent;
         if (p && p.message) bgUpdate.message = p.message;
         send('update:progress', p);
         send('update:state', updateStatePayload());
-      });
+      }, ctl.signal);
       bgUpdate = { status: 'ready', version, percent: 100, message: '更新包已下载', asset };
       send('update:state', updateStatePayload());
       send('update:ready', { version, asset });
       return updateStatePayload();
     } catch (e) {
+      if (ctl.signal.aborted) {
+        bgUpdate = { status: 'idle', version: '', percent: 0, message: '', asset: null };
+        send('update:state', updateStatePayload());
+        throw new Error('已取消更新下载');
+      }
       bgUpdate = { status: 'error', version, percent: 0, message: String((e && e.message) || e), asset };
       send('update:state', updateStatePayload());
       throw e;
     } finally {
-      bgPreparePromise = null;
+      if (bgPreparePromise === task) bgPreparePromise = null;
+      if (bgUpdateAbort === ctl) bgUpdateAbort = null;
     }
   })();
-  return bgPreparePromise;
+  bgPreparePromise = task;
+  return task;
 }
 
 function startUpdateWatch() {
@@ -2673,6 +2684,18 @@ ipcMain.handle('update:check', async (_e, opts = {}) => {
 });
 
 ipcMain.handle('update:state', () => updateStatePayload());
+
+ipcMain.handle('update:cancel', () => {
+  if (bgUpdateAbort) {
+    try { bgUpdateAbort.abort(); } catch {}
+  }
+  bgPreparePromise = null;
+  if (bgUpdate.status === 'downloading') {
+    bgUpdate = { status: 'idle', version: '', percent: 0, message: '', asset: null };
+    send('update:state', updateStatePayload());
+  }
+  return { ok: true };
+});
 
 ipcMain.handle('update:prepare', async (_e, payload) => {
   const asset = payload && payload.asset;

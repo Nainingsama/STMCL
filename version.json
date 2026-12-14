@@ -1,24 +1,24 @@
 {
-  "version": "1.2.38",
-  "notes": "1.2.38：资源搜索加速与缓存、中文输入法不再误搜拼音；Modrinth/CurseForge 统一按下载量排序；版本安装时可选择目标实例。",
+  "version": "0.1.0",
+  "notes": "0.1.0 测试版：版本号切换为 0.x；更新弹窗下载按钮防重复点击，下载开始后仅保留取消/最小化，取消会真正中止并清理下载。",
   "assets": [
     {
-      "name": "app-1.2.38.zip",
-      "size": 209336147,
-      "sha256": "db58baa518abae1b0be257d6ef4fdc3844ea36a63f3d2d9162561c06e73e4644",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.38/app-1.2.38.zip"
+      "name": "app-0.1.0.zip",
+      "size": 209337068,
+      "sha256": "c399195a689f629f00e2f74a37c142b3b19ace2f0fbad6470bfd169c92e3fc7c",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.0/app-0.1.0.zip"
     },
     {
-      "name": "STMCL-1.2.38-win-x64.zip",
-      "size": 124871144,
-      "sha256": "4dae8fd08e6dcbb35bbb462e25eaf569b6074fa4aa750479390f116ad65da310",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.38/STMCL-1.2.38-win-x64.zip"
+      "name": "STMCL-0.1.0-win-x64.zip",
+      "size": 124872094,
+      "sha256": "32aec5ed5cc7578a55a1ec2b0c229b3d5ccbc6febefbdbeef74ea1dff5dcf9bc",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.0/STMCL-0.1.0-win-x64.zip"
     },
     {
-      "name": "STMCL-1.2.38-Setup-x64.exe",
-      "size": 94432124,
-      "sha256": "22a038396295bb7493cd14277d4e7049b6fda950cdff841bf8f670cc009ebf78",
-      "url": "https://www.swustmc.com/launcher-updates/1.2.38/STMCL-1.2.38-Setup-x64.exe"
+      "name": "STMCL-0.1.0-Setup-x64.exe",
+      "size": 94615081,
+      "sha256": "447359e1e7019773e18fb8b60bdfea8159b6a50351f1648fceebd127a5e6e7d3",
+      "url": "https://www.swustmc.com/launcher-updates/0.1.0/STMCL-0.1.0-Setup-x64.exe"
     }
   ]
 }

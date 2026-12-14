@@ -40,11 +40,11 @@
 
 > **国内下载慢？** 在下载链接前加加速前缀即可，例如：
 > 
->     https://gh-proxy.com/https://github.com/Nainingsama/SWUSTMCL/releases/download/v1.2.6/SWUSTMCL-1.2.6-Setup-x64.exe
+>     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v0.1.0/STMCL-0.1.0-Setup-x64.exe
 > 
 > 也可把前缀换成 https://ghproxy.net/ ；启动器内置更新在直连卡住 12 秒后会自动切换镜像。
 
-**直接使用**：下载 [Releases](https://github.com/Nainingsama/SWUSTMCL/releases) 里最新的 `SWUSTMCL-x.y.z-win-x64.zip`，解压到任意目录，双击 `SWUSTMCL.exe` —— 免安装，数据存在程序旁的 `userdata/`，删目录即卸载。
+**直接使用**：下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里最新的 `STMCL-x.y.z-win-x64.zip`，解压到任意目录，双击 `STMCL.exe` —— 免安装，数据存在程序旁的 `userdata/`，删目录即卸载。
 
 **从源码运行**（需要 Node.js 18+）：
 
@@ -124,7 +124,7 @@ test/                单元测试
 3. `npm test` 全绿后 `npm run build:win`
 4. 更新根目录 `version.json`：写入新版本、更新说明，以及 zip / Setup 等发布资产的 `name`、`size`、`sha256`、`url`（内置更新器的镜像兜底会读取它）
 5. 在 GitHub 创建同名 Tag（`vx.y.z`）的 Release，上传 `dist/STMCL-x.y.z-win-x64.zip`；如同时发布 NSIS 安装包，一并上传 `STMCL-x.y.z-Setup-x64.exe`，Release 说明直接引用 CHANGELOG 对应段落
-6. 客户端内置更新器会自动检查 `Nainingsama/STMCL` 的 Latest Release（增量校验后更新）
+6. 客户端内置更新器从皮肤站签名清单 `https://www.swustmc.com/api/plugins/launcher-update/manifest` 检查更新（体积 / SHA-256 / zip 结构校验）
 
 CHANGELOG 分类约定：`新增 Added` / `变更 Changed` / `修复 Fixed` / `移除 Removed` / `安全 Security`，面向用户描述行为变化，不写内部实现细节。
 

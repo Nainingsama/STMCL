@@ -45,6 +45,14 @@
     if (pct) pct.textContent = Math.round(updateJob.percent) + '%';
   }
 
+  async function cancelUpdateDownload() {
+    try { await window.smcl.cancelUpdate(); } catch {}
+    updateJob = null;
+    updateState = { status: 'idle', version: '', percent: 0, message: '' };
+    syncTopbarUpdate();
+    window.Toast.info('已取消更新下载');
+  }
+
   function ensureUpdateCard() {
     if (updateJob.card && document.body.contains(updateJob.card)) return updateJob.card;
     const close = h('button.iconbtn', {
@@ -286,7 +294,17 @@
             ),
           ),
         ),
-        footer: [h('button.btn.pressable', { onclick: () => modalRef.close(false) }, '后台继续')],
+        footer: [
+          h('button.btn.btn-ghost', { onclick: () => window.smcl.win.minimize() }, '最小化'),
+          h('button.btn.btn-danger.pressable', {
+            onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              e.currentTarget.textContent = '正在取消…';
+              await cancelUpdateDownload();
+              modalRef.close(false);
+            },
+          }, '取消'),
+        ],
       });
       setTimeout(() => {
         const percent = updateJob ? updateJob.percent : updateState.percent;
@@ -300,6 +318,15 @@
       const ready = updateState.status === 'ready' && updateState.version === r.version;
       const downloading = updateState.status === 'downloading' && updateState.version === r.version;
       let modalRef = null;
+      let downloadBtn = null;
+      let laterBtn = null;
+      let cancelBtn = null;
+      let downloadStarted = false;
+      const showCancelOnly = () => {
+        if (laterBtn) laterBtn.style.display = 'none';
+        if (downloadBtn) downloadBtn.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = '';
+      };
       modalRef = window.Modal.open({
         title: `启动器更新 ${r.version}`,
         body: (el) => {
@@ -322,14 +349,30 @@
           el.append(...nodes.filter(Boolean));
         },
         footer: [
-          h('button.btn.pressable', { onclick: () => modalRef.close(false) }, '稍后'),
+          h('button.btn.btn-ghost', { onclick: () => window.smcl.win.minimize() }, '最小化'),
+          laterBtn = h('button.btn.pressable', {
+            style: { display: downloading ? 'none' : '' },
+            onclick: () => modalRef.close(false),
+          }, '稍后'),
+          cancelBtn = h('button.btn.btn-danger.pressable', {
+            style: { display: downloading ? '' : 'none' },
+            onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              e.currentTarget.textContent = '正在取消…';
+              await cancelUpdateDownload();
+              modalRef.close(false);
+            },
+          }, '取消'),
           r.asset
             ? ready
               ? h('button.btn.btn-primary.pressable', { onclick: () => window.app.confirmUpdateInstall(r.version) }, '重启并安装')
               : downloading
-                ? h('button.btn.btn-primary.pressable', { onclick: () => window.app.showUpdateProgress() }, '查看下载进度')
-                : h('button.btn.btn-primary.pressable', {
+                ? null
+                : (downloadBtn = h('button.btn.btn-primary.pressable', {
                     onclick: async () => {
+                      if (downloadStarted) return;
+                      downloadStarted = true;
+                      showCancelOnly();
                       const body = modalRef.bodyEl;
                       updateJob = { running: true, version: r.version, asset: r.asset, percent: 0, message: '准备下载…', card: null };
                       window.Dom.clear(body).append(
@@ -346,12 +389,14 @@
                       } catch (e) {
                         updateJob = null;
                         modalRef.close(false);
+                        const msg = String((e && e.message) || e);
+                        if (/已取消更新下载/.test(msg)) return;
                         window.app.showUpdateFailure(r, e);
                       }
                     },
-                  }, '下载并安装')
+                  }, '下载并安装'))
             : h('button.btn.btn-primary.pressable', { onclick: () => window.smcl.openUrl(r.htmlUrl || 'https://www.swustmc.com/').catch(() => {}) }, '前往下载'),
-        ],
+        ].filter(Boolean),
       });
     },
 
