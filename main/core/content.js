@@ -26,14 +26,40 @@ const MODRINTH = 'https://api.modrinth.com/v2';
  */
 const translation = require('./translation');
 
+// 资源搜索/版本列表短缓存：重复查询、翻页返回、反复打开版本弹窗时直接命中。
+const searchCache = new Map();
+const versionsCache = new Map();
+const aliasCache = new Map();
+
+function cacheGet(map, key, ttlMs) {
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > ttlMs) {
+    map.delete(key);
+    return null;
+  }
+  return hit.value;
+}
+
+function cacheSet(map, key, value, maxSize = 100) {
+  map.set(key, { at: Date.now(), value });
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 async function chineseAlias(query) {
   // 离线译名库：命中直接返回（零延迟），未命中走 MC百科 在线并学习
   const local = translation.lookup(query);
   if (local) {
     return [{ mcmodId: '', zh: query, en: local, offline: true }];
   }
+  const cached = cacheGet(aliasCache, query, 10 * 60 * 1000);
+  if (cached) return cached;
   const url = `https://search.mcmod.cn/s?key=${encodeURIComponent(query)}&filter=mod`;
-  const html = await net.fetchJson(url, { raw: true, timeout: 10000, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' } });
+  const html = await net.fetchJson(url, { raw: true, timeout: 4000, retries: 0, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' } });
   const out = [];
   const re = /<a[^>]+href="https:\/\/www\.mcmod\.cn\/class\/(\d+)\.html"[^>]*>([\s\S]*?)<\/a>/g;
   let m;
@@ -48,6 +74,7 @@ async function chineseAlias(query) {
       });
     }
   }
+  cacheSet(aliasCache, query, out, 200);
   return out;
 }
 
@@ -131,7 +158,7 @@ function cfUrl(pathname, params) {
 }
 
 /** CurseForge 查询统一入口：有域走站点中转并保留站点错误文案。 */
-async function cfFetch(pathname, params) {
+async function cfFetch(pathname, params, options = {}) {
   const relay = domainCurseforge();
   if (relay && !relay.configured) {
     throw new Error('当前域尚未配置 CurseForge API Key，请联系域管理员');
@@ -139,16 +166,18 @@ async function cfFetch(pathname, params) {
   if (!relay && !hasCfKey()) {
     throw new Error('CurseForge 未启用：请在设置里填写 API Key');
   }
+  const timeout = Math.max(3000, Number(options.timeout) || 20000);
+  const retries = Math.max(0, Number(options.retries) === undefined ? 2 : Number(options.retries));
   const url = cfUrl(pathname, params);
   if (!relay) {
-    return net.fetchJson(url, { headers: cfHeaders(), timeout: 15000 });
+    return net.fetchJson(url, { headers: cfHeaders(), timeout, retries });
   }
   let lastError;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const response = await fetch(url, {
         headers: { Accept: 'application/json', 'User-Agent': 'SWUSTMCL' },
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(timeout),
       });
       const body = await response.text();
       let payload = null;
@@ -166,7 +195,7 @@ async function cfFetch(pathname, params) {
     } catch (error) {
       lastError = error;
       if (error.noRetry) throw error;
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      if (attempt < retries) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }
   }
   throw new Error('CurseForge 中转请求失败：' + ((lastError && lastError.message) || '网络错误'));
@@ -180,6 +209,12 @@ async function search(q) {
   const type = PROJECT_TYPES[q.type] || PROJECT_TYPES.mod;
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
+  const cacheKey = [
+    q.source || 'modrinth', q.type || 'mod', String(q.query || '').trim().toLowerCase(),
+    q.gameVersion || '', q.loader || '', limit, offset,
+  ].join('\u0000');
+  const cached = cacheGet(searchCache, cacheKey, 45_000);
+  if (cached) return cached;
 
   if (q.source !== 'curseforge') {
     const facets = [
@@ -192,10 +227,11 @@ async function search(q) {
       query: q.query || '',
       limit: String(limit),
       offset: String(offset),
+      index: 'downloads',
       facets: JSON.stringify(facets),
     });
     const data = await net.fetchJson(`${MODRINTH}/search?${params}`, { timeout: 15000 });
-    return {
+    const result = {
       source: 'modrinth',
       total: data.total_hits || 0,
       hits: (data.hits || []).map((h) => ({
@@ -212,6 +248,8 @@ async function search(q) {
         categories: (h.categories || []).slice(0, 4),
       })),
     };
+    cacheSet(searchCache, cacheKey, result);
+    return result;
   }
 
   // CurseForge
@@ -219,14 +257,15 @@ async function search(q) {
     gameId: '432', // Minecraft
     classId: String(type.cf),
     searchFilter: q.query || '',
-    gameVersion: q.gameVersion || '',
-    sortField: '2', // Popularity
+    // 与 Modrinth 一致：空关键词查热门时不带版本过滤
+    gameVersion: q.query ? (q.gameVersion || '') : '',
+    sortField: '6', // TotalDownloads
     sortOrder: 'desc',
     pageSize: String(limit),
     index: String(offset),
   });
-  const data = await cfFetch('/mods/search', params);
-  return {
+  const data = await cfFetch('/mods/search', params, { timeout: 10000, retries: 0 });
+  const result = {
     source: 'curseforge',
     // CurseForge 的总数在 pagination 里；data.data.length 只是当前页数量
     total: Number(data.pagination && data.pagination.totalCount) || (data.data && data.data.length) || 0,
@@ -244,10 +283,16 @@ async function search(q) {
       categories: (m.categories || []).slice(0, 4).map((c) => c.name),
     })),
   };
+  cacheSet(searchCache, cacheKey, result);
+  return result;
 }
 
 /** 项目下的可选文件版本 */
 async function versions(source, projectId, q = {}) {
+  const cacheKey = [source || 'modrinth', projectId, q.gameVersion || '', q.loader || '', q.type || 'mod'].join('\u0000');
+  const cached = cacheGet(versionsCache, cacheKey, 60_000);
+  if (cached) return cached;
+
   if (source !== 'curseforge') {
     const data = await net.fetchJson(`${MODRINTH}/project/${encodeURIComponent(projectId)}/version`, { timeout: 15000 });
     let list = data || [];
@@ -255,7 +300,7 @@ async function versions(source, projectId, q = {}) {
     list = list.slice().sort((a, b) => (Date.parse(b.date_published) || 0) - (Date.parse(a.date_published) || 0));
     if (q.gameVersion) list = list.filter((v) => (v.game_versions || []).includes(q.gameVersion));
     if (q.loader && q.type === 'mod') list = list.filter((v) => (v.loaders || []).map((x) => x.toLowerCase()).includes(q.loader.toLowerCase()));
-    return Promise.all(list.slice(0, 30).map(async (v) => ({
+    const result = await Promise.all(list.slice(0, 30).map(async (v) => ({
       id: v.id,
       name: v.name,
       versionNumber: v.version_number,
@@ -275,6 +320,8 @@ async function versions(source, projectId, q = {}) {
         type: d.dependency_type, // required / optional / embedded
       }))),
     })));
+    cacheSet(versionsCache, cacheKey, result, 80);
+    return result;
   }
 
   const data = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files`);
@@ -309,7 +356,9 @@ async function versions(source, projectId, q = {}) {
     // 没有加载器信息的旧文件保留，避免整页被清空
     list = list.filter((v) => !v.loaders.length || v.loaders.includes(want));
   }
-  return list.slice(0, 30);
+  const result = list.slice(0, 30);
+  cacheSet(versionsCache, cacheKey, result, 80);
+  return result;
 }
 
 /**

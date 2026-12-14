@@ -8,6 +8,7 @@
   let rootEl = null;
   let state = { source: 'curseforge', type: 'mod', query: '', hits: [], total: 0, effectiveGv: '' };
   let autoLoaded = false;
+  let searchComposing = false;
   let filters = { instance: '', instanceDir: '', gameVersion: '', loader: '' };
   let lastDomainId = null;
 
@@ -38,6 +39,7 @@
   function render(root) {
     rootEl = root;
     window.Dom.clear(root);
+    searchComposing = false;
     const activeDomain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
     const domainKey = (activeDomain && activeDomain.id) || 'personal';
     if (lastDomainId !== domainKey) {
@@ -50,11 +52,25 @@
     }
     if (window.DomainContext && window.DomainContext.renderResources) window.DomainContext.renderResources(root);
 
+    const scheduleQuery = window.Dom.debounce((value) => {
+      state.query = String(value || '').trim();
+      doSearch();
+    }, 350);
     const search = h('input.input', {
       placeholder: '搜索模组 / 光影 / 材质包…（回车立即搜索）',
       style: { maxWidth: '300px' },
-      oninput: window.Dom.debounce((e) => { state.query = e.target.value.trim(); doSearch(); }, 350),
+      oncompositionstart: () => { searchComposing = true; },
+      oncompositionend: () => {
+        searchComposing = false;
+        scheduleQuery(search.value);
+      },
+      oninput: (e) => {
+        // 输入法组合期间不搜拼音，等中文候选确认后再发起请求
+        if (searchComposing || e.isComposing) return;
+        scheduleQuery(e.target.value);
+      },
       onkeydown: (e) => {
+        if (e.isComposing || searchComposing) return;
         if (e.key === 'Enter') {
           state.query = e.target.value.trim();
           doSearch();
@@ -229,14 +245,14 @@
     const LBL = { forge: 'Forge', neoforge: 'NeoForge', fabric: 'Fabric', quilt: 'Quilt' };
     const ldr = filters.loader && filters.loader !== '原版' ? ' · ' + (LBL[filters.loader] || filters.loader) : '';
     if (filters.instance) {
-      hint.textContent = '安装到实例「' + filters.instance + '」 · 按 ' + (filters.gameVersion || '任意版本') + ldr + ' 筛选';
+      hint.textContent = '按实例「' + filters.instance + '」筛选 ' + (filters.gameVersion || '任意版本') + ldr + ' · 点击安装时可另选位置';
       return;
     }
     if (!filters.gameVersion && !filters.loader) {
-      hint.textContent = '未限定版本与加载器：显示全部热门内容（可用上方「版本选择 / 加载器」缩小范围）';
+      hint.textContent = '未限定版本与加载器：显示全部热门内容（安装时再选择目标实例）';
       return;
     }
-    hint.textContent = '按 ' + (filters.gameVersion || '任意版本') + ldr + ' 筛选（选择实例可自动对齐该实例的版本与加载器）';
+    hint.textContent = '按 ' + (filters.gameVersion || '任意版本') + ldr + ' 筛选（安装时再选择目标实例）';
   }
 
   // PCL 风格列表作为默认视图；旧版网格偏好不迁移，避免升级后仍停留在卡片视图
@@ -481,8 +497,8 @@
     );
   }
 
-  /** 安装前选择目标实例（未选实例时弹出） */
-  function pickInstance(file) {
+  /** 安装前选择目标实例：列出全部实例，完全匹配的排在前面。 */
+  function pickInstance(file, preferred = null) {
     return new Promise((resolve) => {
       const all = window.Store.get('installed') || [];
       if (!all.length) {
@@ -493,31 +509,53 @@
       const gvs = (file && file.gameVersions) || [];
       const lds = ((file && file.loaders) || []).map((x) => String(x).toLowerCase());
       const norm = (x) => String(x || '').toLowerCase();
-      const list = all.filter((v) => {
+      const compatible = (v) => {
         const gvOk = !gvs.length || gvs.includes(v.mcVersion);
         const instLoader = norm(v.loader);
         const ldOk = !lds.length || lds.includes(instLoader)
           || (instLoader === '原版' && lds.includes('minecraft'));
         return gvOk && ldOk;
+      };
+      const keyOf = (v) => (v && v.dir ? v.dir : '') + '|' + (v && v.id ? v.id : '');
+      const prefKey = preferred ? keyOf(preferred) : '';
+      const ordered = all.slice().sort((a, b) => {
+        if (prefKey && keyOf(a) === prefKey && keyOf(b) !== prefKey) return -1;
+        if (prefKey && keyOf(b) === prefKey && keyOf(a) !== prefKey) return 1;
+        const ac = compatible(a) ? 0 : 1;
+        const bc = compatible(b) ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        return String(a.displayName || a.id).localeCompare(String(b.displayName || b.id), 'zh-CN');
       });
-      // 没有完全匹配的实例时不硬拦：回退到全部实例并标注风险
-      const fallback = !list.length;
-      const pool = fallback ? all.slice() : list;
-      if (!pool.length) { resolve(null); return; }
+      const matched = ordered.filter(compatible).length;
+      const fileLabel = (file && file.files && file.files[0] && file.files[0].filename)
+        || (file && file.versionNumber) || '该版本';
       let m;
       m = window.Modal.open({
-        title: '选择安装到哪个实例',
+        title: '选择安装位置',
         body: (el) => {
-          el.append(h('div.muted', { style: { marginBottom: '8px' } },
-            fallback
-              ? '没有与该文件版本/加载器完全匹配的实例，以下实例可能不兼容：'
-              : '仅列出与「' + ((gvs[0] || '任意版本') + (lds.length ? ' · ' + lds.join('/') : '')) + '」匹配的实例：'));
-          for (const v of pool) {
-            el.append(h('button.menu-item', {
-              style: { width: '100%', justifyContent: 'flex-start' },
+          el.append(h('div.muted', { style: { marginBottom: '6px' } }, `安装「${fileLabel}」到哪个实例？`));
+          el.append(h('div.faint', { style: { marginBottom: '10px' } },
+            matched
+              ? `已按文件版本/加载器排序，前 ${matched} 个实例完全匹配。`
+              : '没有完全匹配的实例，以下实例可能不兼容。'));
+          const box = h('div.col', { style: { gap: '6px' } });
+          for (const v of ordered) {
+            const ok = compatible(v);
+            box.append(h('button.menu-item', {
+              style: { width: '100%', justifyContent: 'flex-start', gap: '8px' },
               onclick: () => m.close({ id: v.id, dir: v.dir || '' }),
-            }, v.id + (v.loader && v.loader !== '原版' ? ' · ' + v.loader : '') + (v.mcVersion ? ' · ' + v.mcVersion : '')));
+            },
+              h('span.grow', { style: { minWidth: 0, textAlign: 'left' } },
+                h('div.ellipsis', { title: v.displayName || v.id }, v.displayName || v.id),
+                h('div.faint.ellipsis', null,
+                  [v.loader && v.loader !== '原版' ? v.loader : '原版',
+                    v.mcVersion || '', v.dirName || ''].filter(Boolean).join(' · ')),
+              ),
+              ok ? h('span.badge.badge-green', null, '匹配') : h('span.badge.badge-orange', null, '不匹配'),
+              prefKey && keyOf(v) === prefKey ? h('span.badge.badge-blue', null, '当前筛选') : null,
+            ));
           }
+          el.append(box);
         },
         footer: [h('button.btn.pressable', { onclick: () => m.close(null) }, '取消')],
       });
@@ -545,10 +583,6 @@
       if (degradedVer) {
         body.append(h('div.banner.banner-warn', { style: { marginBottom: '10px' } },
           `当前实例版本（${filters.gameVersion}）没有适配文件，已显示全部版本`));
-      }
-      if (!filters.instance) {
-        body.append(h('div.banner', { style: { marginBottom: '10px' } },
-          '未选择实例：可以先浏览所有版本，点击「安装」时会让你选择要装到哪个实例。'));
       }
       const listEl = h('div.col', { style: { gap: '8px' } });
       for (const v of list.slice(0, 12)) {
@@ -584,25 +618,18 @@
             onclick: async (e) => {
               const btn = e.currentTarget;
               btn.disabled = true;
-              btn.textContent = '安装中…';
+              btn.textContent = '选择位置…';
               try {
-                let instId = filters.instance;
-                let instDir = filters.instanceDir;
-                if (!instId) {
-                  const pick = await pickInstance(v);
-                  if (!pick) { btn.disabled = false; btn.textContent = '安装'; return; }
-                  instId = pick.id;
-                  instDir = pick.dir;
-                  filters.instance = instId;
-                  filters.instanceDir = instDir;
-                  const selEl = rootEl.querySelector('#resInstance');
-                  if (selEl) { selEl.value = instId; updateFilters(); }
-                }
-                const target = (window.Store.get('installed') || []).find((x) => x.id === instId && (!instDir || x.dir === instDir))
-                  || (window.Store.get('installed') || []).find((x) => x.id === instId);
+                const pick = await pickInstance(v, filters.instance
+                  ? { id: filters.instance, dir: filters.instanceDir }
+                  : null);
+                if (!pick) { btn.disabled = false; btn.textContent = '安装'; return; }
+                btn.textContent = '安装中…';
+                const target = (window.Store.get('installed') || []).find((x) => x.id === pick.id && (!pick.dir || x.dir === pick.dir))
+                  || (window.Store.get('installed') || []).find((x) => x.id === pick.id);
                 const r = await window.smcl.contentInstall({
-                  source: sourceOverride || state.source, projectId: hit.id, versionId: v.id, instance: instId,
-                  dir: (target && target.dir) || instDir, type: state.type,
+                  source: sourceOverride || state.source, projectId: hit.id, versionId: v.id, instance: pick.id,
+                  dir: (target && target.dir) || pick.dir, type: state.type,
                 });
                 window.Toast.success(`已安装 ${r.files.map((f) => f.filename).join('、')}${r.files.length > 1 ? '（含依赖）' : ''}`);
                 modal.close(true);
