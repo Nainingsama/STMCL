@@ -133,7 +133,7 @@
           h('span.loader-mini', { style: { width: '20px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 18) }),
           h('div.grow', { style: { minWidth: 0 } },
             h('div.inst-id.ellipsis', null, v.id),
-            h('div.faint', null, (v.mcVersion || v.type) + (v.loader && v.loader !== '原版' ? ', ' + v.loader : '')),
+            h('div.faint', null, [v.mcVersion || v.type, v.loader && v.loader !== '原版' ? v.loader : '', v.dirName && v.dirName !== '主目录' ? v.dirName : ''].filter(Boolean).join(' · ')),
           ),
         ));
       }

@@ -77,7 +77,7 @@
     return list.find((inst) => loader && inst.loader === loader) || list[0];
   }
 
-  function progressTask(title) {
+  function progressTask(title, taskName = '', source = '域下载') {
     const text = h('div.faint', { style: { minHeight: '22px', lineHeight: '1.7' } }, '准备中…');
     const pct = h('span.pack-task-pct', null, '0%');
     const bar = h('div.progress-bar', { style: { width: '0%' } });
@@ -125,22 +125,27 @@
       card.remove();
     };
 
+    const record = (p, percent) => {
+      if (!taskName || !window.Tasks) return;
+      window.Tasks.update(taskName, source, { ...p, percent });
+    };
     unsub = window.smcl.onDomainPackProgress((p) => {
       if (!p || (p.task && p.task !== 'install')) return;
       text.textContent = p.message || '处理中…';
+      let percent = 30;
       if (p.stage === 'upload') {
-        setPercent(p.total ? Math.round(((p.uploaded || 0) / p.total) * 100) : 60);
+        percent = p.total ? Math.round(((p.uploaded || 0) / p.total) * 100) : 60;
       } else if (p.stage === 'files') {
         if (p.totalBytes) {
-          setPercent(Math.round(((p.bytes || 0) / p.totalBytes) * 100));
+          percent = Math.round(((p.bytes || 0) / p.totalBytes) * 100);
         } else {
-          setPercent(p.total ? Math.round(((p.done || 0) / p.total) * 100) : 60);
+          percent = p.total ? Math.round(((p.done || 0) / p.total) * 100) : 60;
         }
       } else if (p.percent) {
-        setPercent(Math.max(2, Number(p.percent) || 2));
-      } else {
-        setPercent(30);
+        percent = Math.max(2, Number(p.percent) || 2);
       }
+      setPercent(percent);
+      record(p, percent);
     });
     return {
       set(message) { text.textContent = message; },
@@ -149,6 +154,7 @@
         setPercent(100);
         text.textContent = '整合包已就绪';
         card.classList.add('done');
+        record({ stage: 'done', message: '整合包已就绪' }, 100);
         if (removeTimer) clearTimeout(removeTimer);
         removeTimer = setTimeout(() => card.remove(), 2500);
       },
@@ -159,12 +165,16 @@
         pct.textContent = '失败';
         closeBtn.hidden = false;
         setCollapsed(false);
+        if (taskName && window.Tasks) window.Tasks.fail(taskName, message, source);
       },
     };
   }
 
-  async function runInstall(payload, title) {
-    const progress = progressTask(title);
+  async function runInstall(payload, title, taskName = '') {
+    const domain = activeDomain();
+    const source = (domain && (domain.name || domain.url)) || '域下载';
+    const progress = progressTask(title, taskName, source);
+    if (taskName && window.Tasks) window.Tasks.begin(taskName, source);
     try {
       const result = await window.smcl.domainPackInstall(payload);
       progress.close();
@@ -412,7 +422,8 @@
         serverId: srv.id,
         mcDir: current ? current.dir : '',
         instanceId: current ? current.id : '',
-      }, current ? '正在更新可选整合包…' : '正在下载可选整合包…');
+      }, current ? '正在更新可选整合包…' : '正在下载可选整合包…',
+      (pack.name || '可选整合包') + (current ? '（更新）' : '（下载）'));
       return result ? { id: result.instanceId, dir: result.dir } : null;
     }
 
@@ -429,7 +440,8 @@
       serverId: srv.id,
       mcDir: current ? current.dir : '',
       instanceId: current ? current.id : '',
-    }, current ? '正在更新必装整合包…' : '正在安装必装整合包…');
+    }, current ? '正在更新必装整合包…' : '正在安装必装整合包…',
+    (pack.name || '必装整合包') + (current ? '（更新）' : '（安装）'));
     return result ? { id: result.instanceId, dir: result.dir } : null;
   }
 
@@ -463,7 +475,8 @@
       serverId: srv.id,
       mcDir: current ? current.dir : '',
       instanceId: current ? current.id : '',
-    }, st.upToDate ? '正在校验整合包…' : (current ? '正在更新整合包…' : '正在下载整合包…'));
+    }, st.upToDate ? '正在校验整合包…' : (current ? '正在更新整合包…' : '正在下载整合包…'),
+    (pack.name || '整合包') + (st.upToDate ? '（校验）' : current ? '（更新）' : '（下载）'));
     if (result) {
       const latest = Number(pack.latestVersion) || 0;
       stateCache.set(cacheKey(srv), {

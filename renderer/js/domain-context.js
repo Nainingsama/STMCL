@@ -285,23 +285,39 @@
   }
 
   async function download(item, resource) {
+    const taskName = '下载域资源 ' + (resource.name || '');
+    const source = (item && item.name) || '域下载';
+    if (window.Tasks) window.Tasks.begin(taskName, source);
     try {
       window.Toast.info('正在下载 ' + resource.name + '…');
       const file = await window.smcl.domainDownloadResource(item.id, resource.id);
+      if (window.Tasks) window.Tasks.update(taskName, source, { stage: 'done', percent: 100, message: '已下载' });
       window.Toast.success('已下载到：' + file.path);
-    } catch (e) { window.Toast.error(String((e && e.message) || e)); }
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (window.Tasks) window.Tasks.fail(taskName, msg, source);
+      window.Toast.error(msg);
+    }
   }
 
   async function importPack(item, resource) {
+    const taskName = '下载域整合包 ' + (resource.name || '');
+    const source = (item && item.name) || '域下载';
+    if (window.Tasks) window.Tasks.begin(taskName, source);
     try {
       window.Toast.info('正在下载整合包…');
       const file = await window.smcl.domainDownloadResource(item.id, resource.id);
+      if (window.Tasks) window.Tasks.update(taskName, source, { stage: 'done', percent: 100, message: '已下载' });
       const ok = await window.Modal.confirm({ title: '导入整合包', message: '已下载「' + resource.name + '」，现在导入为新实例？', okText: '导入' });
       if (!ok) return;
       window.Toast.info('正在导入整合包…');
       await window.smcl.installPack(file.path);
       window.Toast.success('整合包导入完成');
-    } catch (e) { window.Toast.error(String((e && e.message) || e)); }
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (window.Tasks) window.Tasks.fail(taskName, msg, source);
+      window.Toast.error(msg);
+    }
   }
 
   async function install(item, resource) {
@@ -320,11 +336,19 @@
             const picked = installed.find((v) => v.id === sel.value);
             modal.close(null);
             if (!picked) return;
+            const taskName = '安装域资源 ' + (resource.name || '');
+            const source = (item && item.name) || '域下载';
+            if (window.Tasks) window.Tasks.begin(taskName, source);
             try {
               window.Toast.info('正在下载并安装…');
               const file = await window.smcl.domainInstallResource(item.id, resource.id, picked.dir);
+              if (window.Tasks) window.Tasks.update(taskName, source, { stage: 'done', percent: 100, message: '已安装' });
               window.Toast.success('已安装：' + file.path);
-            } catch (e) { window.Toast.error(String((e && e.message) || e)); }
+            } catch (e) {
+              const msg = String((e && e.message) || e);
+              if (window.Tasks) window.Tasks.fail(taskName, msg, source);
+              window.Toast.error(msg);
+            }
           },
         }, '安装'),
       ],

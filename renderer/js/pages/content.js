@@ -111,7 +111,8 @@
       }, label));
     }
 
-    filters.instance = filters.instance || (window.Store.get('installed') || [])[0]?.id || '';
+    // 默认不绑定实例/版本/加载器：先展示全部热门资源，用户再自行筛选。
+    filters.instance = filters.instance || '';
     const instanceSel = h('select.select#resInstance', {
       style: { maxWidth: '340px', minWidth: '200px', fontSize: '13px', fontWeight: '600', color: 'var(--text)' },
       onchange: () => {
@@ -214,11 +215,13 @@
   function fillInstances(sel) {
     window.Dom.clear(sel);
     const list = window.Store.get('installed') || [];
-    if (!list.length) sel.append(h('option', { value: '' }, '（暂无实例）'));
+    sel.append(h('option', { value: '' }, '不按默认实例选择'));
+    if (!list.length) sel.append(h('option', { value: '', disabled: true }, '（暂无实例）'));
     for (const v of list) {
       sel.append(h('option', { value: v.id, dataset: { dir: v.dir || '', mc: v.mcVersion || '', loader: v.loader } },
         (v.mcVersion && v.mcVersion !== v.id ? `${v.id} · ${v.mcVersion}` : v.id)));
     }
+    sel.value = filters.instance || '';
   }
 
   function updateFilters() {
@@ -581,11 +584,19 @@
     const body = modal.bodyEl;
     body.append(h('div.skeleton', { style: { height: '160px' } }));
     const PAGE = 50;
+    // 沿用资源页当前的版本/加载器筛选；全部时仍按不加过滤的旧逻辑。
+    const initialGv = String(filters.gameVersion || '');
+    const initialLoader = String(filters.loader || '');
     let list = [];
     let meta = null;
     try {
       const [loaded, info] = await Promise.all([
-        window.smcl.contentVersions({ source, projectId: hit.id, type: state.type, offset: 0, limit: PAGE }),
+        window.smcl.contentVersions({
+          source, projectId: hit.id, type: state.type,
+          gameVersion: initialGv || undefined,
+          loader: initialLoader || undefined,
+          offset: 0, limit: PAGE,
+        }),
         window.smcl.contentProjectMeta
           ? window.smcl.contentProjectMeta({ source, projectId: hit.id }).catch(() => null)
           : Promise.resolve(null),
@@ -675,12 +686,17 @@
       return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse();
     };
     let mcVersions = collectMcVersions();
-    let activeGv = 'all';
+    if (initialGv && !mcVersions.includes(initialGv)) mcVersions = [initialGv, ...mcVersions];
+    let activeGv = initialGv || 'all';
+    const loaderFilter = initialLoader;
     let openKey = null;
     const groupState = new Map();
     const tabLoading = new Set();
+    // 用户明确选择了「游戏版本 + 加载器」时，直接展开该组合的已加载版本，
+    // 不再先只露出 5 个最新版本；未筛选时仍保持紧凑的 5 条。
+    const expandedFilter = Boolean(initialGv && loaderFilter);
     const stateOf = (key) => {
-      if (!groupState.has(key)) groupState.set(key, { visible: 5, hasMore: true, loading: false });
+      if (!groupState.has(key)) groupState.set(key, { visible: expandedFilter ? PAGE : 5, hasMore: true, loading: false });
       return groupState.get(key);
     };
     const tabs = h('div.res-vtabs');
@@ -700,7 +716,8 @@
     };
 
     const groups = () => {
-      const filtered = activeGv === 'all' ? versions : versions.filter((v) => (v.gameVersions || []).includes(activeGv));
+      const filtered = (activeGv === 'all' ? versions : versions.filter((v) => (v.gameVersions || []).includes(activeGv)))
+        .filter((v) => !loaderFilter || loaderKeyOf(v) === loaderFilter);
       const map = new Map();
       for (const v of filtered) {
         const gv = activeGv === 'all' ? mcOf(v) : activeGv;
@@ -723,7 +740,8 @@
       draw();
       try {
         const more = await window.smcl.contentVersions({
-          source, projectId: hit.id, type: state.type, gameVersion: gv, offset: 0, limit: PAGE,
+          source, projectId: hit.id, type: state.type, gameVersion: gv,
+          loader: loaderFilter || undefined, offset: 0, limit: PAGE,
         });
         mergeVersions(more);
       } catch (e) {
