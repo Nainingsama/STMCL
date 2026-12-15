@@ -28,8 +28,8 @@ const MODRINTH = 'https://api.modrinth.com/v2';
 const translation = require('./translation');
 
 // 资源搜索/版本列表缓存：内存命中优先，同时落盘，重启后仍能加速。
-const SEARCH_TTL = 10 * 60 * 1000;
-// 网络失败时允许回退到更旧的搜索结果，避免中转抖动时整页报错。
+const SEARCH_TTL = 30 * 60 * 1000;
+// 更旧的缓存用于「先展示再后台刷新」和网络失败兜底，避免打开页面先干等。
 const SEARCH_STALE_TTL = 24 * 60 * 60 * 1000;
 const VERSIONS_TTL = 60 * 60 * 1000;
 let searchCache = new Map();
@@ -108,6 +108,49 @@ function cacheSet(map, key, value, maxSize = 100, persistName = '') {
     map.delete(oldest);
   }
   if (persistName) persistCache(persistName, map);
+}
+
+/** 搜索缓存键：按「实际会发给接口的筛选条件」归一化，避免空关键词时不同筛选命中不了同一份缓存。 */
+function searchCacheKey(q) {
+  const source = q.source || 'modrinth';
+  const type = q.type || 'mod';
+  const query = String(q.query || '').trim().toLowerCase();
+  const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
+  const offset = Math.max(0, Number(q.offset) || 0);
+  const effectiveGv = query ? String(q.gameVersion || '') : '';
+  const effectiveLoader = (source !== 'curseforge' && type === 'mod')
+    ? String(q.loader || '').toLowerCase() : '';
+  return [source, type, query, effectiveGv, effectiveLoader, limit, offset].join('\u0000');
+}
+
+function legacySearchCacheKey(q) {
+  const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
+  const offset = Math.max(0, Number(q.offset) || 0);
+  return [
+    q.source || 'modrinth', q.type || 'mod', String(q.query || '').trim().toLowerCase(),
+    q.gameVersion || '', q.loader || '', limit, offset,
+  ].join('\u0000');
+}
+
+function findSearchCache(q) {
+  ensureDiskCache();
+  const key = searchCacheKey(q);
+  let hit = searchCache.get(key);
+  if (!hit) {
+    const oldKey = legacySearchCacheKey(q);
+    if (oldKey !== key) hit = searchCache.get(oldKey);
+  }
+  if (!hit) return null;
+  const age = Date.now() - hit.at;
+  if (age > SEARCH_STALE_TTL) return null;
+  return { key, hit, age, stale: age > SEARCH_TTL };
+}
+
+/** 只读缓存（立即返回给界面展示，不等待网络）。 */
+function searchCached(q) {
+  const found = findSearchCache(q || {});
+  if (!found) return null;
+  return { ...found.hit.value, __stale: found.stale, __cachedAt: found.hit.at };
 }
 
 async function chineseAlias(query) {
@@ -256,20 +299,12 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
  * 搜索
  * @param {object} q { source:'modrinth'|'curseforge', type:'mod'|'shader'|'resourcepack'|'modpack', query, gameVersion, loader, offset, limit }
  */
-async function search(q) {
-  ensureDiskCache();
+const inflightSearch = new Map();
+
+async function runSearch(q, cacheKey, stale) {
   const type = PROJECT_TYPES[q.type] || PROJECT_TYPES.mod;
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
-  const cacheKey = [
-    q.source || 'modrinth', q.type || 'mod', String(q.query || '').trim().toLowerCase(),
-    q.gameVersion || '', q.loader || '', limit, offset,
-  ].join('\u0000');
-  const previous = searchCache.get(cacheKey);
-  const cached = cacheGet(searchCache, cacheKey, SEARCH_TTL);
-  if (cached) return cached;
-  const stale = previous && Date.now() - previous.at <= SEARCH_STALE_TTL ? previous.value : null;
-
   try {
     if (q.source !== 'curseforge') {
       const facets = [
@@ -344,6 +379,39 @@ async function search(q) {
     if (stale) return stale;
     throw error;
   }
+}
+
+async function search(q) {
+  ensureDiskCache();
+  const found = findSearchCache(q);
+  const cacheKey = searchCacheKey(q);
+  if (found && !found.stale) {
+    // 旧格式缓存键命中后顺手迁移到新键，后续筛选切换也能复用。
+    if (found.key !== cacheKey) cacheSet(searchCache, cacheKey, found.hit.value, 120, 'content-search.json');
+    return found.hit.value;
+  }
+  if (inflightSearch.has(cacheKey)) return inflightSearch.get(cacheKey);
+  const pending = runSearch(q, cacheKey, found ? found.hit.value : null)
+    .finally(() => inflightSearch.delete(cacheKey));
+  inflightSearch.set(cacheKey, pending);
+  return pending;
+}
+
+/** 启动后在后台预热默认热门搜索（Modrinth / 当前域 CurseForge 中转）。 */
+async function prefetchDefaultSearch() {
+  ensureDiskCache();
+  const base = { type: 'mod', query: '', gameVersion: '', loader: '', limit: 24, offset: 0 };
+  const jobs = [];
+  for (const source of ['modrinth', 'curseforge']) {
+    if (source === 'curseforge' && !hasCfKey()) continue;
+    const q = { ...base, source };
+    const found = findSearchCache(q);
+    if (found && !found.stale) continue;
+    jobs.push(search(q).catch(() => null));
+  }
+  if (!jobs.length) return { warmed: 0 };
+  await Promise.all(jobs);
+  return { warmed: jobs.length };
 }
 
 /** 项目下的可选文件版本（支持 offset/limit，CurseForge 自动按 50 条分页拉取）。 */
@@ -675,4 +743,4 @@ async function resolveCurseforgeFile(projectId, fileId) {
   };
 }
 
-module.exports = { search, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile };
+module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile };

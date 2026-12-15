@@ -35,6 +35,9 @@
     window.Store.on('installed', () => {
       if (rootEl && window.Store.state.view === 'servers') draw();
     });
+    window.Store.on('domain', () => {
+      if (rootEl && window.Store.state.view === 'servers') draw();
+    });
     window.addEventListener('swustmcl:servers-changed', () => {
       if (rootEl && window.Store.state.view === 'servers') draw();
     });
@@ -182,6 +185,8 @@
     const boundText = boundLocal
       ? ' · 手动实例「' + (boundLocal.displayName || boundLocal.id) + '」'
       : '';
+    const joinBtn = h('button.btn.btn-primary.btn-sm.srv-join.pressable', { style: { flex: '1' }, onclick: () => joinFlow(srv) }, ic('play', 14), '进服');
+    window.ServerActions.syncJoinButton(srv, joinBtn);
     const avatarEl = h('div.srv-avatar', null, (srv.name || '?').slice(0, 1));
     const card = h('div.card.srv-card', { dataset: { srvKey: srv.host + ':' + srv.port } },
       h('div.srv-head', null,
@@ -191,6 +196,7 @@
             h('span.srv-name.ellipsis', { title: srv.name }, srv.name),
             srv.builtin ? h('span.badge.badge-blue', null, '校服') : null,
             pack ? h('span.badge.badge-orange', null, pack.policy === 'required' ? '必装' : '可选') : null,
+            window.ServerActions.packUpdateBadge(srv),
             srv.domain && !pack ? h('span.badge', { title: '域管理员尚未给该服务器绑定整合包' }, '未绑定整合包') : null,
           ),
           h('div.faint', null,
@@ -200,6 +206,7 @@
                 : '来自域 · 未绑定整合包' + (boundLocal ? boundText : ' · 进服时选择本地实例'))
                 + ((srv.altHosts || []).length ? ' · 次 IP ' + srv.altHosts.length + ' 个' : '')
               : srv.instanceId ? (boundOk ? '绑定实例：' + srv.instanceId : '绑定实例未安装：' + srv.instanceId) : '未绑定整合包'),
+          window.ServerActions.packUpdateHint(srv),
         ),
         dot,
         srv.domain ? null : h('button.iconbtn', { title: '编辑 / 删除', onclick: () => editServerFlow(srv) }, ic('dots', 16)),
@@ -210,7 +217,7 @@
       h('div.row', { style: { gap: '6px', marginTop: '8px' } },
         window.ServerActions.packButton(srv),
         bindActionButton(srv),
-        h('button.btn.btn-primary.btn-sm.srv-join.pressable', { style: { flex: '1' }, onclick: () => joinFlow(srv) }, ic('play', 14), '进服'),
+        joinBtn,
       ),
     );
     card.__dot = dot; card.__pb = pb; card.__meta = meta; card.__avatar = avatarEl;
@@ -222,12 +229,17 @@
     const pb = playersBar(srv);
     const meta = metaLine(srv);
     const rowAvatarEl = h('div.srv-avatar.sm', null, (srv.name || '?').slice(0, 1));
+    const rowJoinBtn = h('button.btn.btn-primary.btn-xs.pressable', { onclick: () => joinFlow(srv) }, ic('play', 13), '进服');
+    window.ServerActions.syncJoinButton(srv, rowJoinBtn);
     const row = h('div.ver-row', { dataset: { srvKey: srv.host + ':' + srv.port } },
       dot,
       rowAvatarEl,
       h('div.grow', { style: { minWidth: 0 } },
-        h('div.ver-row-name.ellipsis', { title: srv.name }, srv.name + (srv.builtin ? '（校服）' : '') + (srv.pack ? (srv.pack.policy === 'required' ? '（必装整合包）' : '（可选整合包）') : (srv.domain ? '（未绑定整合包）' : ''))),
+        h('div.ver-row-name.ellipsis', { title: srv.name },
+          srv.name + (srv.builtin ? '（校服）' : '') + (srv.pack ? (srv.pack.policy === 'required' ? '（必装整合包）' : '（可选整合包）') : (srv.domain ? '（未绑定整合包）' : '')),
+          window.ServerActions.packUpdateBadge(srv)),
         meta,
+        window.ServerActions.packUpdateHint(srv),
       ),
       h('span.mono.faint', { style: { flex: 'none' } }, srv.host + ':' + srv.port),
       pb,
@@ -236,7 +248,7 @@
       }, ic('copy', 14)),
       window.ServerActions.packButton(srv),
       bindActionButton(srv, 'btn-xs'),
-      h('button.btn.btn-primary.btn-xs.pressable', { onclick: () => joinFlow(srv) }, ic('play', 13), '进服'),
+      rowJoinBtn,
       srv.domain ? null : h('button.iconbtn', { title: '编辑 / 删除', onclick: () => editServerFlow(srv) }, ic('dots', 16)),
     );
     row.__dot = dot; row.__pb = pb; row.__meta = meta; row.__avatar = rowAvatarEl;
@@ -370,7 +382,13 @@
     render,
     // 只有真正进入服务器页/再次点击导航时探测；焦点切换、程序化 onShow 不触发。
     onShow() { ensureSub(); },
-    onEnter() { if (rootEl) { lastPing = {}; draw(true); } },
-    onReclick() { if (rootEl) { lastPing = {}; draw(true); } },
+    onEnter() {
+      if (rootEl) { lastPing = {}; draw(true); }
+      if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
+    },
+    onReclick() {
+      if (rootEl) { lastPing = {}; draw(true); }
+      if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
+    },
   };
 })();

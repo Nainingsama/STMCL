@@ -165,6 +165,7 @@ async function collectFiles(instanceDir, instanceId) {
       if (SKIP_FILES.has(entry.name)
         || isPrivatePackFile(rel)
         || /\.(log(\.\d+)?|lck|tmp)$/i.test(entry.name)
+        || /\.swustmcl-download(?:\.part)?$/i.test(entry.name)
         || /^(hs_err_pid|replay_pid)/i.test(entry.name)) continue;
       if (!relBase && (entry.name === `${instanceId}.json` || entry.name === `${instanceId}.jar`)) continue;
       const full = path.join(current, entry.name);
@@ -340,9 +341,34 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
   }
 }
 
+function normalizeManifestFiles(manifestFiles, scan) {
+  const scannedByPath = new Map(scan.files.map((file) => [file.path, file]));
+  const out = [];
+  const seen = new Set();
+  for (const raw of manifestFiles) {
+    if (!raw || typeof raw !== 'object') continue;
+    const rel = safe.safeEntryName(String(raw.path || ''));
+    if (!rel) throw new Error('发布清单包含不安全的路径');
+    if (seen.has(rel)) continue;
+    const hash = String(raw.hash || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error(`发布清单文件哈希不合法：${rel}`);
+    const size = Number(raw.size);
+    if (!Number.isFinite(size) || size < 0) throw new Error(`发布清单文件大小不合法：${rel}`);
+    const local = scannedByPath.get(rel);
+    seen.add(rel);
+    if (local && String(local.hash || '').toLowerCase() === hash) {
+      out.push(local);
+      continue;
+    }
+    // 旧版本保留项（含未勾选的修改文件）：按清单中的旧哈希保留，不重新读取本地内容。
+    out.push({ path: rel, hash, size, file: '' });
+  }
+  return out;
+}
+
 async function publish({
   domainId, dir, instanceId, serverId, policy, minJava, notes, name, description,
-  selectedFiles, packId: packIdOverride, includeSettings, onProgress,
+  selectedFiles, manifestFiles, packId: packIdOverride, includeSettings, onProgress,
 }) {
   const domain = requireSiteDomain(domainById(domainId));
   const token = publishToken(domain.id);
@@ -351,9 +377,11 @@ async function publish({
   const hasSelection = Array.isArray(selectedFiles);
   const selected = hasSelection ? new Set(selectedFiles.map((item) => String(item))) : null;
   const instanceDir = versions.instanceDir(dir, instanceId);
-  const publishFiles = hasSelection
-    ? scan.files.filter((file) => selected.has(file.path))
-    : scan.files;
+  const publishFiles = Array.isArray(manifestFiles)
+    ? normalizeManifestFiles(manifestFiles, scan)
+    : (hasSelection
+      ? scan.files.filter((file) => selected.has(file.path))
+      : scan.files);
   // 发布者可选择把 options.txt 等本机设置一起打包，下载后打开就是同一套设置。
   if (includeSettings) {
     for (const fileName of ['options.txt', 'optionsof.txt', 'optionsshaders.txt']) {
@@ -409,7 +437,15 @@ async function publish({
   });
 
   const byHash = new Map();
-  for (const file of publishFiles) if (!byHash.has(file.hash)) byHash.set(file.hash, file);
+  for (const file of publishFiles) {
+    if (!file.file) continue; // 旧版本保留项没有本地文件；服务端已有 blob
+    if (!byHash.has(file.hash)) byHash.set(file.hash, file);
+  }
+  const noLocal = missing.find((hash) => !byHash.has(hash));
+  if (noLocal) {
+    const entry = publishFiles.find((file) => file.hash === noLocal);
+    throw new Error(`服务器缺少文件且本地已不存在，无法上传：${(entry && entry.path) || noLocal}`);
+  }
   const uploadTotal = missing.reduce((sum, hash) => sum + ((byHash.get(hash) || {}).size || 0), 0);
   let uploaded = 0;
   let completed = 0;
@@ -467,6 +503,46 @@ async function publish({
 async function fetchPack(domain, { packId, serverId }) {
   const query = packId ? `id=${encodeURIComponent(packId)}` : `server=${encodeURIComponent(serverId)}`;
   return siteFetch(domain, `/pack?${query}`, { timeout: 120000 });
+}
+
+/** 获取站点上已发布整合包的最新清单，用于发布前本地对比。 */
+async function publishedPack(domainId, { packId, serverId } = {}) {
+  const domain = requireSiteDomain(domainById(domainId));
+  if (!packId && !serverId) throw new Error('缺少整合包或服务器标识');
+  return fetchPack(domain, { packId: String(packId || ''), serverId: String(serverId || '') });
+}
+
+/** 已发布版本列表（发布令牌鉴权）。 */
+async function packVersions(domainId, packId) {
+  const domain = requireSiteDomain(domainById(domainId));
+  const token = publishToken(domain.id);
+  if (!token) throw new Error('尚未配置发布令牌，请先在域管理生成令牌');
+  const data = await siteFetch(domain, `/publish/pack/versions?id=${encodeURIComponent(String(packId || ''))}`, {
+    token, timeout: 60000,
+  });
+  const list = Array.isArray(data) ? data : (data && Array.isArray(data.versions) ? data.versions : []);
+  return list.map((item) => ({
+    version: Number(item.version ?? item.version_no) || 0,
+    fileCount: Number(item.fileCount ?? item.file_count) || 0,
+    totalSize: Number(item.totalSize ?? item.total_size) || 0,
+    notes: String(item.notes || ''),
+    createdAt: String(item.createdAt ?? item.created_at ?? ''),
+    createdBy: String(item.createdBy ?? item.created_by ?? ''),
+    latest: Boolean(item.latest ?? item.isLatest),
+  })).filter((item) => item.version > 0);
+}
+
+/** 撤回某个已发布版本；若为最新版，客户端之后不再把它当作更新目标。 */
+async function withdrawPackVersion({ domainId, packId, version }) {
+  const domain = requireSiteDomain(domainById(domainId));
+  const token = publishToken(domain.id);
+  if (!token) throw new Error('尚未配置发布令牌，请先在域管理生成令牌');
+  return siteFetch(domain, '/publish/pack/withdraw', {
+    method: 'POST',
+    token,
+    body: { packId: String(packId || ''), version: Number(version) || 0 },
+    timeout: 60000,
+  });
 }
 
 const EAE17_JAR = 'mods/extendedae-1.20-1.4.17-forge.jar';
@@ -545,31 +621,67 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
     if (need) {
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       const url = `${apiBase(domain)}/blob?hash=${encodeURIComponent(hash)}`;
-      await net.download(url, dest, {
-        expectedSize: size,
-        expectedSha256: hash,
-        retries: 2,
-        timeout: 60000,
-        onBytes: (n) => {
-          partial.set(relative, Math.min(size, (partial.get(relative) || 0) + n));
-          report();
-        },
-      });
+      // 先下载到临时文件并校验，再原子替换目标：
+      // 同名冲突以域发布的版本为准，同时下载失败也不会提前删掉玩家本地文件。
+      const stage = `${dest}.swustmcl-download`;
+      await fsp.unlink(stage).catch(() => {});
+      await fsp.unlink(`${stage}.part`).catch(() => {});
+      try {
+        await net.download(url, stage, {
+          expectedSize: size,
+          expectedSha256: hash,
+          retries: 2,
+          timeout: 60000,
+          onBytes: (n) => {
+            partial.set(relative, Math.min(size, (partial.get(relative) || 0) + n));
+            report();
+          },
+        });
+        try {
+          await fsp.rename(stage, dest);
+        } catch {
+          await fsp.unlink(dest).catch(() => {});
+          await fsp.rename(stage, dest);
+        }
+      } catch (error) {
+        await fsp.unlink(stage).catch(() => {});
+        await fsp.unlink(`${stage}.part`).catch(() => {});
+        throw error;
+      }
     }
     partial.delete(relative);
     doneBytes += size;
     done += 1;
     report();
   });
+  let removedOld = 0;
+  let preservedExtra = 0;
   if (oldMarker && Array.isArray(oldMarker.files)) {
     const nextPaths = new Set(files.map((file) => String(file.path || '')));
     for (const old of oldMarker.files) {
       const relative = String(old.path || '');
       if (!relative || nextPaths.has(relative)) continue;
       const target = safe.safeJoin(instanceDir, relative);
+      let keep = false;
+      try {
+        const stat = await fsp.stat(target);
+        const oldHash = String(old.hash || '').toLowerCase();
+        if (/^[0-9a-f]{64}$/.test(oldHash)) {
+          // 玩家自己替换/修改过的旧文件视为额外文件保留，不随旧版本移除而删除。
+          if (stat.size !== Number(old.size) || (await net.sha256File(target)) !== oldHash) keep = true;
+        }
+      } catch {
+        continue; // 文件本来就不存在
+      }
+      if (keep) {
+        preservedExtra += 1;
+        continue;
+      }
       await fsp.unlink(target).catch(() => {});
+      removedOld += 1;
     }
   }
+  log.info(`整合包文件合并完成：${done} 个域文件，移除旧文件 ${removedOld} 个，保留玩家修改文件 ${preservedExtra} 个（额外文件保持不变）`);
 }
 
 async function installPack({ domainId, packId, serverId, mcDir, instanceId, onProgress }) {
@@ -666,6 +778,9 @@ module.exports = {
   installVanilla,
   applyPackCompat,
   fetchPack,
+  publishedPack,
+  packVersions,
+  withdrawPackVersion,
   publishToken,
   setPublishToken,
   readMarker,

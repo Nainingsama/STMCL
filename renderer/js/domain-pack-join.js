@@ -245,6 +245,56 @@
     });
   }
 
+  /** 手动点击「更新整合包」时的更新确认；必装包不更新无法进服。 */
+  function confirmUpdate(st) {
+    return new Promise((resolve) => {
+      const pack = st.pack || {};
+      const required = pack.policy === 'required';
+      const size = pack.totalSize ? `，约 ${fmtSize(pack.totalSize)}` : '';
+      let modal = null;
+      modal = window.Modal.open({
+        title: required ? '更新必装整合包' : '更新整合包',
+        body: (el) => el.append(
+          h('div.muted', { style: { lineHeight: '1.8' } },
+            `「${pack.name || '整合包'}」当前 v${st.currentVersion || 0}，服务器最新 v${st.latest || 0}${size}。`),
+          h('div.faint', { style: { marginTop: '8px', lineHeight: '1.7' } },
+            required
+              ? '这是必装整合包：必须更新到最新版本才能进入服务器。更新会直接替换当前整合包实例，玩家自己新增的文件会保留。'
+              : '更新会直接替换当前整合包实例，玩家自己新增的文件会保留。不更新也可以继续使用当前版本。'),
+        ),
+        footer: [
+          h('button.btn', { onclick: () => modal.close(false) }, '取消'),
+          h('button.btn.btn-primary', { onclick: () => modal.close(true) }, `更新到 v${st.latest || 0}`),
+        ],
+      });
+      modal.then((ok) => resolve(Boolean(ok)));
+    });
+  }
+
+  /** 可选包已安装旧版本时，进服前询问：使用旧版、更新后进服或取消。 */
+  function chooseOutdatedOptional(st) {
+    return new Promise((resolve) => {
+      const pack = st.pack || {};
+      const size = pack.totalSize ? `，约 ${fmtSize(pack.totalSize)}` : '';
+      let modal = null;
+      modal = window.Modal.open({
+        title: '整合包有新版本',
+        body: (el) => el.append(
+          h('div.muted', { style: { lineHeight: '1.8' } },
+            `服务器「${pack.name || '可选整合包'}」提供 v${st.latest || 0}${size}，本地当前为 v${st.currentVersion || 0}。`),
+          h('div.faint', { style: { marginTop: '8px' } },
+            '可以直接用当前版本进服；也可以先更新到最新版本。'),
+        ),
+        footer: [
+          h('button.btn', { onclick: () => modal.close(null) }, '取消'),
+          h('button.btn.btn-ghost', { onclick: () => modal.close('use') }, `使用 v${st.currentVersion || 0} 进服`),
+          h('button.btn.btn-primary', { onclick: () => modal.close('update') }, `更新到 v${st.latest || 0} 并进服`),
+        ],
+      });
+      modal.then((value) => resolve(value || null));
+    });
+  }
+
   /**
    * 同一整合包可能留下多个实例（改名/更新后），以最高已安装版本为准。
    */
@@ -257,8 +307,9 @@
   }
 
   // 缓存按钮状态，避免每次探测/重绘先显示“下载”再变回“启动”。
+  // 键里带上最新版本号和策略：域清单刷新后按钮/提示状态立即失效重算。
   const stateCache = new Map();
-  const cacheKey = (srv) => `${(srv && srv.host) || ''}:${(srv && srv.port) || 25565}|${(srv && srv.pack && srv.pack.id) || ''}`;
+  const cacheKey = (srv) => `${(srv && srv.host) || ''}:${(srv && srv.port) || 25565}|${(srv && srv.pack && srv.pack.id) || ''}|${Number(srv && srv.pack && srv.pack.latestVersion) || 0}|${(srv && srv.pack && srv.pack.policy) || ''}`;
   function cachedState(srv) {
     const hit = stateCache.get(cacheKey(srv));
     if (!hit) return null;
@@ -385,7 +436,7 @@
 
   /**
    * 处理服务器整合包，并返回用于启动的实例。
-   * 必装包强制安装/更新；可选包已安装则复用，未安装或版本落后时先下载/更新。
+   * 必装包必须安装最新版本；可选包已安装旧版时由玩家决定直接进服或更新后进服。
    * @returns {Promise<{id:string,dir:string}|null>}
    */
   async function prepareJoin(srv) {
@@ -411,10 +462,16 @@
 
     if (pack.policy !== 'required') {
       const latest = Number(pack.latestVersion) || 0;
-      if (current && (Number(current.version) || 0) >= latest) {
+      const currentVersion = Number(current && current.version) || 0;
+      if (current && currentVersion >= latest) {
         return { id: current.id, dir: current.dir };
       }
-      // 可选包没有真正安装过/版本落后时，点“进服”也应下载或更新，而不是误用同名本地实例。
+      if (current) {
+        const choice = await chooseOutdatedOptional({ pack, currentVersion, latest });
+        if (!choice) return null;
+        if (choice === 'use') return { id: current.id, dir: current.dir };
+      }
+      // 可选包没有真正安装过时，点“进服”也应下载，而不是误用同名本地实例。
       const result = await runInstall({
         mode: 'pack',
         domainId: domain.id,
@@ -431,32 +488,40 @@
     if (current && (Number(current.version) || 0) >= latest) {
       return { id: current.id, dir: current.dir };
     }
-    const ok = await confirmInstall(pack, Boolean(current), current);
+    if (current) {
+      window.Toast.warn(`必装整合包「${pack.name || '整合包'}」需先更新到 v${latest}，请点击「更新整合包」`);
+      return null;
+    }
+    const ok = await confirmInstall(pack, false, null);
     if (!ok) return null;
     const result = await runInstall({
       mode: 'pack',
       domainId: domain.id,
       packId: pack.id,
       serverId: srv.id,
-      mcDir: current ? current.dir : '',
-      instanceId: current ? current.id : '',
-    }, current ? '正在更新必装整合包…' : '正在安装必装整合包…',
-    (pack.name || '必装整合包') + (current ? '（更新）' : '（安装）'));
+      mcDir: '',
+      instanceId: '',
+    }, '正在安装必装整合包…', (pack.name || '必装整合包') + '（安装）');
     return result ? { id: result.instanceId, dir: result.dir } : null;
   }
 
   async function state(srv) {
     const pack = srv && srv.pack;
-    if (!pack || !pack.id) return { pack: null, installed: [], current: null, latest: 0, upToDate: false };
+    if (!pack || !pack.id) {
+      return { pack: null, installed: [], current: null, latest: 0, currentVersion: 0, upToDate: false, outdated: false };
+    }
     const installed = (await installedPacks()).filter((item) => item.packId === pack.id && item.origin !== 'publish');
     const current = currentInstalled(installed);
     const latest = Number(pack.latestVersion) || 0;
+    const currentVersion = current ? (Number(current.version) || 0) : 0;
     const value = {
       pack,
       installed,
       current,
       latest,
-      upToDate: Boolean(current && (Number(current.version) || 0) >= latest),
+      currentVersion,
+      upToDate: Boolean(current && currentVersion >= latest),
+      outdated: Boolean(current && latest > currentVersion),
     };
     stateCache.set(cacheKey(srv), { at: Date.now(), state: value });
     return value;
@@ -482,9 +547,9 @@
       stateCache.set(cacheKey(srv), {
         at: Date.now(),
         state: {
-          pack, installed: [], latest,
+          pack, installed: [], latest, currentVersion: latest,
           current: { id: result.instanceId, dir: result.dir, active: true, version: latest },
-          upToDate: true,
+          upToDate: true, outdated: false,
         },
       });
       window.app.refreshInstalled(true);
@@ -492,6 +557,19 @@
       notifyServersChanged();
     }
     return result;
+  }
+
+  /** 更新已安装的整合包：先确认版本变化，再直接替换当前整合包实例。 */
+  async function update(srv) {
+    const domain = activeDomain();
+    const pack = srv && srv.pack;
+    if (!domain || domain.personal || !pack || !pack.id) return null;
+    const st = await state(srv);
+    if (!st.current) return download(srv);
+    if (!st.outdated) return null;
+    const ok = await confirmUpdate(st);
+    if (!ok) return null;
+    return download(srv);
   }
 
   async function launchOnly(srv) {
@@ -517,7 +595,7 @@
     let st = await state(srv);
     let inst = st.current;
     if (!inst || !st.upToDate) {
-      const result = await download(srv);
+      const result = st.outdated ? await update(srv) : await download(srv);
       if (!result) return false;
       inst = { id: result.instanceId, dir: result.dir };
     }
@@ -545,6 +623,6 @@
 
   window.ServerBindings = { remembered, remember, forget };
   window.DomainPackJoin = {
-    prepareJoin, state, cachedState, installedFor, pickInstance, download, launchOnly, join,
+    prepareJoin, state, cachedState, installedFor, pickInstance, download, update, launchOnly, join,
   };
 })();

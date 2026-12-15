@@ -10,30 +10,133 @@
 
   function packButton(srv, size = 'btn-sm') {
     if (!srv.pack || !window.DomainPackJoin) return null;
-    const cached = window.DomainPackJoin.cachedState(srv);
+    let latestState = window.DomainPackJoin.cachedState(srv);
+    let busy = false;
     const btn = h('button.btn.btn-ghost.' + size, {
       title: '下载/启动整合包（不自动进服）',
       onclick: async () => {
+        if (busy) return;
+        busy = true;
         btn.disabled = true;
         try {
-          if (btn.dataset.upToDate === '1') await window.DomainPackJoin.launchOnly(srv);
+          const st = latestState || await window.DomainPackJoin.state(srv);
+          if (!st.current) await window.DomainPackJoin.download(srv);
+          else if (st.outdated) await window.DomainPackJoin.update(srv);
+          else if (st.upToDate) await window.DomainPackJoin.launchOnly(srv);
           else await window.DomainPackJoin.download(srv);
         } catch {
-          // 取消启动不是错误；finally 会恢复按钮。
+          // 取消启动/更新不是错误；finally 会恢复按钮。
         } finally {
-          btn.disabled = false;
+          busy = false;
+          try {
+            const st = await window.DomainPackJoin.state(srv);
+            latestState = st;
+            apply(st);
+          } catch {
+            btn.disabled = false;
+          }
         }
       },
-    }, cached ? (cached.upToDate ? '启动' : '下载') : '…');
-    btn.disabled = !cached;
-    if (cached) btn.dataset.upToDate = cached.upToDate ? '1' : '0';
-    const sync = (st) => {
-      btn.dataset.upToDate = st.upToDate ? '1' : '0';
-      btn.textContent = st.upToDate ? '启动' : '下载';
-      btn.title = st.upToDate ? '启动游戏（不自动进服）' : '下载/更新整合包';
-      btn.disabled = false;
+    }, '…');
+    btn.disabled = !latestState;
+    const apply = (st) => {
+      if (!st) return;
+      latestState = st;
+      const current = st.current;
+      const outdated = Boolean(st.outdated);
+      const upToDate = Boolean(st.upToDate);
+      btn.dataset.upToDate = upToDate ? '1' : '0';
+      btn.dataset.outdated = outdated ? '1' : '0';
+      btn.classList.toggle('btn-primary', outdated);
+      btn.classList.toggle('btn-ghost', !outdated);
+      if (!current) {
+        btn.textContent = '下载整合包';
+        btn.title = '下载并安装整合包（不自动进服）';
+      } else if (outdated) {
+        btn.textContent = '更新整合包';
+        btn.title = `更新整合包 v${st.currentVersion || 0} → v${st.latest || 0}`
+          + (st.pack && st.pack.policy === 'required' ? '（必装包，更新后才能进服）' : '（可选更新）');
+      } else if (upToDate) {
+        btn.textContent = '启动';
+        btn.title = '启动游戏（不自动进服）';
+      } else {
+        btn.textContent = '下载整合包';
+        btn.title = '下载并安装整合包（不自动进服）';
+      }
+      btn.disabled = busy;
     };
-    window.DomainPackJoin.state(srv).then(sync).catch(() => { btn.disabled = false; });
+    const sync = (st) => {
+      apply(st);
+      if (!busy) btn.disabled = false;
+    };
+    if (latestState) {
+      apply(latestState);
+      btn.disabled = false;
+    }
+    window.DomainPackJoin.state(srv).then(sync).catch(() => { if (!busy) btn.disabled = false; });
+    return btn;
+  }
+
+  /** 卡片标题旁的小徽章：整合包本地版本落后时提示 v1 → v2。 */
+  function packUpdateBadge(srv) {
+    const badge = h('span.badge.badge-orange', { style: { marginLeft: '6px', display: 'none' } });
+    if (!srv.pack || !window.DomainPackJoin) return badge;
+    const sync = (st) => {
+      if (!st || !st.outdated) {
+        badge.style.display = 'none';
+        badge.textContent = '';
+        badge.title = '';
+        return;
+      }
+      badge.style.display = 'inline-flex';
+      badge.textContent = `可更新 v${st.currentVersion || 0} → v${st.latest || 0}`;
+      badge.title = st.pack && st.pack.policy === 'required'
+        ? '必装整合包需更新到最新版本后才能进服'
+        : '整合包有新版本，可点击「更新整合包」升级';
+    };
+    const cached = window.DomainPackJoin.cachedState(srv);
+    if (cached) sync(cached);
+    window.DomainPackJoin.state(srv).then(sync).catch(() => {});
+    return badge;
+  }
+
+  /** 卡片内的更新提示文案：必装包提示不更新无法进服，可选包提示可升级。 */
+  function packUpdateHint(srv) {
+    const el = h('div.pack-update-hint', { style: { display: 'none' } });
+    if (!srv.pack || !window.DomainPackJoin) return el;
+    const sync = (st) => {
+      if (!st || !st.outdated) {
+        el.style.display = 'none';
+        el.textContent = '';
+        return;
+      }
+      const required = st.pack && st.pack.policy === 'required';
+      el.style.display = 'block';
+      el.classList.toggle('required', required);
+      el.textContent = required
+        ? `必装整合包需更新 v${st.currentVersion || 0} → v${st.latest || 0}：请点击「更新整合包」，未更新前无法进服`
+        : `整合包有新版本 v${st.latest || 0}（本地 v${st.currentVersion || 0}）：点击「更新整合包」升级，或继续使用当前版本`;
+    };
+    const cached = window.DomainPackJoin.cachedState(srv);
+    if (cached) sync(cached);
+    window.DomainPackJoin.state(srv).then(sync).catch(() => {});
+    return el;
+  }
+
+  /** 必装整合包版本落后时禁用「进服」按钮，更新完成后自动恢复。 */
+  function syncJoinButton(srv, btn) {
+    if (!btn || !srv.pack || srv.pack.policy !== 'required' || !window.DomainPackJoin) return btn;
+    const apply = (st) => {
+      const outdated = Boolean(st && st.outdated);
+      btn.disabled = outdated;
+      btn.title = outdated
+        ? `必装整合包需先更新到 v${st.latest || 0}（当前 v${st.currentVersion || 0}）`
+        : '启动并进入服务器';
+    };
+    const cached = window.DomainPackJoin.cachedState(srv);
+    if (cached) apply(cached);
+    else btn.disabled = true; // 等待状态确认，避免旧版本抢在提示前点进服
+    window.DomainPackJoin.state(srv).then(apply).catch(() => { btn.disabled = false; });
     return btn;
   }
 
@@ -99,5 +202,5 @@
     });
   }
 
-  window.ServerActions = { packButton, pickInstance };
+  window.ServerActions = { packButton, packUpdateBadge, packUpdateHint, syncJoinButton, pickInstance };
 })();

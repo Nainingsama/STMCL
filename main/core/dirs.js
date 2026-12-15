@@ -120,11 +120,55 @@ function scanRoots() {
   return hits;
 }
 
-/** 找出所有可能的启动器根目录（磁盘浅扫较慢，短时间内复用结果） */
+/** 找出所有可能的启动器根目录（磁盘浅扫较慢，结果落盘复用，避免每次启动都扫描 C/D/E 盘） */
 let rootsCache = null;
 let rootsCacheAt = 0;
+const ROOTS_CACHE_MAX_AGE = 7 * 24 * 3600 * 1000;
+
+function rootsCachePath() {
+  try {
+    const { app } = require('electron');
+    const base = app.getPath('userData');
+    return base ? path.join(base, 'launcher-roots-cache.json') : '';
+  } catch {
+    return '';
+  }
+}
+
+function readRootsDiskCache() {
+  try {
+    const file = rootsCachePath();
+    if (!file) return null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!raw || !Array.isArray(raw.roots) || !Number.isFinite(Number(raw.at))) return null;
+    if (Date.now() - Number(raw.at) > ROOTS_CACHE_MAX_AGE) return null;
+    const roots = raw.roots.filter((item) => item && item.dir && item.kind && isDir(item.dir));
+    if (raw.roots.length && roots.length !== raw.roots.length) return null;
+    return roots;
+  } catch {
+    return null;
+  }
+}
+
+function writeRootsDiskCache(roots) {
+  try {
+    const file = rootsCachePath();
+    if (!file) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ at: Date.now(), roots }), 'utf8');
+  } catch {}
+}
+
 function findLauncherRoots(force = false) {
   if (!force && rootsCache && Date.now() - rootsCacheAt < 30000) return rootsCache;
+  if (!force) {
+    const cached = readRootsDiskCache();
+    if (cached) {
+      rootsCache = cached;
+      rootsCacheAt = Date.now();
+      return cached;
+    }
+  }
   const exes = new Set();
 
   for (const lnk of shortcutPaths()) {
@@ -153,6 +197,7 @@ function findLauncherRoots(force = false) {
   }
   rootsCache = roots;
   rootsCacheAt = Date.now();
+  writeRootsDiskCache(roots);
   return roots;
 }
 

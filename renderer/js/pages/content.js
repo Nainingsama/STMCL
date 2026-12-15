@@ -266,7 +266,7 @@
   let searchSeq = 0; // 快速切换源/连续输入时，只认最后一次请求的结果
 
   /** 单源请求（q 可覆盖关键词，用于降级到「全部版本热门」） */
-  const req = (source, gv, offset, q) => window.smcl.contentSearch({
+  const reqPayload = (source, gv, offset, q) => ({
     source,
     type: state.type,
     query: q !== undefined ? q : state.query,
@@ -275,6 +275,7 @@
     limit: PAGE_SIZE,
     offset,
   });
+  const req = (source, gv, offset, q) => window.smcl.contentSearch(reqPayload(source, gv, offset, q));
 
   /**
    * 搜索（分页制）。
@@ -288,18 +289,16 @@
     page = Math.max(1, pageNum);
     const grid = rootEl.querySelector('#resGrid');
     if (!grid) { searching = false; return; }
-    window.Dom.clear(grid).append(
-      h('div.res-loading', { style: { gridColumn: '1/-1' } }, h('span.spinner'), h('span', null, '搜索中…')),
-    );
+    let showingCache = false;
+    let aliasNote = '';
+    const hint2El = rootEl.querySelector('#resFilterHint');
     try {
       const offset = (page - 1) * PAGE_SIZE;
       const gv = state.effectiveGv !== undefined && page > 1 ? state.effectiveGv : filters.gameVersion;
       let degraded = false;
 
-      const hint2El = rootEl.querySelector('#resFilterHint');
       const jobs = [];
       // 中文关键词：先经 MC百科 译名桥接换成英文名再搜
-      let aliasNote = '';
       if (/[\u4e00-\u9fa5]/.test(state.query)) {
         try {
           const aliases = await window.smcl.contentChineseAlias(state.query);
@@ -313,7 +312,7 @@
         } catch {}
       }
       // 译名后 state.query 已是英文原名；req 第二个参数是版本过滤（gv），不能传查询词
-      // 按所选源查询：CurseForge 需要 Key（发布版内置），Modrinth 恒可用
+      // 按所选源查询：CurseForge 需要 Key（发布版内置/域中转），Modrinth 恒可用
       if (state.source === 'curseforge') {
         const cfCtx = cfDomain();
         if (!window.Store.get('cfReady')) {
@@ -321,10 +320,34 @@
             ? '当前域尚未配置 CurseForge API Key，请联系域管理员'
             : 'CurseForge 未启用：请在设置里填写 API Key');
         }
-        jobs.push(req('curseforge', gv, offset));
-      } else {
-        jobs.push(req('modrinth', gv, offset));
       }
+      const payload = reqPayload(state.source, gv, offset);
+      // 先读缓存立即展示：未过期缓存直接复用；过期缓存先显示再后台刷新。
+      const cached = window.smcl.contentSearchCached
+        ? await window.smcl.contentSearchCached(payload).catch(() => null)
+        : null;
+      if (mySeq !== searchSeq) return;
+      if (cached && Array.isArray(cached.hits) && cached.hits.length) {
+        const src = state.source === 'curseforge' ? 'curseforge' : 'modrinth';
+        state.hits = cached.hits.map((x) => ({ ...x, __src: src }));
+        state.total = cached.total || 0;
+        state.effectiveGv = filters.gameVersion || '';
+        drawHits();
+        showingCache = true;
+        if (!cached.__stale) {
+          if (aliasNote && hint2El) hint2El.innerHTML = '✓ ' + aliasNote;
+          return;
+        }
+        if (hint2El) {
+          hint2El.textContent = (aliasNote ? '✓ ' + aliasNote + ' · ' : '') + '已显示缓存，正在后台刷新…';
+        }
+      } else {
+        window.Dom.clear(grid).append(
+          h('div.res-loading', { style: { gridColumn: '1/-1' } }, h('span.spinner'), h('span', null, '搜索中…')),
+        );
+      }
+      if (state.source === 'curseforge') jobs.push(req('curseforge', gv, offset));
+      else jobs.push(req('modrinth', gv, offset));
       const [first] = await Promise.all(jobs);
       if (mySeq !== searchSeq) return; // 已切换到别的源/更新的关键词，丢弃本次结果
       const mr = state.source === 'curseforge' ? { hits: [], total: 0 } : (first || { hits: [], total: 0 });
@@ -354,6 +377,10 @@
       state.hits = hits;
       state.total = total;
       state.effectiveGv = degraded ? '' : (filters.gameVersion || '');
+      if (showingCache) {
+        if (aliasNote && hint2El) hint2El.innerHTML = '✓ ' + aliasNote;
+        else updateHint();
+      }
       drawHits();
       const hint2 = rootEl.querySelector('#resFilterHint');
       if (hint2 && degraded) hint2.innerHTML = '⚠ 当前版本暂无适配结果，已显示全部版本的热门内容';
@@ -367,6 +394,13 @@
       }
     } catch (e) {
       if (mySeq !== searchSeq) return;
+      if (showingCache) {
+        const hint = rootEl.querySelector('#resFilterHint');
+        if (hint) {
+          hint.textContent = (aliasNote ? '✓ ' + aliasNote + ' · ' : '') + '刷新失败，当前显示缓存结果';
+        }
+        return;
+      }
       const msg = e.message
         .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
         .replace(/^Error:\s*/, '');

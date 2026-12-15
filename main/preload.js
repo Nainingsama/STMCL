@@ -81,6 +81,8 @@ contextBridge.exposeInMainWorld('smcl', {
 
   // 资源
   contentSearch: (payload) => ipcRenderer.invoke('content:search', payload),
+  contentSearchCached: (payload) => ipcRenderer.invoke('content:searchCached', payload),
+  contentPrefetch: () => ipcRenderer.invoke('content:prefetch'),
   contentChineseAlias: (query) => ipcRenderer.invoke('content:chineseAlias', { query }),
   translationStats: () => ipcRenderer.invoke('translation:stats'),
   contentVersions: (payload) => ipcRenderer.invoke('content:versions', payload),
@@ -139,6 +141,9 @@ contextBridge.exposeInMainWorld('smcl', {
   // 域整合包发布 / 安装
   domainPackScan: (dir, id) => ipcRenderer.invoke('domainpacks:scan', { dir, id }),
   domainPackPublish: (payload) => ipcRenderer.invoke('domainpacks:publish', payload),
+  domainPackPublished: (payload) => ipcRenderer.invoke('domainpacks:published', payload),
+  domainPackVersions: (payload) => ipcRenderer.invoke('domainpacks:versions', payload),
+  domainPackWithdraw: (payload) => ipcRenderer.invoke('domainpacks:withdraw', payload),
   domainPackInstall: (payload) => ipcRenderer.invoke('domainpacks:install', payload),
   domainPackTokenStatus: (domainId) => ipcRenderer.invoke('domainpacks:tokenStatus', { domainId }),
   domainPackSetToken: (domainId, token) => ipcRenderer.invoke('domainpacks:setToken', { domainId, token }),

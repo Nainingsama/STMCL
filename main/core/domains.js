@@ -273,8 +273,10 @@ function active() {
 function setActive(id) {
   const store = readStore();
   if (id !== 'personal' && !store.items.some((item) => item.id === id)) throw new Error('域不存在');
-  store.activeId = id;
-  writeStore(store);
+  if (store.activeId !== id) {
+    store.activeId = id;
+    writeStore(store);
+  }
   return state();
 }
 

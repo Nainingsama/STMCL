@@ -551,9 +551,15 @@
     // 首帧显示后再做后台扫描，避免实例/Java/体积扫描抢占启动关键路径。
     setTimeout(() => {
       window.app.refreshInstalled();
+    }, 1500);
+    setTimeout(() => {
       window.smcl.detectJava().then((l) => window.Store.set({ javaList: l })).catch(() => {});
       window.smcl.sizes().catch(() => {});
-    }, 1200);
+    }, 4500);
+    // 启动完成后后台预热默认热门搜索缓存，进入资源页时可以直接命中。
+    setTimeout(() => {
+      try { if (window.smcl.contentPrefetch) window.smcl.contentPrefetch().catch(() => {}); } catch {}
+    }, 5000);
 
     // 物理内存（用于内存滑块上限）
     try {

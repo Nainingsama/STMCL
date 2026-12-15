@@ -277,21 +277,27 @@ async function activateDomain(target) {
     ) || null;
   }
   if (accountEntry) {
+    const current = settingsLib.all();
     if (accountEntry.type === 'offline') {
-      settingsLib.save({ loginMode: 'offline', playerName: accountEntry.name });
+      if (current.loginMode !== 'offline' || current.playerName !== accountEntry.name) {
+        settingsLib.save({ loginMode: 'offline', playerName: accountEntry.name });
+      }
     } else if (accountEntry.type === 'msa') {
       settingsLib.setSecret('msa', accountEntry.payload);
-      settingsLib.save({ loginMode: 'msa', playerName: accountEntry.name });
+      if (current.loginMode !== 'msa' || current.playerName !== accountEntry.name) {
+        settingsLib.save({ loginMode: 'msa', playerName: accountEntry.name });
+      }
     } else if (accountEntry.type === 'authlib') {
       settingsLib.setSecret('authlib', accountEntry.payload);
-      settingsLib.save({ loginMode: 'authlib' });
+      if (current.loginMode !== 'authlib') settingsLib.save({ loginMode: 'authlib' });
     }
     core.accountstore.setActive(accountEntry.uid);
   } else {
     core.accountstore.setActive('');
     settingsLib.setSecret('authlib', null);
     settingsLib.setSecret('msa', null);
-    settingsLib.save({ loginMode: domain.personal ? 'offline' : 'authlib' });
+    const mode = domain.personal ? 'offline' : 'authlib';
+    if (settingsLib.all().loginMode !== mode) settingsLib.save({ loginMode: mode });
   }
   log.info('已切换域：' + (domain.name || domain.id));
   return { state, account: core.account.accountState(), cfReady: core.content.hasCfKey() };
@@ -467,7 +473,7 @@ function createWindow() {
       if (isDev) win.webContents.openDevTools({ mode: 'detach' });
     };
     win.__showWhenReady = show;
-    setTimeout(show, 120);
+    setTimeout(show, 16);
     // 渲染层异常时兜底显示，避免窗口一直隐藏
     if (!shotMode) setTimeout(() => { if (win && !win.isDestroyed() && !win.__shown) { win.__shown = true; win.show(); } }, 5000);
   });
@@ -571,6 +577,24 @@ function migrateBuiltinWallpaperDupes() {
   } catch {}
 }
 
+function cleanupStaleImportDirs() {
+  try {
+    for (const d of core.dirs.all(settingsLib.all())) {
+      const vroot = path.join(d.path, 'versions');
+      for (const name of fs.readdirSync(vroot).slice(0, 500)) {
+        const inst = path.join(vroot, name);
+        if (!fs.existsSync(path.join(inst, '.swustmcl-importing'))) continue;
+        try {
+          const age = Date.now() - fs.statSync(path.join(inst, '.swustmcl-importing')).mtimeMs;
+          if (age < 3 * 24 * 3600 * 1000) continue; // 3 天内保留，允许续传
+          fs.rmSync(inst, { recursive: true, force: true });
+          log.info('已清理过期的未完成导入目录：' + inst);
+        } catch (e) { log.warn('清理未完成的导入目录失败：' + inst + ' — ' + e.message); }
+      }
+    }
+  } catch {}
+}
+
 app.setAppUserModelId('cn.swust.stmcl');
 
 // swustmcl:// 域邀请协议：网页拖拽/点击可把域直接加进启动器
@@ -599,22 +623,7 @@ app.whenReady().then(async () => {
       log.info('发现已下载的更新包：v' + cached.version);
     }
   } catch {}
-  // 清理上次未完成的整合包导入目录（标记文件存在 = 那次导入没有成功收尾）
-  try {
-    for (const d of core.dirs.all(settingsLib.all())) {
-      const vroot = path.join(d.path, 'versions');
-      for (const name of fs.readdirSync(vroot).slice(0, 500)) {
-        const inst = path.join(vroot, name);
-        if (!fs.existsSync(path.join(inst, '.swustmcl-importing'))) continue;
-        try {
-          const age = Date.now() - fs.statSync(path.join(inst, '.swustmcl-importing')).mtimeMs;
-          if (age < 3 * 24 * 3600 * 1000) continue; // 3 天内保留，允许续传
-          fs.rmSync(inst, { recursive: true, force: true });
-          log.info('已清理过期的未完成导入目录：' + inst);
-        } catch (e) { log.warn('清理未完成的导入目录失败：' + inst + ' — ' + e.message); }
-      }
-    }
-  } catch {}
+  // 上次未完成导入目录的清理需要扫描游戏目录，延后到窗口显示后再做，避免阻塞启动。
   // 一次性清理旧版按「玩家名」命名的头像缓存（同名账户会互相串皮肤）
   try {
     const flag = path.join(app.getPath('userData'), 'avatar-clean-v3.flag');
@@ -760,6 +769,7 @@ app.whenReady().then(async () => {
   }, 6000);
 
   createWindow();
+  setTimeout(cleanupStaleImportDirs, 4500);
   const initialInvite = protocolUrlFromArgs(process.argv);
   if (initialInvite) setTimeout(() => handleProtocolUrl(initialInvite), 600);
   startManifestWatch();
@@ -1837,6 +1847,8 @@ ipcMain.handle('content:chineseAlias', async (_e, payload) => {
 });
 
 ipcMain.handle('content:search', (_e, payload) => core.content.search(payload || {}));
+ipcMain.handle('content:searchCached', (_e, payload) => core.content.searchCached(payload || {}));
+ipcMain.handle('content:prefetch', () => core.content.prefetchDefaultSearch());
 ipcMain.handle('content:versions', (_e, payload) => core.content.versions(payload.source || 'modrinth', payload.projectId, payload || {}));
 ipcMain.handle('content:projectMeta', (_e, payload) => core.content.projectMeta(payload.source || 'modrinth', payload.projectId));
 
@@ -2225,6 +2237,13 @@ ipcMain.handle('domainpacks:publish', async (_e, payload) => {
     name: String((payload && payload.name) || ''),
     description: String((payload && payload.description) || ''),
     selectedFiles: Array.isArray(payload && payload.files) ? payload.files.map(String) : undefined,
+    manifestFiles: Array.isArray(payload && payload.manifestFiles)
+      ? payload.manifestFiles.map((file) => ({
+        path: String((file && file.path) || ''),
+        hash: String((file && file.hash) || ''),
+        size: Number((file && file.size) || 0),
+      }))
+      : undefined,
     packId: String((payload && payload.packId) || ''),
     includeSettings: Boolean(payload && payload.includeSettings),
     onProgress: (progress) => send('domainpacks:progress', { ...progress, task: 'publish' }),
@@ -2232,6 +2251,22 @@ ipcMain.handle('domainpacks:publish', async (_e, payload) => {
   invalidateInstalledPacksCache();
   return result;
 });
+ipcMain.handle('domainpacks:published', (_e, payload) => core.domainpacks.publishedPack(
+  String((payload && payload.domainId) || ''),
+  {
+    packId: String((payload && payload.packId) || ''),
+    serverId: String((payload && payload.serverId) || ''),
+  }
+));
+ipcMain.handle('domainpacks:versions', (_e, payload) => core.domainpacks.packVersions(
+  String((payload && payload.domainId) || ''),
+  String((payload && payload.packId) || '')
+));
+ipcMain.handle('domainpacks:withdraw', (_e, payload) => core.domainpacks.withdrawPackVersion({
+  domainId: String((payload && payload.domainId) || ''),
+  packId: String((payload && payload.packId) || ''),
+  version: Number((payload && payload.version) || 0),
+}));
 ipcMain.handle('domainpacks:install', async (_e, payload) => {
   const mode = String((payload && payload.mode) || 'pack');
   const onProgress = (progress) => send('domainpacks:progress', { ...progress, task: 'install' });

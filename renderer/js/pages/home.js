@@ -627,19 +627,23 @@
     return card;
   }
 
-  const serverProbeState = { at: 0, busy: false };
+  const serverProbeState = { at: 0, busy: false, pending: false };
   /** 首页服务器卡统一入口：合并连续点击，避免多次点首页同时探测把界面拖死。 */
   async function refreshServerCard(forcePing = false) {
     const body = document.querySelector('.view[data-view="home"] .server-card .card-body')
       || document.querySelector('.server-card .card-body');
     if (!body) return;
-    if (serverProbeState.busy) return;
+    if (serverProbeState.busy) { serverProbeState.pending = true; return; }
     if (forcePing && Date.now() - serverProbeState.at < 1200) return;
     serverProbeState.busy = true;
     try {
       await drawServers(body, forcePing);
     } finally {
       serverProbeState.busy = false;
+      if (serverProbeState.pending) {
+        serverProbeState.pending = false;
+        setTimeout(() => refreshServerCard(false), 0);
+      }
     }
   }
 
@@ -680,6 +684,11 @@
       const boundText = boundLocal
         ? ' · 手动实例「' + (boundLocal.displayName || boundLocal.id) + '」'
         : '';
+      const joinBtn = h('button.btn.btn-primary.btn-xs.pressable', {
+        title: requiredPack ? '启动并进入服务器' : '进入服务器',
+        onclick: () => joinServer(srv),
+      }, '进服');
+      window.ServerActions.syncJoinButton(srv, joinBtn);
       const row = h('div.srv-row', null,
         dot,
         h('div.grow', { style: { minWidth: 0 } },
@@ -687,6 +696,7 @@
             srv.name,
             srv.builtin ? h('span.badge.badge-blue', { style: { marginLeft: '6px' } }, '校服') : null,
             pack ? h('span.badge.badge-orange', { style: { marginLeft: '6px' } }, pack.policy === 'required' ? '必装整合包' : '可选整合包') : null,
+            window.ServerActions.packUpdateBadge(srv),
             srv.domain && !pack ? h('span.badge', { style: { marginLeft: '6px' }, title: '域管理员尚未给该服务器绑定整合包，进服时需要选择本地实例' }, '未绑定整合包') : null,
           ),
           metaEl,
@@ -699,6 +709,7 @@
               : srv.instanceId
                 ? (installed.some((v) => v.id === srv.instanceId) ? '已安装「' + srv.instanceId + '」' : '绑定实例「' + srv.instanceId + '」（未安装）')
                 : '未绑定整合包'),
+          window.ServerActions.packUpdateHint(srv),
         ),
         h('div.row', { style: { gap: '6px', flex: 'none' } },
           h('button.btn.btn-ghost.btn-xs', { title: '复制服务器地址', onclick: async () => {
@@ -715,10 +726,7 @@
             },
           }, '换实例') : null,
           window.ServerActions.packButton(srv, 'btn-xs'),
-          h('button.btn.btn-primary.btn-xs.pressable', {
-            title: requiredPack ? '启动并进入服务器' : '进入服务器',
-            onclick: () => joinServer(srv),
-          }, '进服'),
+          joinBtn,
           srv.domain ? null : h('button.btn.btn-ghost.btn-xs', { title: '移除这个服务器', style: { color: '#ff6369' }, onclick: () => editServer(srv) }, icon('trash', 14)),
         ),
       );
@@ -1391,6 +1399,10 @@
         if (!running) setTimeout(() => { if (home._recentRefresh) home._recentRefresh(); }, 1200);
       });
       window.Store.on('runningGames', () => { if (home._refreshRunningRow) home._refreshRunningRow(); });
+      // 域清单刷新后重新计算服务器卡上的整合包版本提示/更新按钮。
+      window.Store.on('domain', () => {
+        if (window.Store.state.view === 'home') refreshServerCard(false);
+      });
       window.addEventListener('swustmcl:servers-changed', () => {
         if (window.Store.state.view === 'home') refreshServerCard(false);
       });
@@ -1615,10 +1627,12 @@
     onEnter() {
       // 真正从其它页面进入首页时才强制探测；窗口 focus/程序化 onShow 不触发。
       refreshServerCard(true);
+      if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
     },
     onReclick() {
       // 已经在首页时重复点“首页”：同样强制探测，但由 refreshServerCard 合并连点。
       refreshServerCard(true);
+      if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
     },
   };
   window.Pages.home = home;

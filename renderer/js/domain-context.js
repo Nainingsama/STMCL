@@ -358,18 +358,27 @@
   async function init() {
     state = await window.smcl.domainsState();
     if (state.activeId !== 'personal') {
-      try {
-        const result = await window.smcl.domainsSetActive(state.activeId);
-        state = result.state;
-        window.Store.set({ account: result.account || null, cfReady: Boolean(result.cfReady) });
-      } catch {}
+      const activeItem = (state.items || []).find((item) => item.id === state.activeId) || null;
+      const manifest = (activeItem && activeItem.manifest) || {};
+      const root = String(((manifest.auth && manifest.auth.yggdrasilUrl) || manifest.yggdrasilUrl || '')).replace(/\/+$/, '');
+      const cur = window.Store.get('account');
+      const accRoot = String((cur && cur.root) || '').replace(/\/+$/, '');
+      // 账户已经匹配当前域时无需再次切域：避免启动关键路径上重复写配置/解密账户库。
+      const alreadySynced = Boolean(root && cur && cur.mode === 'authlib' && accRoot === root);
+      if (!alreadySynced) {
+        try {
+          const result = await window.smcl.domainsSetActive(state.activeId);
+          state = result.state;
+          window.Store.set({ account: result.account || null, cfReady: Boolean(result.cfReady) });
+        } catch {}
+      }
     }
     window.Store.set({ domain: state });
     paint();
     // 后台静默刷新当前域清单，及时拿到站点新增的 CurseForge 中转/服务器/资源
     if (state.activeId !== 'personal') {
       const activeId = state.activeId;
-      setTimeout(() => refresh(activeId, null, true), 2000);
+      setTimeout(() => refresh(activeId, null, true), 4000);
     }
     if (!bound) {
       bound = true;
