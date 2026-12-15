@@ -151,7 +151,7 @@
       h('div.section-title', null, '资源下载',
         h('span.hint', null, cf
           ? (cf.configured ? 'Modrinth 全功能 · CurseForge 由当前域提供' : 'Modrinth 全功能 · 当前域未配置 CurseForge')
-          : 'Modrinth 全功能 · CurseForge 需在设置里填写 API Key')),
+          : 'Modrinth 全功能 · CurseForge 需在设置里填写自己的 API Key')),
       h('div.res-toolbar', null, search, sourceSeg, typeSeg,
         h('span.spacer'),
         h('div.seg', null,
@@ -361,7 +361,7 @@
         const cfCtx = cfDomain();
         hint2.innerHTML = cfCtx
           ? '提示：当前域尚未配置 CurseForge API Key，请联系域管理员'
-          : '提示：CurseForge 未启用（发布版自带；开发版可在设置填写 Key）—— CurseForge 资源以英文索引，中文资源请用英文名搜索';
+          : '提示：CurseForge 未启用（请在设置里填写自己的 API Key）—— CurseForge 资源以英文索引，中文资源请用英文名搜索';
       } else if (hint2 && state.query && /[\u4e00-\u9fa5]/.test(state.query)) {
         hint2.innerHTML = '提示：Modrinth / CurseForge 都以英文索引资源，中文一般搜不到 —— 请使用英文名（中文译名可在 MC百科 查询）';
       }

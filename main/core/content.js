@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 资源（模组 / 光影 / 材质包 / 数据包）搜索与安装：Modrinth 为主，
- * CurseForge 为辅（需用户在设置里填 API Key；没有 key 时搜索不可用并给出提示）。
+ * CurseForge 为辅（个人域必须由用户在设置里填写自己的 API Key，不内置 Key；站点型域走站点中转）。
  *
  * 安装目标：指定实例。按实例的 MC 版本与加载器过滤，模组放 mods/，
  * 光影 shaderpacks/，材质 resourcepacks/。
@@ -162,19 +162,6 @@ const PROJECT_TYPES = {
   modpack: { modrinth: 'modpack', cf: 4471, dir: '' },
 };
 
-let builtinCfKeyCache;
-// 发布者内置的 CurseForge Key（build 时写入本目录 cf-key.json，该文件不进 git）。
-// 与 PCL/HMCL 相同的做法：作者向 CurseForge 申请 Key 随启动器分发，玩家无需填写。
-function builtinCfKey() {
-  if (builtinCfKeyCache !== undefined) return builtinCfKeyCache;
-  try {
-    builtinCfKeyCache = JSON.parse(fs.readFileSync(path.join(__dirname, 'cf-key.json'), 'utf8')).key || '';
-  } catch {
-    builtinCfKeyCache = '';
-  }
-  return builtinCfKeyCache;
-}
-
 /**
  * 站点型域提供的 CurseForge 中转。域内不向玩家下发站点 Key，
  * 所有搜索/文件查询都经皮肤站转发。
@@ -198,12 +185,12 @@ function domainCurseforge() {
 function hasCfKey() {
   const relay = domainCurseforge();
   if (relay) return relay.configured;
-  return Boolean((settingsLib.all().cfApiKey || '').trim() || builtinCfKey());
+  return Boolean((settingsLib.all().cfApiKey || '').trim());
 }
 
 function cfHeaders() {
   if (domainCurseforge()) return { Accept: 'application/json' };
-  const key = (settingsLib.all().cfApiKey || '').trim() || builtinCfKey();
+  const key = (settingsLib.all().cfApiKey || '').trim();
   return { 'x-api-key': key, Accept: 'application/json' };
 }
 

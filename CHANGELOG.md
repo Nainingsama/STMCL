@@ -3,6 +3,16 @@
 本项目所有值得记录的变更都会写在这里，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.9] - 2026-12-15
+
+### 变更
+- 个人域不再内置 CurseForge API Key，CurseForge 搜索必须由用户在设置里填写自己的 API Key
+- 安装包、便携包与 app 更新包不再包含 `cf-key.json`
+- 资源页与设置页提示同步调整为需要用户自己的 CurseForge Key
+
+### 说明
+- 同时包含 0.1.8 的筛选、域下载历史、实例栏体验修复，以及 CurseForge 搜索超时与缓存回退修复
+
 ## [0.1.8] - 2026-12-15
 
 ### 新增

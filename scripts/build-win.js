@@ -33,7 +33,7 @@ function copy(src, dest) {
   if (st.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
     for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
-      if (ent.name === '.tmp' || ent.name === 'shots') continue;
+      if (ent.name === '.tmp' || ent.name === 'shots' || ent.name === 'cf-key.json') continue;
       copy(path.join(src, ent.name), path.join(dest, ent.name));
     }
   } else {

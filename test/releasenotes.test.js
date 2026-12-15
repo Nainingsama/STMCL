@@ -35,8 +35,10 @@ const notes = require('../main/core/releasenotes');
   await test('未知版本回退到日志首条', () => {
     version = '9.9.9';
     const r = notes.latest();
+    const first = require('fs').readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8')
+      .match(/^## \[([^\]]+)\]/m)[1];
     assert.equal(r.ok, true);
-    assert.equal(r.version, '0.1.8');
+    assert.equal(r.version, first);
   });
 
   summary();

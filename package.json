@@ -1,7 +1,7 @@
 {
   "name": "stmcl",
   "productName": "STMCL",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "STMCL — 西南科技大学 Minecraft 启动器",
   "main": "main/main.js",
   "author": "STMCL Contributors",
@@ -40,6 +40,7 @@
     },
     "files": [
       "main/**/*",
+      "!**/cf-key.json",
       "renderer/**/*",
       "package.json",
       "LICENSE",

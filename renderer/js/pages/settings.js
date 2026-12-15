@@ -268,7 +268,7 @@
       h('div.set-row', null,
         h('div.set-row-main', null,
           h('div.set-row-label', null, 'CurseForge API Key'),
-          h('div.set-row-desc', null, '不填也能用 Modrinth；填写后资源页可切换到 CurseForge 搜索。Key 保存在本机配置，不会上传。'),
+          h('div.set-row-desc', null, '个人域需要填写自己的 CurseForge API Key 才能搜索 CurseForge；不填仍可使用 Modrinth。Key 只保存在本机配置，不会上传。'),
         ),
         h('div.set-row-ctl', { style: { maxWidth: '100%' } }, box),
       ),
