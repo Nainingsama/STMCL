@@ -36,7 +36,7 @@ const notes = require('../main/core/releasenotes');
     version = '9.9.9';
     const r = notes.latest();
     assert.equal(r.ok, true);
-    assert.equal(r.version, '0.1.7');
+    assert.equal(r.version, '0.1.8');
   });
 
   summary();

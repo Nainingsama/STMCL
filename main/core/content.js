@@ -29,6 +29,8 @@ const translation = require('./translation');
 
 // 资源搜索/版本列表缓存：内存命中优先，同时落盘，重启后仍能加速。
 const SEARCH_TTL = 10 * 60 * 1000;
+// 网络失败时允许回退到更旧的搜索结果，避免中转抖动时整页报错。
+const SEARCH_STALE_TTL = 24 * 60 * 60 * 1000;
 const VERSIONS_TTL = 60 * 60 * 1000;
 let searchCache = new Map();
 let versionsCache = new Map();
@@ -63,7 +65,7 @@ function ensureDiskCache() {
   if (diskCacheLoaded) return;
   diskCacheLoaded = true;
   try {
-    searchCache = loadDiskCache('content-search.json', 60 * 60 * 1000, 120);
+    searchCache = loadDiskCache('content-search.json', SEARCH_STALE_TTL, 120);
     versionsCache = loadDiskCache('content-versions.json', 7 * 24 * 60 * 60 * 1000, 30);
     metaCache = loadDiskCache('content-meta.json', 7 * 24 * 60 * 60 * 1000, 60);
     aliasCache = loadDiskCache('content-alias.json', 7 * 24 * 60 * 60 * 1000, 300);
@@ -257,6 +259,9 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
       if (attempt < retries) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }
   }
+  let timedOut = false;
+  try { timedOut = Boolean(lastError && (lastError.name === 'TimeoutError' || /timeout|aborted/i.test(String(lastError.message || '')))); } catch {}
+  if (timedOut) throw new Error('CurseForge 中转请求超时，请稍后重试');
   throw new Error('CurseForge 中转请求失败：' + ((lastError && lastError.message) || '网络错误'));
 }
 
@@ -273,78 +278,85 @@ async function search(q) {
     q.source || 'modrinth', q.type || 'mod', String(q.query || '').trim().toLowerCase(),
     q.gameVersion || '', q.loader || '', limit, offset,
   ].join('\u0000');
+  const previous = searchCache.get(cacheKey);
   const cached = cacheGet(searchCache, cacheKey, SEARCH_TTL);
   if (cached) return cached;
+  const stale = previous && Date.now() - previous.at <= SEARCH_STALE_TTL ? previous.value : null;
 
-  if (q.source !== 'curseforge') {
-    const facets = [
-      [`project_type:${type.modrinth}`],
-    ];
-    // 空关键词查热门：不带版本过滤（新版本往往 0 适配，避免空结果）
-    if (q.gameVersion && q.query) facets.push([`versions:${q.gameVersion}`]);
-    if (q.loader && q.type === 'mod') facets.push([`categories:${q.loader.toLowerCase()}`]);
+  try {
+    if (q.source !== 'curseforge') {
+      const facets = [
+        [`project_type:${type.modrinth}`],
+      ];
+      // 空关键词查热门：不带版本过滤（新版本往往 0 适配，避免空结果）
+      if (q.gameVersion && q.query) facets.push([`versions:${q.gameVersion}`]);
+      if (q.loader && q.type === 'mod') facets.push([`categories:${q.loader.toLowerCase()}`]);
+      const params = new URLSearchParams({
+        query: q.query || '',
+        limit: String(limit),
+        offset: String(offset),
+        index: 'downloads',
+        facets: JSON.stringify(facets),
+      });
+      const data = await net.fetchJson(`${MODRINTH}/search?${params}`, { timeout: 15000 });
+      const result = {
+        source: 'modrinth',
+        total: data.total_hits || 0,
+        hits: (data.hits || []).map((h) => ({
+          id: h.project_id,
+          slug: h.slug,
+          title: h.title,
+          description: h.description,
+          author: h.author,
+          downloads: h.downloads,
+          follows: h.follows,
+          iconUrl: h.icon_url || '',
+          dateModified: h.date_modified,
+          versions: (h.versions || []).slice(-3),
+          categories: (h.categories || []).slice(0, 4),
+        })),
+      };
+      cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
+      return result;
+    }
+
+    // CurseForge
     const params = new URLSearchParams({
-      query: q.query || '',
-      limit: String(limit),
-      offset: String(offset),
-      index: 'downloads',
-      facets: JSON.stringify(facets),
+      gameId: '432', // Minecraft
+      classId: String(type.cf),
+      searchFilter: q.query || '',
+      // 与 Modrinth 一致：空关键词查热门时不带版本过滤
+      gameVersion: q.query ? (q.gameVersion || '') : '',
+      sortField: '6', // TotalDownloads
+      sortOrder: 'desc',
+      pageSize: String(limit),
+      index: String(offset),
     });
-    const data = await net.fetchJson(`${MODRINTH}/search?${params}`, { timeout: 15000 });
+    const data = await cfFetch('/mods/search', params, { timeout: 25000, retries: 1 });
     const result = {
-      source: 'modrinth',
-      total: data.total_hits || 0,
-      hits: (data.hits || []).map((h) => ({
-        id: h.project_id,
-        slug: h.slug,
-        title: h.title,
-        description: h.description,
-        author: h.author,
-        downloads: h.downloads,
-        follows: h.follows,
-        iconUrl: h.icon_url || '',
-        dateModified: h.date_modified,
-        versions: (h.versions || []).slice(-3),
-        categories: (h.categories || []).slice(0, 4),
+      source: 'curseforge',
+      // CurseForge 的总数在 pagination 里；data.data.length 只是当前页数量
+      total: Number(data.pagination && data.pagination.totalCount) || (data.data && data.data.length) || 0,
+      hits: (data.data || []).map((m) => ({
+        id: String(m.id),
+        slug: m.slug,
+        title: m.name,
+        description: m.summary || '',
+        author: (m.authors && m.authors[0] && m.authors[0].name) || '',
+        downloads: m.downloadCount,
+        follows: m.thumbsUpCount || 0,
+        iconUrl: (m.logo && m.logo.thumbnailUrl) || '',
+        dateModified: m.dateModified,
+        versions: (m.latestFilesIndexes || []).slice(0, 3).map((f) => f.gameVersion),
+        categories: (m.categories || []).slice(0, 4).map((c) => c.name),
       })),
     };
     cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
     return result;
+  } catch (error) {
+    if (stale) return stale;
+    throw error;
   }
-
-  // CurseForge
-  const params = new URLSearchParams({
-    gameId: '432', // Minecraft
-    classId: String(type.cf),
-    searchFilter: q.query || '',
-    // 与 Modrinth 一致：空关键词查热门时不带版本过滤
-    gameVersion: q.query ? (q.gameVersion || '') : '',
-    sortField: '6', // TotalDownloads
-    sortOrder: 'desc',
-    pageSize: String(limit),
-    index: String(offset),
-  });
-  const data = await cfFetch('/mods/search', params, { timeout: 10000, retries: 0 });
-  const result = {
-    source: 'curseforge',
-    // CurseForge 的总数在 pagination 里；data.data.length 只是当前页数量
-    total: Number(data.pagination && data.pagination.totalCount) || (data.data && data.data.length) || 0,
-    hits: (data.data || []).map((m) => ({
-      id: String(m.id),
-      slug: m.slug,
-      title: m.name,
-      description: m.summary || '',
-      author: (m.authors && m.authors[0] && m.authors[0].name) || '',
-      downloads: m.downloadCount,
-      follows: m.thumbsUpCount || 0,
-      iconUrl: (m.logo && m.logo.thumbnailUrl) || '',
-      dateModified: m.dateModified,
-      versions: (m.latestFilesIndexes || []).slice(0, 3).map((f) => f.gameVersion),
-      categories: (m.categories || []).slice(0, 4).map((c) => c.name),
-    })),
-  };
-  cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
-  return result;
 }
 
 /** 项目下的可选文件版本（支持 offset/limit，CurseForge 自动按 50 条分页拉取）。 */
