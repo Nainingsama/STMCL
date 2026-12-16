@@ -3,9 +3,11 @@
 > 西南科技大学 Minecraft 启动器 —— Electron + 原生 HTML/CSS/JS（无前端框架），免安装、MIT 开源。
 
 深色 / 浅色双主题 · 玻璃拟物（毛玻璃）· 卡片化 · 流畅动效，叠加在你自己的壁纸上。
-开箱即用：解压双击，自动发现 PCL / HMCL 的游戏目录与已装实例。
+开箱即用：解压双击，自动发现 PCL / HMCL / 美西螈的游戏目录与已装实例。
 
-![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue)
+> 当前正式版：**1.0.0**（星启 STMCL 首个正式版）
+
+![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.0-orange)
 
 ---
 
@@ -14,7 +16,8 @@
 | 模块 | 能力 |
 | --- | --- |
 | **首页** | 版本下拉 / 内存滑块（自动分配，跟随物理内存）/ 一键启动、Java/目录/实例/安全状态四宫格、公告与更新提示条 |
-| **域** | 启动器的当前环境（非独立页面）：初始个人域，添加社团站点型域后由侧边栏域卡片切换；域内统一接管公告、服务器列表、SLP 在线探测、一键进服、资源下载与安装；只允许登录该域对应皮肤站账号，无匹配账号时禁止启动；管理员可把版本隔离实例发布为服务器整合包（必装/可选、最低 Java、增量发布） |
+| **域** | 启动器的当前环境（非独立页面）：初始个人域，添加社团站点型域后由侧边栏域卡片切换；域内统一接管公告、服务器列表、SLP 在线探测、一键进服、资源下载与安装；只允许登录该域对应皮肤站账号，无匹配账号时禁止启动；管理员可把版本隔离实例发布为服务器整合包（必装/可选、最低 Java、增量发布、旧版本文件管理/撤回） |
+| **域内容** | 站点型域侧栏入口（切回个人域自动隐藏）：社团活动网格/列表查看、筛选搜索、活动详情、报名/取消、跳转皮肤站活动页；个人信息仅显示「已绑定 / 未绑定 / 非本校或已毕业」，已绑定隐藏绑定按钮，绑定跳转自动打开编辑资料；玩家衣柜读取个人衣柜与公开皮肤库，支持皮肤/披风/皮肤库分类、当前外观默认预览、3D 旋转缩放、换肤、3D 皮肤库缩略图及上传/皮肤站入口 |
 | **版本管理** | 左侧固定实例导航（按启动器目录分组）+ 右侧实例列表；加载器徽章、版本隔离、模组数、**实际占用空间**；支持启动 · MOD · 目录 · **体检** · 导出 · 删除到回收站；**MOD 管理表格**（图标/名称/作者/版本/开关/删除/搜索）；**实例设置**（改名 / Java / 内存 / JVM 参数 / 隔离三态） |
 | **下载游戏** | Mojang 清单**正式版 / 快照 / 旧版（Beta+Alpha）**筛选与搜索、逐行进度条、已安装可**重新安装**（增量补全）；Fabric / Quilt / Forge / NeoForge 在线安装（底座缺失自动补装，镜像竞速 + 自动重试） |
 | **下载任务** | 独立页面：进行中 / 历史记录、搜索、来源筛选；右下角 PCL 式悬浮进度卡，切页不丢进度 |
@@ -40,11 +43,11 @@
 
 > **国内下载慢？** 在下载链接前加加速前缀即可，例如：
 > 
->     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v0.1.8/STMCL-0.1.8-Setup-x64.exe
+>     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v1.0.0/STMCL-1.0.0-Setup-x64.exe
 > 
 > 也可把前缀换成 https://ghproxy.net/ ；启动器内置更新优先走皮肤站签名清单，下载失败时可用 GitHub Release 安装包兜底。
 
-**直接使用**：下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里最新的 `STMCL-x.y.z-win-x64.zip`，解压到任意目录，双击 `STMCL.exe` —— 免安装，数据存在程序旁的 `userdata/`，删目录即卸载。
+**直接使用**：下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里最新的 `STMCL-1.0.0-win-x64.zip`（免安装便携包，解压到任意目录双击 `STMCL.exe`，数据存在程序旁的 `userdata/`）或 `STMCL-1.0.0-Setup-x64.exe`（Windows 安装包）。
 
 **从源码运行**（需要 Node.js 18+）：
 
@@ -88,9 +91,10 @@ main/
     settings.js      配置持久化 + 加密密钥存储
 renderer/
   index.html         布局骨架（顶栏/侧栏/主区/日志抽屉）
-  css/               设计体系（玻璃拟物 token、组件库、页面样式、双主题）
+  css/               设计体系（玻璃拟物 token、组件库、页面样式、域内容样式、双主题）
+  assets/           内置壁纸 / 皮肤 3D 预览 skinview3d 与许可
   js/                store（发布订阅）/ dom / toast / modal / theme / skinview
-    pages/           home / versions / download / downloads / packs / content / saves / account / settings
+    pages/           home / versions / download / downloads / packs / content / domain-content / saves / account / settings
 scripts/build-win.js 免安装便携打包
 test/                单元测试
 ```
@@ -113,9 +117,9 @@ test/                单元测试
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)（MAJOR.MINOR.PATCH），所有变更记录在 [CHANGELOG.md](./CHANGELOG.md)（[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式）。
 
-- 当前 `0.x` 为测试系列；`0.x.y` 的 PATCH 用于修复，`0.x.0` 用于向后兼容的新功能
-- 正式版从 `1.0.0` 开始；`1.0.0` 之前不保证跨版本兼容
-- 从旧 `1.2.x` 测试版升级到 `0.x` 需要手动安装一次：旧版更新器仍按普通语义版本比较，会把 `0.x` 视为更旧；`0.x` 之后的版本恢复自动更新
+- 当前 `1.0.0` 为**首个正式版**；正式版遵循语义化版本 `MAJOR.MINOR.PATCH`
+- 最新正式版与下载见 [GitHub Releases](https://github.com/Nainingsama/STMCL/releases)
+- `CHANGELOG.md` 记录各版本公告；更完整的版本说明见对应 Tag / Release
 
 **每次发版的固定流程**：
 
@@ -123,7 +127,7 @@ test/                单元测试
 2. 在 `CHANGELOG.md` 的 `[Unreleased]` 下整理变更，发版时改为 `[x.y.z] - YYYY-MM-DD`
 3. `npm test` 全绿后 `npm run build:win`
 4. 更新根目录 `version.json`：写入新版本、更新说明，以及 zip / Setup 等发布资产的 `name`、`size`、`sha256`、`url`（内置更新器的镜像兜底会读取它）
-5. 在 GitHub 创建同名 Tag（`vx.y.z`）的 Release，上传 `dist/STMCL-x.y.z-win-x64.zip`；如同时发布 NSIS 安装包，一并上传 `STMCL-x.y.z-Setup-x64.exe`，Release 说明直接引用 CHANGELOG 对应段落
+5. 清理旧 Tag 后，在 GitHub 创建 `vx.y.z` Tag 的 Release，上传 `dist/STMCL-x.y.z-win-x64.zip`、`dist/app-x.y.z.zip`，如同时发布 NSIS 安装包一并上传 `STMCL-x.y.z-Setup-x64.exe`
 6. 客户端内置更新器从皮肤站签名清单 `https://www.swustmc.com/api/plugins/launcher-update/manifest` 检查更新（体积 / SHA-256 / zip 结构校验）
 
 CHANGELOG 分类约定：`新增 Added` / `变更 Changed` / `修复 Fixed` / `移除 Removed` / `安全 Security`，面向用户描述行为变化，不写内部实现细节。

@@ -100,7 +100,7 @@
   const VIEW_TITLES = {
     home: '首页', versions: '版本管理', download: '下载游戏',
     account: '账户', downloads: '记录', servers: '服务器',
-    packs: '整合包', content: '资源', saves: '存档', settings: '设置',
+    packs: '整合包', content: '资源', domaincontent: '域内容', saves: '存档', settings: '设置',
   };
 
   // 页面切换动画期间快速连点会排队多个 switchNow，导致两个 view 同时 active
@@ -149,6 +149,10 @@
         document.querySelectorAll('.view[data-view]').forEach((v) => v.classList.toggle('active', v === next));
         window.Store.set({ view });
         const entered = this.current !== view;
+        const leavingPage = Pages[this.current];
+        if (entered && leavingPage && typeof leavingPage.onHide === 'function') {
+          try { leavingPage.onHide(); } catch {}
+        }
         this.current = view;
         if (!fromHistory && navHistory[navPos] !== view) {
           navHistory.splice(navPos + 1);

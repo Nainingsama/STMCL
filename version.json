@@ -1,24 +1,27 @@
 {
-  "version": "0.1.9",
-  "notes": "0.1.9：个人域不再内置 CurseForge API Key，CurseForge 搜索必须由用户在设置里填写自己的 Key；同时包含 0.1.8 的筛选、下载历史与超时缓存回退修复。",
+  "version": "1.0.0",
+  "notes": "这是星启 STMCL 的第一个正式版发布。",
   "assets": [
     {
-      "name": "app-0.1.9.zip",
-      "size": 209347375,
-      "sha256": "5b46e2975e91074e08c13737e90d6dcb612c64d0d146f55c6e5841fd772c02ef",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.9/app-0.1.9.zip"
+      "kind": "app",
+      "name": "app-1.0.0.zip",
+      "size": 209511770,
+      "sha256": "5696ca5e7dcd25742dbe068d090d3c73dc9fec42ab5f4549405d2aba2c9a1e4e",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.0/app-1.0.0.zip"
     },
     {
-      "name": "STMCL-0.1.9-win-x64.zip",
-      "size": 124882388,
-      "sha256": "291e8dea86a965824598591ff78c8a9121211de63383398324d364a6b3238291",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.9/STMCL-0.1.9-win-x64.zip"
+      "kind": "portable",
+      "name": "STMCL-1.0.0-win-x64.zip",
+      "size": 125046787,
+      "sha256": "b3ae7f35a61d3e924f9dc703912b50dd3e6e2a98423f008d6e2aa1a657a6bc0c",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.0/STMCL-1.0.0-win-x64.zip"
     },
     {
-      "name": "STMCL-0.1.9-Setup-x64.exe",
-      "size": 94439801,
-      "sha256": "dc5a6914e953fbd644a473f7ebb06a706583e35266501a00e2c0837aeb25fe85",
-      "url": "https://www.swustmc.com/launcher-updates/0.1.9/STMCL-0.1.9-Setup-x64.exe"
+      "kind": "setup",
+      "name": "STMCL-1.0.0-Setup-x64.exe",
+      "size": 94661951,
+      "sha256": "74fc6b4da6cf4fd4c1838f14b27ed07769bfce9514efca2455118da03308499a",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.0/STMCL-1.0.0-Setup-x64.exe"
     }
   ]
 }

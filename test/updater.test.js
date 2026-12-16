@@ -48,6 +48,8 @@ const AdmZip = require('adm-zip');
     assert.equal(updater.isNewerVersion('0.1.0', '1.2.38'), true);
     assert.equal(updater.isNewerVersion('1.2.38', '0.1.0', '2026-12-14T01:00:00Z'), false);
     assert.equal(updater.isNewerVersion('1.0.0', '0.1.0', '2026-12-14T03:00:00Z'), true);
+    assert.equal(updater.isNewerVersion('1.0.0', '1.2.38', '2026-12-16T00:00:00Z'), true);
+    assert.equal(updater.isNewerVersion('1.0.0', '0.1.9', '2026-12-16T00:00:00Z'), true);
     assert.equal(updater.isNewerVersion('1.2.38', '1.2.37'), true);
   });
 

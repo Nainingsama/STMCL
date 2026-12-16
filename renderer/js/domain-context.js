@@ -87,6 +87,15 @@
     if (item && item.icon) iconEl.append(h('img', { src: item.icon, alt: '' }));
     else iconEl.append(iconSvg(16));
     document.body.classList.toggle('has-domain', managed());
+    const contentBtn = document.getElementById('domainContentBtn');
+    if (contentBtn) {
+      contentBtn.hidden = !managed();
+      const domainName = item ? item.name : '';
+      contentBtn.title = managed() ? ('域内容 · ' + domainName) : '域内容';
+    }
+    if (!managed() && window.app && window.app.current === 'domaincontent') {
+      window.app.goto('home');
+    }
   }
 
   async function reloadState() {

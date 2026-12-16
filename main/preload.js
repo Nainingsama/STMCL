@@ -151,6 +151,22 @@ contextBridge.exposeInMainWorld('smcl', {
   domainPlaytime: (domainId) => ipcRenderer.invoke('domainpacks:playtime', { domainId }),
   onDomainPackProgress: (cb) => on('domainpacks:progress', cb),
 
+  // 域内容（活动 / 绑定状态 / 玩家衣柜）
+  domainContentContext: (domainId) => ipcRenderer.invoke('domaincontent:context', { domainId }),
+  domainContentActivities: (domainId) => ipcRenderer.invoke('domaincontent:activities', { domainId }),
+  domainContentActivity: (domainId, activityId) =>
+    ipcRenderer.invoke('domaincontent:activity', { domainId, activityId }),
+  domainContentBinding: (domainId) => ipcRenderer.invoke('domaincontent:binding', { domainId }),
+  domainContentSignup: (domainId, activityId) =>
+    ipcRenderer.invoke('domaincontent:signup', { domainId, activityId }),
+  domainContentCancel: (domainId, activityId) =>
+    ipcRenderer.invoke('domaincontent:cancel', { domainId, activityId }),
+  domainContentWardrobe: (domainId, type) => ipcRenderer.invoke('domaincontent:wardrobe', { domainId, type }),
+  domainContentEquip: (domainId, textureId, type, playerId) =>
+    ipcRenderer.invoke('domaincontent:equip', { domainId, textureId, type, playerId }),
+  domainContentAsset: (domainId, url) => ipcRenderer.invoke('domaincontent:asset', { domainId, url }),
+  domainContentOpen: (domainId, url) => ipcRenderer.invoke('domaincontent:open', { domainId, url }),
+
   historyList: () => ipcRenderer.invoke('history:list'),
   instanceLog: (id, lines) => ipcRenderer.invoke('log:instance', { id, lines }),
   instanceLogClear: (id) => ipcRenderer.invoke('log:instance:clear', { id }),

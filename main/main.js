@@ -160,6 +160,7 @@ const core = {
   servers: require('./core/servers'),
   domains: require('./core/domains'),
   domainpacks: require('./core/domainpacks'),
+  domaincontent: require('./core/domaincontent'),
   history: require('./core/history'),
   instancelog: require('./core/instancelog'),
   instanceassets: require('./core/instanceassets'),
@@ -2344,6 +2345,68 @@ ipcMain.handle('domainpacks:playtime', async (_e, payload) => {
   } catch {
     return null;
   }
+});
+// ---------- 域内容（活动 / 绑定状态 / 玩家衣柜）----------
+function domainContentSafe(fn, fallback = {}) {
+  return async (_e, payload) => {
+    try {
+      return await fn(payload || {});
+    } catch (e) {
+      return {
+        ok: false,
+        ...fallback,
+        error: String((e && e.message) || e || '请求失败'),
+        status: Number(e && e.status) || 0,
+      };
+    }
+  };
+}
+ipcMain.handle('domaincontent:context', domainContentSafe((p) => core.domaincontent.context(String(p.domainId || ''))));
+ipcMain.handle('domaincontent:activities', domainContentSafe(
+  (p) => core.domaincontent.activities(String(p.domainId || '')),
+  { items: [] }
+));
+ipcMain.handle('domaincontent:activity', domainContentSafe(
+  (p) => core.domaincontent.activity(String(p.domainId || ''), String(p.activityId || '')),
+  { activity: null, stats: null, playtimeServerNames: [] }
+));
+ipcMain.handle('domaincontent:binding', domainContentSafe(
+  (p) => core.domaincontent.binding(String(p.domainId || '')),
+  { bound: false }
+));
+ipcMain.handle('domaincontent:signup', domainContentSafe(
+  (p) => core.domaincontent.signup(String(p.domainId || ''), String(p.activityId || ''))
+));
+ipcMain.handle('domaincontent:cancel', domainContentSafe(
+  (p) => core.domaincontent.cancel(String(p.domainId || ''), String(p.activityId || ''))
+));
+ipcMain.handle('domaincontent:wardrobe', domainContentSafe(
+  (p) => core.domaincontent.wardrobe(String(p.domainId || ''), String(p.type || '')),
+  { personal: { items: [], error: '' }, library: { items: [], error: '' } }
+));
+ipcMain.handle('domaincontent:equip', domainContentSafe(
+  (p) => core.domaincontent.equip(String(p.domainId || ''), {
+    textureId: Number(p.textureId) || 0,
+    type: String(p.type || 'skin'),
+    playerId: Number(p.playerId) || 0,
+  })
+));
+ipcMain.handle('domaincontent:asset', domainContentSafe(
+  (p) => core.domaincontent.asset(String(p.domainId || ''), String(p.url || ''))
+));
+ipcMain.handle('domaincontent:open', async (_e, payload) => {
+  const domainId = String((payload && payload.domainId) || '');
+  const domain = domainId ? core.domains.find(domainId) : core.domains.active();
+  if (!domain || domain.personal || !domain.url) throw new Error('请先切换到站点型域');
+  let target;
+  try { target = new URL(String((payload && payload.url) || '')); } catch { throw new Error('链接地址无效'); }
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error('链接地址无效');
+  const site = String((domain.manifest && domain.manifest.siteUrl) || domain.url || '');
+  let siteOrigin = '';
+  try { siteOrigin = new URL(site).origin; } catch {}
+  if (!siteOrigin || target.origin !== siteOrigin) throw new Error('链接不属于当前皮肤站');
+  await shell.openExternal(target.toString());
+  return true;
 });
 ipcMain.handle('domains:downloadResource', async (_e, payload) => {
   const id = String((payload && payload.domainId) || '');
