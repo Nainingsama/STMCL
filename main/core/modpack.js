@@ -2,11 +2,12 @@
 /**
  * 整合包导入 / 导出。
  *
- * 支持三种清单格式：
+ * 支持四种清单格式：
  *   - Modrinth：modrinth.index.json（files[] 带 hashes.size.downloads）
  *   - CurseForge：manifest.json（files[] 带 projectID/fileID，走 CF API 或 cfwidget）
  *   - MCBBS / PCL / HMCL 导出：pack.mcmeta(mcbbs 格式) 或纯目录打包
  *     （根目录直接是 mods/config/saves 等 overrides）
+ *   - Prism / MultiMC 实例导出：mmc-pack.json + patches/*.json（含 GTNH 自定义加载器）
  *
  * 导入流程：inspect（预览）→ 同名实例自动改名 → 建版本隔离实例 →
  * 安装底座与加载器 → 解包 overrides → 下载清单文件 → 校验依赖。
@@ -21,6 +22,7 @@ const settingsLib = require('./settings');
 const versionLib = require('./versions');
 const log = require('./log');
 const net = require('./net');
+const prismpack = require('./prismpack');
 
 const SKIP_TOP = new Set(['launcher_profiles.json', 'launcher_accounts.json', 'logs', 'crash-reports', 'screenshots', '.fabric', 'CACHE', 'usercache.json']);
 
@@ -62,12 +64,14 @@ function inspect(file) {
   }
 
   if (!manifest) {
+    const prism = prismpack.detect(zip, entries);
+    if (prism) return prism.info;
     // PCL / HMCL 导出的裸目录包：根目录直接是 mods/ config/ 等
     const hasOverrides = entries.some((e) => {
       const n = e.entryName.replace(/\\/g, '/');
       return /^mods\//.test(n) || /^config\//.test(n) || /^saves\//.test(n) || /^options\.txt$/.test(n);
     });
-    if (!hasOverrides) throw new Error('无法识别的整合包格式（缺少 modrinth.index.json / manifest.json / mods 目录）');
+    if (!hasOverrides) throw new Error('无法识别的整合包格式（缺少 modrinth.index.json / manifest.json / mmc-pack.json / mods 目录）');
     format = 'raw';
     const modCount = entries.filter((e) => /^mods\/[^/]+\.jar$/i.test(e.entryName.replace(/\\/g, '/'))).length;
     let mcVersion = '', loader = '', loaderVersion = '', packName = '';
@@ -196,6 +200,64 @@ async function importPack(file, info, hooks = {}) {
   if (hooks.onInstance) hooks.onInstance(instanceId, instanceDir);
   const importingMarker = path.join(instanceDir, '.swustmcl-importing');
   try { fs.writeFileSync(importingMarker, new Date().toISOString(), 'utf8'); } catch {}
+
+  // ---------- Prism / MultiMC 实例导出（例如 GTNH 官方导入包） ----------
+  if (info.format === 'prism') {
+    const found = prismpack.detect(zip, entries);
+    if (!found) throw new Error('无法解析 Prism/MultiMC 实例元数据（mmc-pack.json / patches）');
+    const pkg = found.pkg;
+    if (!pkg.mcVersion) throw new Error('Prism/MultiMC 实例包缺少 Minecraft 版本信息');
+    let needBase = false;
+    try {
+      versionLib.loadVersionJson(mcDir, pkg.mcVersion);
+    } catch {
+      needBase = true;
+    }
+    if (needBase) {
+      report({ stage: 'base', message: `安装原版 ${pkg.mcVersion}`, percent: 2 });
+      if (!hooks.installVanilla) throw new Error('缺少原版安装器，无法安装 Prism/MultiMC 实例');
+      const r = await hooks.installVanilla(pkg.mcVersion, (p) => report({ ...p, stage: 'base', percent: Math.min(45, Math.round((p.percent || 0) * 0.45)) }));
+      if (!r.ok) throw new Error(`原版底座安装失败：${r.error}`);
+    } else {
+      log.info(`底座 ${pkg.mcVersion} 已存在，跳过`);
+    }
+    const baseMeta = versionLib.loadVersionJson(mcDir, pkg.mcVersion);
+    if (!fs.existsSync(versionLib.clientJarPath(mcDir, pkg.mcVersion, baseMeta))) {
+      throw new Error(`原版 ${pkg.mcVersion} 客户端 jar 不存在，无法导入 Prism/MultiMC 实例`);
+    }
+    const src = settingsLib.all().downloadSource === 'mojang' ? 'mojang' : 'bmcl';
+    await prismpack.install({
+      zip,
+      entries,
+      pkg,
+      instanceId,
+      instanceDir,
+      mcDir,
+      baseMeta,
+      downloadSource: src,
+      report,
+      signal: hooks.signal,
+      warnings,
+    });
+    if (needBase) {
+      try {
+        const vroot = path.join(mcDir, 'versions');
+        let usedByOthers = false;
+        for (const d of fs.readdirSync(vroot)) {
+          if (d === pkg.mcVersion || d === instanceId) continue;
+          try {
+            const j = JSON.parse(fs.readFileSync(path.join(vroot, d, `${d}.json`), 'utf8'));
+            if (j.inheritsFrom === pkg.mcVersion) { usedByOthers = true; break; }
+          } catch {}
+        }
+        if (!usedByOthers) fs.rmSync(path.join(vroot, pkg.mcVersion), { recursive: true, force: true });
+      } catch {}
+    }
+    try { fs.unlinkSync(importingMarker); } catch {}
+    report({ stage: 'done', message: '导入完成', percent: 100 });
+    log.info(`Prism/MultiMC 实例导入完成：${instanceId}${warnings.length ? `（${warnings.length} 个警告）` : ''}`);
+    return { id: instanceId, dir: instanceDir, warnings };
+  }
 
   // ---------- 1. 底座与加载器 ----------
   let needBase = false;

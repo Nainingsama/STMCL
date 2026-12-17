@@ -1,0 +1,169 @@
+'use strict';
+/** Prism/MultiMC 实例包（GTNH 等）识别与导入测试 */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Module = require('module');
+const AdmZip = require('adm-zip');
+const { test, assert, summary } = require('./lib');
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stmcl-prism-'));
+const electronMock = {
+  app: {
+    isPackaged: false,
+    getVersion: () => '1.0.1-beta.1',
+    getPath: (key) => (key === 'exe' ? path.join(tmpRoot, 'STMCL.exe') : tmpRoot),
+    relaunch() {}, exit() {}, disableHardwareAcceleration() {}, whenReady: () => Promise.resolve(),
+    on() {}, requestSingleInstanceLock: () => true, setPath() {},
+  },
+  safeStorage: {
+    isEncryptionAvailable: () => false,
+    encryptString: (v) => Buffer.from(v),
+    decryptString: (v) => v.toString(),
+  },
+  BrowserWindow: class { constructor() { this.webContents = { on() {}, send() {} }; } loadFile() {} on() {} show() {} },
+  ipcMain: { handle() {}, on() {} },
+  dialog: {}, shell: {},
+  Notification: class { static isSupported() { return false; } },
+  clipboard: {}, protocol: {}, nativeImage: {}, net: {},
+};
+const origLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request === 'electron') return electronMock;
+  return origLoad.call(this, request, parent, isMain);
+};
+
+const settingsLib = require('../main/core/settings');
+const mcDir = path.join(tmpRoot, '.minecraft');
+settingsLib.save({ mcDir });
+
+function smallJar() {
+  const z = new AdmZip();
+  z.addFile('META-INF/MANIFEST.MF', Buffer.from('Manifest-Version: 1.0\r\n'));
+  return z.toBuffer();
+}
+
+const zipPath = path.join(tmpRoot, 'Test_Prism.zip');
+function buildFixture() {
+  const z = new AdmZip();
+  z.addFile('Test Prism/instance.cfg', Buffer.from('InstanceType=OneSix\nname=Test GTNH\n'));
+  z.addFile('Test Prism/mmc-pack.json', Buffer.from(JSON.stringify({
+    formatVersion: 1,
+    components: [
+      { uid: 'net.minecraft', version: '1.7.10' },
+      { uid: 'net.minecraftforge', version: '10.13.4.1614' },
+      { uid: 'com.example.local', version: '1.0' },
+    ],
+  })));
+  z.addFile('Test Prism/patches/net.minecraft.json', Buffer.from(JSON.stringify({
+    uid: 'net.minecraft', version: '1.7.10', order: -2,
+    mainClass: 'net.minecraft.client.main.Main',
+    assetIndex: { id: '1.7.10' },
+    minecraftArguments: '--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory}',
+    compatibleJavaMajors: [17, 21],
+    libraries: [],
+  })));
+  z.addFile('Test Prism/patches/net.minecraftforge.json', Buffer.from(JSON.stringify({
+    uid: 'net.minecraftforge', version: '10.13.4.1614', order: 5,
+    mainClass: 'com.gtnewhorizons.retrofuturabootstrap.Main',
+    '+tweakers': ['cpw.mods.fml.common.launcher.FMLTweaker'],
+    libraries: [{ name: 'com.example:local:1.0:patches', 'MMC-hint': 'local' }],
+  })));
+  z.addFile('Test Prism/patches/com.example.local.json', Buffer.from(JSON.stringify({
+    uid: 'com.example.local', version: '1.0', order: 100,
+    mainClass: 'com.gtnewhorizons.retrofuturabootstrap.MainStartOnFirstThread',
+    '+jvmArgs': ['-Dfoo=bar'],
+    '+traits': ['FirstThreadOnMacOS'],
+  })));
+  z.addFile('Test Prism/libraries/local-1.0-patches.jar', smallJar());
+  z.addFile('Test Prism/.minecraft/mods/test.jar', smallJar());
+  z.addFile('Test Prism/.minecraft/config/a.cfg', Buffer.from('hello=1\n'));
+  z.addFile('Test Prism/.minecraft/logs/skip.log', Buffer.from('skip'));
+  z.writeZip(zipPath);
+}
+
+async function run() {
+  console.log('—— Prism/MultiMC 实例包');
+  buildFixture();
+  const modpack = require('../main/core/modpack');
+  const prismpack = require('../main/core/prismpack');
+
+  await test('识别 Prism 实例包元数据', () => {
+    const info = modpack.inspect(zipPath);
+    assert.equal(info.format, 'prism');
+    assert.equal(info.name, 'Test GTNH');
+    assert.equal(info.mcVersion, '1.7.10');
+    assert.equal(info.loader, 'Forge');
+    assert.equal(info.loaderVersion, '10.13.4.1614');
+    assert.equal(info.modCount, 1);
+  });
+
+  await test('按 patches 合成自定义版本 JSON', () => {
+    const zip = new AdmZip(zipPath);
+    const entries = zip.getEntries();
+    const found = prismpack.detect(zip, entries);
+    const prep = prismpack.prepare(found.pkg, entries, { instanceId: 'Test GTNH', baseMeta: {} });
+    const meta = prep.meta;
+    assert.equal(meta.mainClass, 'com.gtnewhorizons.retrofuturabootstrap.MainStartOnFirstThread');
+    assert.ok(meta.arguments.game.includes('--tweakClass'), '应带 tweaker');
+    assert.ok(meta.arguments.game.includes('cpw.mods.fml.common.launcher.FMLTweaker'), 'tweaker 名称');
+    assert.ok(meta.arguments.jvm.includes('-Dfoo=bar'), '应合并 +jvmArgs');
+    assert.ok(meta.arguments.jvm.includes('${classpath}'), '应带 classpath');
+    assert.equal(meta.javaVersion.majorVersion, 17);
+    assert.deepEqual(meta.javaVersion.compatibleMajors, [17, 21]);
+    assert.deepEqual(prep.localCopies.map((x) => x.destRel), ['com/example/local/1.0/local-1.0-patches.jar']);
+  });
+
+  await test('Java 选择支持兼容主版本列表', () => {
+    const java = require('../main/core/java');
+    const picked21 = java.pick([{ major: 21, path: 'j21' }], 17, [17, 21, 25, 26]);
+    assert.equal(picked21.path, 'j21');
+    const picked26 = java.pick([{ major: 8, path: 'j8' }, { major: 26, path: 'j26' }], 17, [17, 21, 25, 26]);
+    assert.equal(picked26.path, 'j26');
+  });
+
+  await test('导入 Prism 实例并生成可通过体检的实例', async () => {
+    const info = modpack.inspect(zipPath);
+    let vanillaCalled = false;
+    const result = await modpack.importPack(zipPath, info, {
+      onProgress() {},
+      installVanilla: async (mc, onProgress) => {
+        vanillaCalled = true;
+        const vdir = path.join(mcDir, 'versions', mc);
+        fs.mkdirSync(vdir, { recursive: true });
+        fs.writeFileSync(path.join(vdir, `${mc}.jar`), smallJar());
+        fs.writeFileSync(path.join(vdir, `${mc}.json`), JSON.stringify({
+          id: mc, type: 'release', mainClass: 'net.minecraft.client.main.Main',
+          minecraftArguments: '--username ${auth_player_name}',
+          assetIndex: { id: mc }, assets: mc,
+          downloads: { client: { url: 'https://launcher.mojang.com/v1/objects/x/client.jar', sha1: '', size: 0 } },
+          libraries: [],
+        }));
+        if (onProgress) onProgress({ percent: 50, message: 'base' });
+        return { ok: true };
+      },
+    });
+    assert.equal(result.id, 'Test GTNH');
+    assert.ok(vanillaCalled, '应自动安装缺失的原版底座');
+    const inst = path.join(mcDir, 'versions', 'Test GTNH');
+    const meta = JSON.parse(fs.readFileSync(path.join(inst, 'Test GTNH.json'), 'utf8'));
+    assert.equal(meta.mainClass, 'com.gtnewhorizons.retrofuturabootstrap.MainStartOnFirstThread');
+    assert.ok(fs.existsSync(path.join(mcDir, 'libraries', 'com', 'example', 'local', '1.0', 'local-1.0-patches.jar')), '本地库应复制到 libraries');
+    assert.ok(fs.existsSync(path.join(inst, 'mods', 'test.jar')), 'mods 应解包');
+    assert.ok(fs.existsSync(path.join(inst, 'config', 'a.cfg')), 'config 应解包');
+    assert.ok(!fs.existsSync(path.join(inst, 'logs', 'skip.log')), 'logs 应跳过');
+    assert.ok(!fs.existsSync(path.join(mcDir, 'versions', '1.7.10')), '临时原版底座应清理');
+    const repair = require('../main/core/repair');
+    const pre = repair.check(mcDir, 'Test GTNH');
+    assert.ok(pre.ok, '导入后依赖体检应通过：' + pre.missing.map((x) => x.name).join(','));
+  });
+
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  summary();
+}
+
+run().catch((e) => {
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  console.error(e);
+  process.exit(1);
+});

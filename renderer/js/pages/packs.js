@@ -35,7 +35,7 @@
     },
       h('div.dz-icon', null, '📦'),
       h('div', { style: { fontSize: '14px', fontWeight: '600' } }, '拖入或点击选择整合包 zip'),
-      h('div.faint', null, '支持 Modrinth（.mrpack）/ CurseForge / PCL·HMCL 导出的 zip 包'),
+      h('div.faint', null, '支持 Modrinth（.mrpack）/ CurseForge / PCL·HMCL / Prism·MultiMC 实例导出的 zip 包'),
     );
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('dragover'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
@@ -150,7 +150,7 @@
   }
 
   function showPreview(info) {
-    const FMT = { modrinth: 'Modrinth', curseforge: 'CurseForge', mcbbs: 'MCBBS', raw: 'PCL/HMCL 裸目录' };
+    const FMT = { modrinth: 'Modrinth', curseforge: 'CurseForge', mcbbs: 'MCBBS', raw: 'PCL/HMCL 裸目录', prism: 'Prism/MultiMC 实例' };
     let modalRef = null;
     const close = (name) => { if (modalRef) modalRef.close(name || true); };
 
@@ -175,7 +175,9 @@
           ),
           h('hr.divider'),
           h('div.muted', null,
-            '导入时将：自动创建版本隔离实例（重名自动加序号）→ 自动安装缺失的版本底座与加载器 → 解包 overrides → 下载清单文件 → 校验依赖完整性。'),
+            info.format === 'prism'
+              ? '导入时将：自动创建版本隔离实例（重名自动加序号）→ 安装缺失的原版底座 → 按 mmc-pack.json / patches 还原自定义加载器与启动参数（支持 GTNH 的 LWJGL3ify / RetroFuturaBootstrap）→ 下载依赖库 → 解包 .minecraft 游戏目录 → 校验依赖完整性。'
+              : '导入时将：自动创建版本隔离实例（重名自动加序号）→ 自动安装缺失的版本底座与加载器 → 解包 overrides → 下载清单文件 → 校验依赖完整性。'),
           h('div.field.mt-12', null,
             h('span.field-label', null, '实例名（同名实例将自动加序号）'),
             h('input.input#packNameInput', { value: info.name }),

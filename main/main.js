@@ -1639,18 +1639,23 @@ async function launchGame(payload, signal) {
     log.warn('启动前体检失败（不阻塞启动）：' + e.message);
   }
 
-  // Java：按版本要求自动挑选
+  // Java：按版本要求自动挑选（支持版本元数据声明多个兼容 Java 主版本，如 GTNH 17/21/25/26）
   let javaPath = s.javaPath;
-  if (javaPath && packMinJava) {
+  const metaJava = meta.javaVersion || {};
+  const compatibleMajors = Array.isArray(metaJava.compatibleMajors)
+    ? metaJava.compatibleMajors.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+  const minJava = Math.max(Number(metaJava.majorVersion) || 8, packMinJava, compatibleMajors.length ? Math.min(...compatibleMajors) : 0);
+  if (javaPath && (packMinJava || compatibleMajors.length)) {
     const info = await core.java.runJavaVersion(javaPath).catch(() => null);
-    if (!info || info.major < packMinJava) {
-      throw new Error(`该整合包要求 Java ${packMinJava}+，当前指定的 Java 版本过低，请到实例设置或「设置 → Java」更换`);
+    if (!info || info.major < minJava) {
+      throw new Error(`该整合包要求 Java ${minJava}+，当前指定的 Java 版本过低，请到实例设置或「设置 → Java」更换`);
     }
   }
   if (!javaPath) {
     const javas = await core.java.detect({ mcDirs: gameDirs().map((d) => d.path), preferred: '' });
     const required = Math.max((meta.javaVersion && meta.javaVersion.majorVersion) || 8, packMinJava);
-    const picked = core.java.pick(javas, required);
+    const picked = core.java.pick(javas, required, compatibleMajors);
     if (!picked) {
       // 自动下载缺失的 Java 运行时（清华 Adoptium 镜像优先，任务卡可见）
       if (settingsLib.all().autoDownloadJava !== false) {

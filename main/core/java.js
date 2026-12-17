@@ -215,11 +215,20 @@ async function detect({ mcDirs = [], extraDirs = [], preferred, deep = false } =
  */
 const MAX_AHEAD = 2;
 
-function pick(results, requiredMajor) {
+function pick(results, requiredMajor, compatibleMajors) {
   if (!results.length) return null;
   if (!requiredMajor) return results[0];
   const exact = results.filter((j) => j.major === requiredMajor);
   if (exact.length) return exact[0];
+  const compat = Array.isArray(compatibleMajors)
+    ? [...new Set(compatibleMajors.map(Number).filter((n) => Number.isFinite(n) && n >= requiredMajor))].sort((a, b) => a - b)
+    : [];
+  if (compat.length) {
+    for (const major of compat) {
+      const hit = results.find((j) => j.major === major);
+      if (hit) return hit;
+    }
+  }
   const near = results
     .filter((j) => j.major > requiredMajor && j.major <= requiredMajor + MAX_AHEAD)
     .sort((a, b) => a.major - b.major);
