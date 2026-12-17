@@ -466,6 +466,8 @@ body.theme-light .dc-tex-type-tag { background: rgba(20, 30, 50, .07); }
   overflow-x: hidden;
   padding: 0 4px 26px 0;
 }
+/* 右侧是固定高度的纵向滚动容器，顶部横幅等子块必须保持自然高度，避免被 flex 压缩裁切。 */
+.dc-main > * { flex: 0 0 auto; }
 @media (max-width: 760px) {
   .view[data-view="domaincontent"].active {
     display: block;
