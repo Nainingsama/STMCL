@@ -61,6 +61,8 @@
       wardrobeTab: 'skin',
       libraryType: 'all',
       selectedKey: '',
+      selectedRoleId: 0,
+      backEquipment: 'cape',
       busyEquip: '',
       fallbackSkinDataUrl: '',
       accountName: '',
@@ -866,6 +868,7 @@
         state.wardrobeLoaded = true;
       } else {
         state.wardrobeRaw = res;
+        syncSelectedRole(res);
         state.wardrobeError = '';
         state.wardrobeLoaded = true;
         // 同步登录状态（上下文接口失败时用衣柜结果兜底）
@@ -888,7 +891,79 @@
     }
   }
 
+  function wardrobeRoles() {
+    const raw = state.wardrobeRaw || {};
+    return raw.players && Array.isArray(raw.players.items) ? raw.players.items : [];
+  }
+
+  function syncSelectedRole(raw) {
+    const roles = raw && raw.players && Array.isArray(raw.players.items) ? raw.players.items : [];
+    if (!roles.length) {
+      state.selectedRoleId = 0;
+      return;
+    }
+    const wanted = Number(state.selectedRoleId) || 0;
+    if (roles.some((role) => role.id === wanted)) return;
+    const current = (raw && raw.current) || {};
+    const currentId = Number(current.id) || 0;
+    const currentName = String(current.name || '').toLowerCase();
+    const match = (currentId && roles.find((role) => role.id === currentId))
+      || (currentName && roles.find((role) => String(role.name || '').toLowerCase() === currentName))
+      || roles[0];
+    state.selectedRoleId = match ? match.id : 0;
+  }
+
+  function selectedRole() {
+    const roles = wardrobeRoles();
+    if (!roles.length) return null;
+    const id = Number(state.selectedRoleId) || 0;
+    return roles.find((role) => role.id === id) || roles[0] || null;
+  }
+
+  function switchRole(roleId) {
+    const roles = wardrobeRoles();
+    const role = roles.find((item) => item.id === Number(roleId));
+    if (!role || role.id === Number(state.selectedRoleId)) return;
+    state.selectedRoleId = role.id;
+    state.selectedKey = '';
+    paint();
+  }
+
+  function setBackEquipment(mode) {
+    const next = mode === 'elytra' ? 'elytra' : 'cape';
+    if (state.backEquipment === next) return;
+    state.backEquipment = next;
+    if (rootEl) {
+      rootEl.querySelectorAll('.dc-back-seg [data-back]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.back === next);
+      });
+    }
+    applyBackEquipment();
+  }
+
+  function applyBackEquipment() {
+    if (!viewer || !viewer.instance || !viewer.hasCape) return;
+    try {
+      viewer.instance.playerObject.backEquipment = state.backEquipment === 'elytra' ? 'elytra' : 'cape';
+      viewer.instance.render();
+    } catch {}
+  }
+
   function rawCurrentSkin() {
+    const role = selectedRole();
+    if (role) {
+      if (!role.skinUrl) return null;
+      return {
+        id: 'current',
+        type: 'skin',
+        model: role.skinModel === 'slim' ? 'slim' : role.skinModel === 'classic' ? 'classic' : 'auto',
+        name: `${role.name || state.accountName || '我的角色'} 的当前皮肤`,
+        url: role.skinUrl,
+        isCurrent: true,
+        _current: true,
+        uploader: role.name || '当前角色',
+      };
+    }
     const raw = state.wardrobeRaw || {};
     const current = raw.current;
     if (!current || !current.skinUrl) return null;
@@ -905,6 +980,20 @@
   }
 
   function rawCurrentCape() {
+    const role = selectedRole();
+    if (role) {
+      if (!role.capeUrl) return null;
+      return {
+        id: 'current-cape',
+        type: 'cape',
+        model: 'classic',
+        name: role.capeName || '当前披风',
+        url: role.capeUrl,
+        isCurrent: true,
+        _current: true,
+        uploader: role.name || state.accountName || '当前角色',
+      };
+    }
     const raw = state.wardrobeRaw || {};
     const current = raw.current;
     if (!current || !current.capeUrl) return null;
@@ -1015,6 +1104,8 @@
   function buildWardrobePanel() {
     const raw = state.wardrobeRaw || {};
     const ctx = state.context || fallbackContext(currentDomain());
+    const loggedIn = Boolean(state.context && state.context.loggedIn);
+    const roles = wardrobeRoles();
     const header = h('div.dc-ward-head',
       h('div', null,
         h('div.dc-eyebrow', null, 'PLAYER WARDROBE'),
@@ -1065,6 +1156,9 @@
     if (state.wardrobeTab === 'library' && raw.library && raw.library.error) {
       notices.push(h('div.dc-inline-notice.warn', null, icon('info', 14), h('span', null, `读取皮肤库失败：${raw.library.error}`), h('button.btn.btn-xs', { onclick: () => loadWardrobe(true) }, '重试')));
     }
+    if (loggedIn && raw.players && raw.players.error) {
+      notices.push(h('div.dc-inline-notice.warn', null, icon('info', 14), h('span', null, `读取角色列表失败：${raw.players.error}`), h('button.btn.btn-xs', { onclick: () => loadWardrobe(true) }, '重试')));
+    }
 
     const countText = state.wardrobeTab === 'library'
       ? (state.libraryType === 'skin'
@@ -1084,6 +1178,20 @@
                 paint();
               },
             }, label)),
+        )
+      : null;
+    const roleBar = loggedIn && roles.length
+      ? h('div.dc-role-row',
+          h('span.dc-role-label', null, '当前角色'),
+          h('select.select.dc-role-select', {
+            title: '切换角色后，预览与装备都会作用于该角色',
+            disabled: Boolean(state.busyEquip),
+            onchange: (e) => switchRole(e.target.value),
+          }, ...roles.map((role) => h('option', {
+            value: String(role.id),
+            selected: role.id === Number(state.selectedRoleId),
+          }, role.name || `角色 #${role.id}`))),
+          h('span.dc-role-hint', null, roles.length > 1 ? '预览与装备作用于所选角色' : '当前账号角色'),
         )
       : null;
     const tabsRow = h('div.dc-ward-tabs-row',
@@ -1133,6 +1241,7 @@
     }
 
     const layout = h('div.card.dc-ward-card',
+      roleBar,
       tabsRow,
       notices.length ? h('div.dc-inline-notices', null, notices) : null,
       h('div.dc-ward-layout',
@@ -1225,6 +1334,8 @@
       ? '处理中…'
       : (canEquip || !loggedIn ? equipLabel : '当前使用中'));
     const ctx = state.context || fallbackContext(currentDomain());
+    const hasCapePreview = Boolean(previewCape);
+    const backMode = state.backEquipment === 'elytra' && hasCapePreview ? 'elytra' : 'cape';
     return h('div.card.dc-stage-card',
       h('div.dc-stage-head',
         h('div', null,
@@ -1244,6 +1355,22 @@
         h('div.dc-stage-hint', null, '拖动旋转 · 滚轮缩放 · 双击复位'),
       ),
       h('div.dc-stage-fallback-note', { hidden: true }, '当前环境不支持 WebGL，已切换为 2D 预览。'),
+      previewSkin ? h('div.dc-stage-back',
+        h('span.dc-stage-back-label', null, '背部预览'),
+        h('div.seg.dc-back-seg', { title: hasCapePreview ? '切换披风 / 鞘翅预览' : '当前没有可用的披风材质，无法预览鞘翅' },
+          h('button.seg-item' + (backMode === 'cape' ? '.active' : ''), {
+            type: 'button',
+            dataset: { back: 'cape' },
+            onclick: () => setBackEquipment('cape'),
+          }, '披风'),
+          h('button.seg-item' + (backMode === 'elytra' ? '.active' : ''), {
+            type: 'button',
+            dataset: { back: 'elytra' },
+            disabled: !hasCapePreview,
+            onclick: () => setBackEquipment('elytra'),
+          }, '鞘翅'),
+        ),
+      ) : null,
       h('div.dc-stage-info',
         selected
           ? h('div.dc-stage-selected',
@@ -1627,7 +1754,9 @@
       }
       if (noteEl) {
         noteEl.hidden = false;
-        noteEl.textContent = message || '当前环境不支持 WebGL，已切换为 2D 预览。';
+        noteEl.textContent = message || (state.backEquipment === 'elytra'
+          ? '当前环境不支持 WebGL，已切换为 2D 预览（仅显示披风）。'
+          : '当前环境不支持 WebGL，已切换为 2D 预览。');
       }
     };
 
@@ -1654,10 +1783,13 @@
         zoom: 0.86,
       });
       if (capeData && instance.loadCape) {
-        Promise.resolve(instance.loadCape(capeData)).then(() => {
+        const capeEquipment = state.backEquipment === 'elytra' ? 'elytra' : 'cape';
+        Promise.resolve(instance.loadCape(capeData, { backEquipment: capeEquipment })).then(() => {
           if (!viewer || viewer.instance !== instance) return;
           try {
-            if (instance.playerObject) instance.playerObject.backEquipment = 'cape';
+            if (instance.playerObject) {
+              instance.playerObject.backEquipment = state.backEquipment === 'elytra' ? 'elytra' : 'cape';
+            }
             instance.render();
           } catch {}
         }).catch(() => {});
@@ -1691,7 +1823,7 @@
       const onDblClick = () => resetViewer();
       canvas.addEventListener('dblclick', onDblClick);
 
-      viewer = { instance, canvas, ro, onResize, onDblClick, initialAngle };
+      viewer = { instance, canvas, ro, onResize, onDblClick, initialAngle, hasCape: Boolean(capeData) };
       if (loadingEl) loadingEl.hidden = true;
       canvas.hidden = false;
       resize();
@@ -1727,7 +1859,9 @@
     state.busyEquip = keyOf(item);
     paint();
     try {
-      const res = await window.smcl.domainContentEquip(domain.id, textureId, item.type === 'cape' ? 'cape' : 'skin', 0);
+      const role = selectedRole();
+      const playerId = role ? role.id : 0;
+      const res = await window.smcl.domainContentEquip(domain.id, textureId, item.type === 'cape' ? 'cape' : 'skin', playerId);
       if (!res || !res.ok) {
         const msg = maskError((res && res.error) || '装备失败');
         if (res && (res.status === 401 || res.status === 403 || /登录|权限|角色/.test(msg))) {
@@ -1739,7 +1873,8 @@
         if (rootEl && rootEl.isConnected) paint();
         return;
       }
-      window.Toast.success(item.type === 'cape' ? '已更换披风' : '已更换皮肤');
+      const kindLabel = item.type === 'cape' ? '披风' : '皮肤';
+      window.Toast.success(role && role.name ? `已为 ${role.name} 更换${kindLabel}` : `已更换${kindLabel}`);
       try { window.smcl.getAvatar('', '', '', true).catch(() => {}); } catch {}
       state.selectedKey = keyOf(item);
       state.busyEquip = '';

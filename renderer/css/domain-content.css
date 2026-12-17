@@ -253,6 +253,15 @@ body.theme-light .dc-detail-info { background: rgba(20, 30, 50, .025); }
 .dc-ward-sub { margin: 0; font-size: 12.5px; color: var(--text-dim); line-height: 1.5; }
 .dc-ward-head-actions { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
 .dc-ward-card { padding: 13px 15px 15px; }
+.dc-role-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid var(--card-border); background: rgba(255, 255, 255, .03);
+}
+body.theme-light .dc-role-row { background: rgba(20, 30, 50, .025); }
+.dc-role-label { flex: none; font-size: 11.5px; font-weight: 650; color: var(--text-dim); }
+.dc-role-select { width: auto; min-width: 132px; max-width: 230px; padding-top: 6px; padding-bottom: 6px; font-size: 12px; }
+.dc-role-select:disabled { opacity: .6; cursor: not-allowed; }
+.dc-role-hint { font-size: 10.5px; color: var(--text-faint); }
 .dc-ward-tabs-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 11px; }
 .dc-ward-count { font-size: 11.5px; color: var(--text-faint); }
 .dc-lib-filter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -298,6 +307,11 @@ body.theme-light .dc-stage-loading { background: rgba(244, 247, 253, .6); }
 }
 body.theme-light .dc-stage-hint { background: rgba(255, 255, 255, .75); color: rgba(28, 35, 48, .68); }
 .dc-stage-fallback-note { font-size: 10.5px; color: #ffb066; line-height: 1.4; }
+.dc-stage-back { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dc-stage-back-label { flex: none; font-size: 10.5px; color: var(--text-faint); }
+.dc-back-seg { flex: 1; display: flex; min-width: 0; }
+.dc-back-seg .seg-item { flex: 1; min-width: 0; padding: 5px 8px; font-size: 11.5px; text-align: center; }
+.dc-back-seg .seg-item:disabled { opacity: .45; cursor: not-allowed; }
 .dc-stage-info { padding: 8px 9px; border-radius: 9px; border: 1px solid var(--card-border); background: rgba(255, 255, 255, .035); font-size: 11.5px; min-height: 36px; display: flex; align-items: center; }
 body.theme-light .dc-stage-info { background: rgba(20, 30, 50, .025); }
 .dc-stage-selected { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }

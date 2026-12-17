@@ -69,16 +69,17 @@ function contentConfig(domain) {
 
 function authFor(domain) {
   const authlib = settingsLib.getSecret('authlib');
-  if (!authlib || !authlib.accessToken) return { loggedIn: false, token: '', playerName: '' };
+  if (!authlib || !authlib.accessToken) return { loggedIn: false, token: '', playerName: '', playerUuid: '' };
   const manifest = domain.manifest || {};
   const expected = normalizeRoot((manifest.auth && manifest.auth.yggdrasilUrl) || manifest.yggdrasilUrl || '');
   const actual = normalizeRoot(authlib.root);
-  if (expected && actual !== expected) return { loggedIn: false, token: '', playerName: '' };
+  if (expected && actual !== expected) return { loggedIn: false, token: '', playerName: '', playerUuid: '' };
   const selected = authlib.selected || {};
   return {
     loggedIn: true,
     token: String(authlib.accessToken || ''),
     playerName: String(selected.name || ''),
+    playerUuid: String(selected.id || ''),
   };
 }
 
@@ -476,7 +477,82 @@ async function fetchCurrentProfile(domain, cfg) {
   return { name: sanitizeText(name, 40), skinUrl, capeUrl, model };
 }
 
-async function wardrobe(domainId, kind) {
+function normalizeRole(raw, cfg) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = Number(raw.id);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const skinRaw = raw.skin && typeof raw.skin === 'object' ? raw.skin : null;
+  const capeRaw = raw.cape && typeof raw.cape === 'object' ? raw.cape : null;
+  const playerModel = raw.model === 'slim' ? 'slim' : 'classic';
+  const skinModelRaw = skinRaw && skinRaw.model ? skinRaw.model : playerModel;
+  const skinModel = skinModelRaw === 'slim' ? 'slim' : 'classic';
+  const skinUrl = skinRaw ? resolveUrl(skinRaw.url || '', cfg.site + '/') : '';
+  const capeUrl = capeRaw ? resolveUrl(capeRaw.url || '', cfg.site + '/') : '';
+  return {
+    id,
+    name: sanitizeText(raw.name || `角色 #${id}`, 40),
+    uuid: sanitizeText(raw.uuid || '', 40),
+    model: skinModel,
+    playerModel,
+    skinUrl: skinUrl || '',
+    skinName: skinRaw ? sanitizeText(skinRaw.name || '', 80) : '',
+    skinModel,
+    capeUrl: capeUrl || '',
+    capeName: capeRaw ? sanitizeText(capeRaw.name || '', 80) : '',
+  };
+}
+
+async function fetchRoles(cfg, auth) {
+  if (!auth.loggedIn) return { items: [], error: '' };
+  try {
+    const data = await requestJson(cfg.playersUrl, { token: auth.token, timeout: 8000 });
+    const items = listFrom(data, 'items')
+      .map((raw) => normalizeRole(raw, cfg))
+      .filter(Boolean);
+    return { items, error: '' };
+  } catch (e) {
+    return {
+      items: [],
+      error: e && e.status === 401
+        ? '皮肤站暂未开放启动器读取角色列表'
+        : (e && e.message) || '读取角色列表失败',
+    };
+  }
+}
+
+function chooseRole(roles, playerId, auth, activeProfile) {
+  if (!Array.isArray(roles) || !roles.length) return null;
+  const wantedId = Number(playerId) || 0;
+  if (wantedId) {
+    const byId = roles.find((role) => role.id === wantedId);
+    if (byId) return byId;
+  }
+  const wantedUuid = String(auth.playerUuid || '').replace(/-/g, '').toLowerCase();
+  if (wantedUuid) {
+    const byUuid = roles.find((role) => String(role.uuid || '').replace(/-/g, '').toLowerCase() === wantedUuid);
+    if (byUuid) return byUuid;
+  }
+  const wantedName = String(auth.playerName || (activeProfile && activeProfile.name) || '').toLowerCase();
+  if (wantedName) {
+    const byName = roles.find((role) => String(role.name || '').toLowerCase() === wantedName);
+    if (byName) return byName;
+  }
+  return roles[0];
+}
+
+function roleCurrent(role) {
+  if (!role) return null;
+  return {
+    id: role.id,
+    name: role.name,
+    uuid: role.uuid,
+    skinUrl: role.skinUrl,
+    capeUrl: role.capeUrl,
+    model: role.skinModel || role.model || 'classic',
+  };
+}
+
+async function wardrobe(domainId, kind, playerId) {
   const type = kind === 'cape' ? 'cape' : kind === 'skin' ? 'skin' : 'all';
   const domain = resolveDomain(domainId);
   const cfg = contentConfig(domain);
@@ -485,6 +561,7 @@ async function wardrobe(domainId, kind) {
   const currentPromise = auth.loggedIn
     ? fetchCurrentProfile(domain, cfg).catch(() => null)
     : Promise.resolve(null);
+  const rolesPromise = fetchRoles(cfg, auth);
 
   const personalPromise = (async () => {
     if (!auth.loggedIn) {
@@ -534,7 +611,14 @@ async function wardrobe(domainId, kind) {
     }
   })();
 
-  const [personal, library, current] = await Promise.all([personalPromise, libraryPromise, currentPromise]);
+  const [personal, library, activeProfile, roles] = await Promise.all([
+    personalPromise,
+    libraryPromise,
+    currentPromise,
+    rolesPromise,
+  ]);
+  const selectedRole = chooseRole(roles.items, playerId, auth, activeProfile);
+  const current = roleCurrent(selectedRole) || activeProfile;
 
   return {
     ok: true,
@@ -542,7 +626,9 @@ async function wardrobe(domainId, kind) {
     loggedIn: auth.loggedIn,
     personal,
     library,
+    players: roles,
     current,
+    selectedPlayerId: selectedRole ? selectedRole.id : 0,
     wardrobeUrl: cfg.wardrobeUrl,
     uploadUrl: cfg.uploadUrl,
   };
@@ -562,11 +648,13 @@ async function equip(domainId, payload) {
   if (!Number.isFinite(textureId) || textureId <= 0) throw new Error('缺少材质编号');
   const type = payload && payload.type === 'cape' ? 'cape' : 'skin';
 
+  const requestedPlayerId = Number(payload && payload.playerId) || 0;
   if (cfg.equipUrl) {
+    const body = requestedPlayerId ? { textureId, type, playerId: requestedPlayerId } : { textureId, type };
     await requestJson(cfg.equipUrl, {
       method: 'POST',
       token: auth.token,
-      body: { textureId, type },
+      body,
       timeout: 9000,
     });
     currentProfileCache.clear();
@@ -576,7 +664,10 @@ async function equip(domainId, payload) {
   // 站点原生接口：先取当前账号角色，再更新该角色的皮肤/披风材质。
   const playersData = await requestJson(cfg.playersUrl, { token: auth.token, timeout: 8000 });
   const players = listFrom(playersData, 'items');
-  let playerId = Number(payload && payload.playerId) || 0;
+  let playerId = requestedPlayerId;
+  if (playerId && !players.some((item) => item && Number(item.id) === playerId)) {
+    throw new Error('选择的角色不存在或不属于当前账号');
+  }
   if (!playerId) {
     const wanted = String(auth.playerName || '').toLowerCase();
     const matched = players.find((item) => item && String(item.name || '').toLowerCase() === wanted) || players[0];
@@ -644,5 +735,5 @@ module.exports = {
   equip,
   asset,
   // 导出以便单元测试
-  _internal: { contentConfig, normalizeActivity, activityEnded, normalizeTexture, assetCache },
+  _internal: { contentConfig, normalizeActivity, activityEnded, normalizeTexture, normalizeRole, chooseRole, assetCache },
 };
