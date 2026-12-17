@@ -31,10 +31,104 @@
       card: '<path d="M3.5 4.5h13v11h-13zM3.5 8h13"/>',
       eye: '<path d="M2.5 10s2.8-4.7 7.5-4.7S17.5 10 17.5 10s-2.8 4.7-7.5 4.7S2.5 10 2.5 10z"/><circle cx="10" cy="10" r="2.2"/>',
       eyeOff: '<path d="M3.2 3.2l13.6 13.6"/><path d="M8.3 5.7A8.9 8.9 0 0 1 10 5.3c4.7 0 7.5 4.7 7.5 4.7a15 15 0 0 1-2.7 3.1M12.2 14.2a8.4 8.4 0 0 1-2.2.3C5.3 14.5 2.5 10 2.5 10a15 15 0 0 1 3.5-3.7"/>',
+      search: '<circle cx="8.8" cy="8.8" r="4.5"/><path d="M12.2 12.2L17 17"/>',
+      wrap: '<path d="M3.5 5.5h13M3.5 9.5h8.5a2.8 2.8 0 1 1 0 5.6H8.5M10.5 13.1L8.3 15.1l2.2 2.1M3.5 15.1h2.5"/>',
+      share: '<circle cx="5.8" cy="10" r="2"/><circle cx="14.2" cy="5" r="2"/><circle cx="14.2" cy="15" r="2"/><path d="M7.6 9.1l4.6-3.2M7.6 10.9l4.6 3.2"/>',
+      expand: '<path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4"/>',
+      download: '<path d="M10 3.5v9m0 0L6.5 9M10 12.5L13.5 9M4 16h12"/>',
     };
     const el = h('span.icon-svg', { style: { display: 'inline-flex', width: size + 'px', height: size + 'px', flex: 'none', alignItems: 'center' } });
     el.innerHTML = '<svg viewBox="0 0 20 20" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + (P[name] || '') + '</svg>';
     return el;
+  }
+
+  // ---------------------------------------------------------- 截图大图查看器
+  function openScreenshotViewer(items, startIndex) {
+    const shots = (items || []).filter((it) => it && !it.dir);
+    if (!shots.length) return;
+    let idx = Math.max(0, Math.min(shots.length - 1, Number(startIndex) || 0));
+    if (typeof window.__shotViewerClose === 'function') {
+      try { window.__shotViewerClose(); } catch {}
+    }
+    let closed = false;
+    let seq = 0;
+
+    const titleEl = h('div.shot-viewer-title');
+    const metaEl = h('div.shot-viewer-meta');
+    const counterEl = h('div.shot-viewer-counter');
+    const stageEl = h('div.shot-viewer-stage');
+    const closeBtn = h('button.shot-viewer-close', { type: 'button', title: '关闭 (Esc)', 'aria-label': '关闭' }, '×');
+    const prevBtn = h('button.shot-viewer-nav.prev', { type: 'button', title: '上一张 (←)', 'aria-label': '上一张' }, '‹');
+    const nextBtn = h('button.shot-viewer-nav.next', { type: 'button', title: '下一张 (→)', 'aria-label': '下一张' }, '›');
+    const overlay = h('div.shot-viewer-overlay', { role: 'dialog', 'aria-modal': 'true' },
+      h('div.shot-viewer-top', null,
+        h('div.shot-viewer-info', null, titleEl, metaEl),
+        h('div.shot-viewer-actions', null, counterEl, closeBtn),
+      ),
+      stageEl,
+      prevBtn,
+      nextBtn,
+    );
+
+    const paintChrome = () => {
+      const it = shots[idx] || {};
+      titleEl.textContent = it.name || '截图';
+      metaEl.textContent = [fmtSize(it.size), fmtDate(it.mtime)].filter(Boolean).join(' · ');
+      counterEl.textContent = shots.length > 1 ? `${idx + 1} / ${shots.length}` : '';
+      prevBtn.hidden = shots.length <= 1;
+      nextBtn.hidden = shots.length <= 1;
+    };
+    const loadCurrent = async () => {
+      const my = ++seq;
+      const it = shots[idx] || {};
+      paintChrome();
+      window.Dom.clear(stageEl).append(
+        h('div.shot-viewer-loading', null, h('span.spinner'), h('span', null, '正在加载截图…')),
+      );
+      try {
+        const r = await window.smcl.instanceAssetPreview(it.path);
+        if (closed || my !== seq) return;
+        const url = r && r.dataUrl;
+        if (!url) throw new Error('无法读取截图');
+        const img = h('img.shot-viewer-img', { src: url, alt: it.name || '截图', draggable: false });
+        img.addEventListener('mousedown', (e) => e.stopPropagation());
+        window.Dom.clear(stageEl).append(img);
+      } catch (e) {
+        if (closed || my !== seq) return;
+        window.Dom.clear(stageEl).append(
+          h('div.shot-viewer-error', null, '加载截图失败：' + String((e && e.message) || e).replace(/^Error: /, '')),
+        );
+      }
+    };
+    const go = (delta) => {
+      if (shots.length <= 1) return;
+      idx = (idx + delta + shots.length) % shots.length;
+      loadCurrent();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
+    };
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      seq += 1;
+      document.removeEventListener('keydown', onKey, true);
+      overlay.classList.add('out');
+      setTimeout(() => overlay.remove(), 180);
+      if (window.__shotViewerClose === close) window.__shotViewerClose = null;
+    };
+    prevBtn.addEventListener('click', (e) => { e.stopPropagation(); go(-1); });
+    nextBtn.addEventListener('click', (e) => { e.stopPropagation(); go(1); });
+    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+    overlay.addEventListener('mousedown', (e) => {
+      if (e.target === overlay || e.target === stageEl) close();
+    });
+    document.addEventListener('keydown', onKey, true);
+    window.__shotViewerClose = close;
+    document.body.append(overlay);
+    loadCurrent();
   }
 
   const LOADER_BADGE = {
@@ -67,6 +161,13 @@
   const isSelected = (x) => x.id === selectedId && (!selectedDir || x.dir === selectedDir);
   const isBaseVersion = (v) => v.isBase || v.inheritsCount > 0;
   let query = '';
+  const normDirPath = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  const PROTECTED_DIR_KINDS = new Set(['primary', 'official', 'PCL', 'HMCL', 'BakaXL']);
+  function isRemovableDir(dir, kind) {
+    if (PROTECTED_DIR_KINDS.has(kind)) return false;
+    const extra = (window.Store.get('settings') || {}).extraDirs || [];
+    return extra.some((x) => normDirPath(x) === normDirPath(dir));
+  }
 
   /** 隐藏实例的持久化键：目录 + 实例名（Windows 路径不含 |，可安全拼接） */
   const instKey = (v) => v.dir + '|' + v.id;
@@ -263,14 +364,14 @@
     side.append(h('div.ver-side-modes', null,
       modeBtn('folder', '文件夹', '按实例所在文件夹分组'),
       modeBtn('version', '版本', '按 Minecraft 游戏版本分组'),
-      modeBtn('type', '原版/整合', '按纯原版 / 整合包分类'),
+      modeBtn('type', '类型', '按纯原版 / 整合包分类'),
     ));
     let collapsedDirs = [];
     try { collapsedDirs = JSON.parse(localStorage.getItem('swustmcl.collapsedDirs') || '[]') || []; } catch {}
     const isCollapsed = (dir) => collapsedDirs.some((d) => d.toLowerCase() === String(dir).toLowerCase());
     const groups = buildGroups(all);
 
-    function openDirMenu(dir, name, anchor) {
+    function openDirMenu(dir, name, anchor, canRemove) {
       const panel = h('div.menu-panel.float-panel');
       const close = () => { panel.remove(); document.removeEventListener('mousedown', onDoc, true); };
       const onDoc = (ev) => { if (!panel.contains(ev.target)) close(); };
@@ -281,6 +382,9 @@
         h('button.menu-item', {
           onclick: () => { close(); window.smcl.openPath(dir).catch((e) => window.Toast.error(e.message)); },
         }, svgIcon('folder', 15), '打开文件夹'),
+        canRemove ? h('button.menu-item.danger', {
+          onclick: () => { close(); removeDirFlow(dir, name); },
+        }, svgIcon('trash', 15), '移除目录') : null,
       );
       document.body.append(panel);
       const r = anchor.getBoundingClientRect();
@@ -332,10 +436,11 @@
       const items = g.items;
       const collapseKey = g.mode === 'folder' ? g.dir : g.key;
       const collapsed = isCollapsed(collapseKey);
+      const canRemove = g.mode === 'folder' && isRemovableDir(g.dir, g.kind);
       const head = h('div.ver-side-group-head' + (collapsed ? '.collapsed' : ''), {
         title: (collapsed ? '展开' : '收起') + '：' + (g.mode === 'folder' ? g.dir : g.label),
         onclick: (ev) => {
-          if (ev.target.closest('.grp-more')) return;
+          if (ev.target.closest('.grp-more') || ev.target.closest('.grp-del')) return;
           collapsedDirs = collapsed
             ? collapsedDirs.filter((d) => d.toLowerCase() !== collapseKey.toLowerCase())
             : [...collapsedDirs, collapseKey];
@@ -347,10 +452,16 @@
         h('span.grp-name', null, g.label),
         h('span.grp-path.ellipsis', { title: g.mode === 'folder' ? g.dir : g.desc }, g.mode === 'folder' ? g.dir : (g.mode === 'version' ? g.desc : '')),
         h('span.badge', null, String(items.length)),
+        canRemove
+          ? h('button.iconbtn.grp-del', {
+            title: '从列表移除该目录（不删除磁盘文件）',
+            onclick: (ev) => { ev.stopPropagation(); removeDirFlow(g.dir, g.label); },
+          }, svgIcon('trash', 13))
+          : null,
         g.mode === 'folder'
           ? h('button.iconbtn.grp-more', {
             title: '更多',
-            onclick: (ev) => { ev.stopPropagation(); openDirMenu(g.dir, g.label, ev.currentTarget); },
+            onclick: (ev) => { ev.stopPropagation(); openDirMenu(g.dir, g.label, ev.currentTarget, canRemove); },
           }, '…')
           : null,
       );
@@ -589,9 +700,9 @@
       h('span.loader-mini', { style: { width: '24px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 22) }),
       h('div.grow', { style: { minWidth: 0 } },
         h('div.ver-row-name.ellipsis', { title: v.id }, v.displayName || v.id),
-        h('div.faint', null, (v.mcVersion || v.type) + (v.loader && v.loader !== '原版' ? ', ' + v.loader : '') + (v.dirName ? ' · ' + v.dirName : '')),
+        h('div.faint.ver-row-meta', null, (v.mcVersion || v.type) + (v.loader && v.loader !== '原版' ? ', ' + v.loader : '') + (v.dirName ? ' · ' + v.dirName : '')),
       ),
-      h('span', { style: { display: 'flex', gap: '6px', flex: 'none', alignItems: 'center' } },
+      h('span.ver-row-badges', null,
         hid ? h('span.badge', null, '已隐藏') : null,
         v.isolated ? h('span.badge.badge-accent', null, '隔离') : null,
         isBaseVersion(v) ? h('span.badge', { title: '底座版本：被其它实例引用，或纯原版骨架' }, '底座') : null,
@@ -761,8 +872,9 @@
   }
 
   function buildAssetsPane(v, kind) {
+    const isShot = kind === 'screenshots';
     const stKey = 'swustmcl.assetView.' + kind;
-    let view = localStorage.getItem(stKey) || (kind === 'screenshots' ? 'grid' : 'list');
+    let view = localStorage.getItem(stKey) || (isShot ? 'grid' : 'list');
     let sort = 'mtime-desc';
     let data = { items: [], folder: '' };
     const bodyBox = h('div', { style: { marginTop: '8px' } });
@@ -780,12 +892,14 @@
       h('option', { value: 'name-desc' }, '名称 Z→A'),
       h('option', { value: 'size-desc' }, '大小（大→小）'),
     );
+    const openFolderBtn = isShot ? null
+      : h('button.btn.btn-ghost.btn-xs', { onclick: () => window.smcl.openPath(data.folder).catch((e) => window.Toast.error(e.message)) }, svgIcon('folder', 14), '打开文件夹');
     pane.append(
       h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } },
         viewSeg, sortSel,
         h('span.spacer'),
         h('button.btn.btn-ghost.btn-xs', { onclick: () => load() }, '↻ 刷新'),
-        h('button.btn.btn-ghost.btn-xs', { onclick: () => window.smcl.openPath(data.folder).catch((e) => window.Toast.error(e.message)) }, svgIcon('folder', 14), '打开文件夹'),
+        openFolderBtn,
       ),
       bodyBox,
     );
@@ -802,39 +916,60 @@
       if (!ok) return;
       try { await window.smcl.instanceAssetTrash(it.path); window.Toast.success('已移到回收站'); load(); } catch (e) { window.Toast.error(String(e.message || e).replace(/^Error: /, '')); }
     }
+    function openShot(it) {
+      if (!isShot || it.dir) return;
+      const arr = sorted().filter((x) => !x.dir);
+      const i = arr.findIndex((x) => x.path === it.path);
+      if (i >= 0) openScreenshotViewer(arr, i);
+    }
     function assetCard(it) {
-      const thumb = kind === 'screenshots' && it.thumb
-        ? h('img', { src: it.thumb, style: { width: '100%', borderRadius: '8px', display: 'block' } })
-        : h('div', { style: { height: '76px', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', display: 'grid', placeItems: 'center' } }, svgIcon(kind === 'screenshots' ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 26));
+      const canPreview = isShot && !it.dir;
+      const thumb = isShot && it.thumb
+        ? h('img', { src: it.thumb, style: { width: '100%', borderRadius: '8px', display: 'block' }, draggable: false })
+        : h('div', { style: { height: '76px', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', display: 'grid', placeItems: 'center' } }, svgIcon(isShot ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 26));
       return h('div.card.hoverable', {
-        style: { padding: '8px', position: 'relative', cursor: 'pointer' },
-        title: it.name,
-        onclick: () => window.smcl.openPath(it.path).catch((e) => window.Toast.error(e.message)),
+        style: { padding: '8px', position: 'relative', cursor: canPreview ? 'zoom-in' : (isShot ? 'default' : 'pointer') },
+        title: canPreview ? it.name + '（双击查看大图）' : it.name,
+        onclick: () => {
+          if (!isShot) window.smcl.openPath(it.path).catch((e) => window.Toast.error(e.message));
+        },
+        ondblclick: (e) => {
+          if (!canPreview || (e.target && e.target.closest && e.target.closest('button'))) return;
+          openShot(it);
+        },
       },
         thumb,
         h('div', { style: { fontSize: '12px', fontWeight: '600', marginTop: '6px', wordBreak: 'break-all' } }, it.name),
         h('div.faint', { style: { fontSize: '11px' } }, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)),
-        h('button.iconbtn', { title: '移到回收站', style: { position: 'absolute', right: '4px', top: '4px' }, onclick: (e) => { e.stopPropagation(); trash(it); } }, svgIcon('trash', 15)),
+        h('button.iconbtn', { title: '移到回收站', style: { position: 'absolute', right: '4px', top: '4px' }, onclick: (e) => { e.stopPropagation(); trash(it); }, ondblclick: (e) => e.stopPropagation() }, svgIcon('trash', 15)),
       );
     }
     function assetRow(it) {
+      const canPreview = isShot && !it.dir;
       return h('div.dl-row', {
-        style: { cursor: 'pointer' },
-        onclick: () => window.smcl.openPath(it.path).catch((e) => window.Toast.error(e.message)),
+        style: { cursor: canPreview ? 'zoom-in' : (isShot ? 'default' : 'pointer') },
+        title: canPreview ? it.name + '（双击查看大图）' : it.name,
+        onclick: () => {
+          if (!isShot) window.smcl.openPath(it.path).catch((e) => window.Toast.error(e.message));
+        },
+        ondblclick: (e) => {
+          if (!canPreview || (e.target && e.target.closest && e.target.closest('button'))) return;
+          openShot(it);
+        },
       },
-        h('span', { style: { display: 'inline-flex', flex: 'none' } }, svgIcon(kind === 'screenshots' ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 18)),
+        h('span', { style: { display: 'inline-flex', flex: 'none' } }, svgIcon(isShot ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 18)),
         h('div.grow', { style: { minWidth: 0 } },
           h('div', { style: { fontWeight: '600', fontSize: '13px', wordBreak: 'break-all' } }, it.name),
           h('div.faint', null, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)),
         ),
-        h('button.btn.btn-ghost.btn-xs', { onclick: (e) => { e.stopPropagation(); trash(it); } }, svgIcon('trash', 15)),
+        h('button.btn.btn-ghost.btn-xs', { onclick: (e) => { e.stopPropagation(); trash(it); }, ondblclick: (e) => e.stopPropagation() }, svgIcon('trash', 15)),
       );
     }
     function draw() {
       window.Dom.clear(bodyBox);
       const items = sorted();
       if (!items.length) {
-        bodyBox.append(h('div.empty', null, h('div.empty-icon', null, kind === 'screenshots' ? svgIcon('shot', 34) : kind === 'shaderpacks' ? svgIcon('sun', 34) : svgIcon('box', 34)), '这里还是空的 —— 点「打开文件夹」把文件放进去'));
+        bodyBox.append(h('div.empty', null, h('div.empty-icon', null, isShot ? svgIcon('shot', 34) : kind === 'shaderpacks' ? svgIcon('sun', 34) : svgIcon('box', 34)), isShot ? '这里还是空的 —— 进入游戏后按 F2 截图即可在这里看到' : '这里还是空的 —— 点「打开文件夹」把文件放进去'));
         return;
       }
       if (view === 'grid') {
@@ -920,29 +1055,289 @@
   }
 
   function buildLogsPane(v) {
-    const pane = h('div');
-    const pre = h('pre', {
-      style: {
-        maxHeight: '480px', overflow: 'auto', fontSize: '11.5px', lineHeight: '1.55',
-        whiteSpace: 'pre-wrap', fontFamily: 'Consolas, monospace',
-        background: 'rgba(10, 13, 20, 0.6)', borderRadius: '10px', padding: '10px 12px', margin: '8px 0 0',
-      },
+    const pane = h('div.ilog-pane');
+    let allLines = [];
+    let meta = { file: '', exists: false, total: 0, start: 1 };
+    let lastSig = '';
+    let firstLoad = true;
+    let loading = false;
+    let timer = null;
+    let expanded = null;
+    let source = 'live';
+    let wrap = true;
+    const filters = { error: true, warn: true, info: true };
+
+    const searchInput = h('input.input.ilog-search-input', {
+      type: 'text',
+      placeholder: '搜索日志',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      'aria-label': '搜索日志',
+      oninput: window.Dom.debounce(() => draw(), 120),
     });
-    window.smcl.instanceLog(v.id, 500).then((r) => {
-      pre.textContent = (r.lines || []).join('\n') || '（这个实例还没有游戏日志）';
-      pre.scrollTop = pre.scrollHeight;
-    }).catch(() => {});
-    pane.append(
-      h('div.row', null,
-        h('div.faint.grow', null, '每个实例的日志单独保存，不会和其它实例混在一起。'),
-        h('button.btn.btn-ghost.btn-xs', { onclick: async () => { try { const r = await window.smcl.instanceLog(v.id, 1); await window.smcl.openPath(r.file); } catch (e) { window.Toast.error(e.message); } } }, '打开日志文件'),
-        h('button.btn.btn-ghost.btn-xs', { onclick: async () => { try { await window.smcl.instanceLogClear(v.id); pre.textContent = '（已清空）'; } catch (e) { window.Toast.error(e.message); } } }, '清空'),
-      ),
-      pre,
+    const sourceSel = h('select.select.ilog-source', {
+      title: '日志范围',
+      onchange: () => {
+        source = sourceSel.value === 'full' ? 'full' : 'live';
+        lastSig = '';
+        load(false);
+      },
+    },
+      h('option', { value: 'live', selected: true }, '实时日志'),
+      h('option', { value: 'full' }, '完整日志'),
     );
+    const chipsEl = h('div.ilog-chips', null, [['error', '错误'], ['warn', '警告'], ['info', '信息']].map(([id, label]) => {
+      const btn = h('button.ilog-chip.' + id + '.active', {
+        type: 'button',
+        onclick: () => {
+          filters[id] = !filters[id];
+          btn.classList.toggle('active', filters[id]);
+          draw();
+        },
+      }, label);
+      return btn;
+    }));
+    const wrapBtn = h('button.ilog-tool.active', {
+      type: 'button',
+      title: '自动换行',
+      onclick: () => { wrap = !wrap; wrapBtn.classList.toggle('active', wrap); draw(); },
+    }, svgIcon('wrap', 15), '换行');
+    const fontSel = h('select.select.ilog-font', {
+      title: '日志字号',
+      onchange: () => draw(),
+    }, ...['11px', '12px', '13px', '14px', '15px', '16px'].map((sz) => h('option', { value: sz, selected: sz === '12px' }, sz)));
+    const clearBtn = h('button.ilog-tool.danger', { type: 'button', onclick: () => doClear() }, svgIcon('trash', 15), '清除');
+    const exportBtn = h('button.ilog-tool', { type: 'button', onclick: () => doExport() }, svgIcon('download', 15), '导出');
+    const shareBtn = h('button.ilog-tool', { type: 'button', onclick: () => doShare() }, svgIcon('share', 15), '分享');
+    const expandBtn = h('button.ilog-tool', { type: 'button', onclick: () => openExpanded() }, svgIcon('expand', 15), '展开');
+    const logList = h('div.ilog-list');
+    const emptyEl = h('div.ilog-empty', null, '正在读取日志…');
+    const logPanel = h('div.ilog-panel', null, logList, emptyEl);
+    const fileEl = h('div.ilog-file.ellipsis.mono', { title: '' }, '');
+
+    const levelOf = (line) => {
+      const text = String(line || '');
+      if (/(?:^|[\\/\s\[])(ERROR|FATAL|SEVERE)(?:\]|\s|:|$)|Exception(?:\b|:)|Error:|游戏进程错误|退出码\s+[1-9]/i.test(text)) return 'error';
+      if (/(?:^|[\\/\s\[])(WARN|WARNING)(?:\]|\s|:|$)|警告/i.test(text)) return 'warn';
+      return 'info';
+    };
+    function appendTokens(target, text) {
+      const str = String(text || '');
+      const re = /\[([^\[\]]{1,100})\]/g;
+      let last = 0;
+      let m;
+      while ((m = re.exec(str))) {
+        if (m.index > last) target.append(str.slice(last, m.index));
+        const inner = m[1];
+        let cls = 'ilog-brk';
+        if (/^\d{1,2}:\d{2}:\d{2}/.test(inner)) cls += ' ilog-time';
+        else if (/(^|\/)(ERROR|FATAL|SEVERE)\b/i.test(inner)) cls += ' ilog-err';
+        else if (/(^|\/)(WARN|WARNING)\b/i.test(inner)) cls += ' ilog-warn';
+        else if (/(^|\/)(INFO|DEBUG|TRACE)\b/i.test(inner)) cls += ' ilog-info';
+        else if (/启动器/.test(inner)) cls += ' ilog-main';
+        target.append(h('span', { className: cls }, '[' + inner + ']'));
+        last = re.lastIndex;
+      }
+      if (last < str.length) target.append(str.slice(last));
+    }
+    function filteredLines() {
+      const q = (searchInput.value || '').trim().toLowerCase();
+      const out = [];
+      for (let i = 0; i < allLines.length; i += 1) {
+        const line = allLines[i];
+        const lvl = levelOf(line);
+        if (!filters[lvl]) continue;
+        if (q && !line.toLowerCase().includes(q)) continue;
+        out.push({ line, lvl, num: (meta.start || 1) + i });
+      }
+      return out;
+    }
+    function renderInto(listEl, items) {
+      window.Dom.clear(listEl);
+      if (!allLines.length) return;
+      if (!items.length) {
+        listEl.append(h('div.ilog-empty-inline', null, '没有匹配的日志'));
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const item of items) {
+        const textEl = h('span.ilog-text');
+        appendTokens(textEl, item.line);
+        frag.append(h('div.ilog-line.lvl-' + item.lvl, null,
+          h('span.ilog-num', null, String(item.num)),
+          textEl,
+        ));
+      }
+      listEl.append(frag);
+    }
+    function draw(options = {}) {
+      const items = filteredLines();
+      const fontSize = fontSel.value || '12px';
+      logPanel.style.setProperty('--ilog-font', fontSize);
+      logList.classList.toggle('wrap', wrap);
+      renderInto(logList, items);
+      emptyEl.hidden = allLines.length > 0;
+      logList.hidden = allLines.length === 0;
+      if (!allLines.length && !loading) {
+        emptyEl.textContent = meta.exists === false ? '这个实例还没有日志 —— 启动一次游戏后这里会显示日志' : '暂无日志';
+      }
+      fileEl.textContent = meta.file || '';
+      fileEl.title = meta.file || '';
+      if (expanded && expanded.list.isConnected) {
+        expanded.panel.style.setProperty('--ilog-font', fontSize);
+        expanded.list.classList.toggle('wrap', wrap);
+        renderInto(expanded.list, items);
+        const exFile = expanded.overlay.querySelector('.ilog-ex-file');
+        if (exFile) { exFile.textContent = meta.file || ''; exFile.title = meta.file || ''; }
+      }
+      if (options.scrollBottom) {
+        requestAnimationFrame(() => {
+          logPanel.scrollTop = logPanel.scrollHeight;
+          if (expanded && expanded.panel.isConnected) expanded.panel.scrollTop = expanded.panel.scrollHeight;
+        });
+      }
+    }
+    function currentText() {
+      return filteredLines().map((x) => x.line).join('\n');
+    }
+    async function load(silent) {
+      if (loading) return;
+      loading = true;
+      try {
+        const limit = source === 'full' ? 5000 : 1200;
+        const r = await window.smcl.instanceLog(v.dir, v.id, limit);
+        const lines = Array.isArray(r && r.lines) ? r.lines : [];
+        const total = Number(r && r.total) || lines.length;
+        const start = Number(r && r.start) || 1;
+        meta = { file: (r && r.file) || '', exists: Boolean(r && r.exists), total, start };
+        const sig = [source, lines.length, total, start, lines[0] || '', lines[lines.length - 1] || ''].join('|');
+        if (firstLoad || sig !== lastSig) {
+          const nearBottom = firstLoad || (logPanel.scrollHeight - logPanel.scrollTop - logPanel.clientHeight < 90);
+          firstLoad = false;
+          lastSig = sig;
+          allLines = lines;
+          draw({ scrollBottom: !silent || nearBottom });
+        } else if (!pane.isConnected) {
+          draw();
+        }
+      } catch (e) {
+        loading = false;
+        if (pane.isConnected && !allLines.length) {
+          emptyEl.hidden = false;
+          logList.hidden = true;
+          emptyEl.textContent = '读取日志失败：' + String((e && e.message) || e).replace(/^Error: /, '');
+        }
+        return;
+      }
+      loading = false;
+    }
+    async function doClear() {
+      if (!allLines.length) { window.Toast.info('暂无日志可清除'); return; }
+      const ok = await window.Modal.confirm({
+        title: '清空实例日志',
+        message: `确定清空「${v.displayName || v.id}」的日志文件吗？`,
+        detail: '只会删除这个实例的日志，不影响其它实例。',
+        danger: true,
+        okText: '清空',
+      });
+      if (!ok) return;
+      try {
+        await window.smcl.instanceLogClear(v.dir, v.id);
+        allLines = [];
+        meta = { ...meta, total: 0, start: 1, exists: false };
+        lastSig = '';
+        window.Toast.success('实例日志已清空');
+        if (expanded && expanded.close) expanded.close();
+        draw();
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+      }
+    }
+    async function doExport() {
+      if (!allLines.length) { window.Toast.info('暂无日志可导出'); return; }
+      try {
+        const r = await window.smcl.instanceLogExport(v.dir, v.id);
+        if (!r || r.canceled) return;
+        if (r.ok) window.Toast.success('日志已导出：' + r.file);
+        else window.Toast.error(r.error || '导出失败');
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+      }
+    }
+    async function doShare() {
+      const text = currentText();
+      if (!text) { window.Toast.info('当前没有可分享的日志'); return; }
+      const MAX = 300 * 1024;
+      const clipped = text.length > MAX;
+      try {
+        await window.smcl.clipboardWrite(clipped ? text.slice(0, MAX) + '\n…（已截断）' : text);
+        window.Toast.success(clipped ? '日志较长，已复制前 300KB' : '日志已复制到剪贴板，可直接分享');
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+      }
+    }
+    function openExpanded() {
+      if (expanded) return;
+      const closeBtn = h('button.iconbtn', { title: '收起 (Esc)', onclick: () => close() }, '×');
+      const exList = h('div.ilog-list.ilog-ex-list');
+      const exPanel = h('div.ilog-panel.ilog-ex-panel', null, exList);
+      const overlay = h('div.ilog-expand-overlay', { role: 'dialog', 'aria-modal': 'true' },
+        h('div.ilog-ex-head', null,
+          h('div.ilog-ex-title-wrap', null,
+            h('div.ilog-ex-title', null, '实例日志 · ' + (v.displayName || v.id)),
+            h('div.ilog-ex-file.mono.ellipsis', { title: meta.file || '' }, meta.file || ''),
+          ),
+          closeBtn,
+        ),
+        exPanel,
+      );
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); close(); }
+      };
+      const close = () => {
+        if (!expanded) return;
+        document.removeEventListener('keydown', onKey, true);
+        overlay.classList.add('out');
+        setTimeout(() => overlay.remove(), 180);
+        expanded = null;
+      };
+      overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+      document.addEventListener('keydown', onKey, true);
+      document.body.append(overlay);
+      expanded = { overlay, panel: exPanel, list: exList, close };
+      draw({ scrollBottom: true });
+    }
+
+    pane.append(
+      h('div.ilog-toolbar-top', null,
+        h('div.ilog-search', null, svgIcon('search', 15), searchInput),
+        sourceSel,
+      ),
+      h('div.ilog-toolbar', null,
+        chipsEl,
+        h('span.spacer'),
+        wrapBtn,
+        fontSel,
+        clearBtn,
+        exportBtn,
+        shareBtn,
+        expandBtn,
+      ),
+      fileEl,
+      logPanel,
+    );
+    load(false);
+    timer = setInterval(() => {
+      if (!pane.isConnected) {
+        clearInterval(timer);
+        timer = null;
+        if (expanded && expanded.close) expanded.close();
+        return;
+      }
+      if (source === 'live') load(true);
+    }, 1500);
     return pane;
   }
-
 
   // ---------------------------------------------------------- 实例设置弹窗（复用共享构建器）
   function openInstanceSettings(v, initialTab) {
@@ -970,7 +1365,7 @@
 
   // ---------------------------------------------------------- 实例详情页（右侧）
   let detailTab = '概览';
-  const DETAIL_TABS = ['概览', '世界', '模组', '资源包', '原理图', '光影', '截图', '设置'];
+  const DETAIL_TABS = ['概览', '世界', '模组', '资源包', '原理图', '光影', '截图', '日志', '设置'];
 
   function openDetail(v, tab) {
     selectedId = v.id;
@@ -1012,6 +1407,7 @@
       else if (detailTab === '资源包') bodyEl.append(buildAssetsPane(v, 'resourcepacks'));
       else if (detailTab === '光影') bodyEl.append(buildAssetsPane(v, 'shaderpacks'));
       else if (detailTab === '截图') bodyEl.append(buildAssetsPane(v, 'screenshots'));
+      else if (detailTab === '日志') bodyEl.append(buildLogsPane(v));
       else if (detailTab === '原理图') bodyEl.append(h('div.empty', null, h('div.empty-icon', null, svgIcon('grid', 34)), '原理图目录暂未发现内容'));
       else bodyEl.append(buildSettingsPane(v, () => drawAll()));
     }
@@ -1201,10 +1597,52 @@
 
   async function addDirFlow() {
     try {
-      await window.smcl.addDir();
-      window.Toast.success('目录已添加');
-      window.app.refreshInstalled();
-    } catch {}
+      const res = await window.smcl.addDir();
+      if (!res) return; // 用户取消选择：不弹成功提示
+      if (res && res.settings) window.Store.set({ settings: res.settings });
+      if (res && res.already) {
+        window.Toast.info('该目录已在列表中');
+      } else {
+        window.Toast.success('目录已添加' + (res && res.added ? '：' + res.added : ''));
+        detailNodeCache.clear();
+        await window.app.refreshInstalled();
+        drawAll();
+      }
+    } catch (e) {
+      window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+    }
+  }
+
+  async function removeDirFlow(dir, label) {
+    const ok = await window.Modal.confirm({
+      title: '移除目录',
+      message: `确定从实例列表移除${label ? '「' + label + '」' : '这个目录'}吗？`,
+      detail: `${dir}\n只会从启动器列表中移除该目录，不会删除磁盘上的任何文件；之后可通过「添加与导入」重新添加。`,
+      okText: '移除',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await window.smcl.removeDir(dir);
+      if (res && res.settings) {
+        window.Store.set({ settings: res.settings });
+      } else {
+        const cur = window.Store.get('settings') || {};
+        const extraDirs = (cur.extraDirs || []).filter((x) => normDirPath(x) !== normDirPath(dir));
+        window.Store.set({ settings: { ...cur, extraDirs } });
+      }
+      if (selectedDir && normDirPath(selectedDir) === normDirPath(dir)) {
+        selectedId = '';
+        selectedDir = '';
+        window.Store.set({ selectedInstance: '', selectedInstanceDir: '' });
+      }
+      detailNodeCache.clear();
+      window.Toast.success('目录已移除');
+      await window.app.refreshInstalled();
+      drawAll();
+    } catch (e) {
+      window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+    }
   }
 
   window.Pages = window.Pages || {};

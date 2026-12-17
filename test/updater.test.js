@@ -51,6 +51,15 @@ const AdmZip = require('adm-zip');
     assert.equal(updater.isNewerVersion('1.0.0', '1.2.38', '2026-12-16T00:00:00Z'), true);
     assert.equal(updater.isNewerVersion('1.0.0', '0.1.9', '2026-12-16T00:00:00Z'), true);
     assert.equal(updater.isNewerVersion('1.2.38', '1.2.37'), true);
+    // 1.0.x / 1.1.x 的测试版与正式版共用正式版阶段，按语义化版本区分先后。
+    assert.equal(updater.compareVersion('1.0.1-beta.2', '1.0.1-beta.1'), 1);
+    assert.equal(updater.compareVersion('1.0.1-beta.10', '1.0.1-beta.2'), 1);
+    assert.equal(updater.compareVersion('1.0.1', '1.0.1-beta.1'), 1);
+    assert.equal(updater.compareVersion('1.0.1-beta.1', '1.0.1'), -1);
+    assert.equal(updater.isNewerVersion('1.0.1-beta.1', '1.0.0', '2026-12-17T00:00:00Z'), true);
+    assert.equal(updater.isNewerVersion('1.0.1-beta.2', '1.0.1-beta.1', '2026-12-17T00:00:00Z'), true);
+    assert.equal(updater.isNewerVersion('1.0.1', '1.0.1-beta.1', '2026-12-17T00:00:00Z'), true);
+    assert.equal(updater.isNewerVersion('1.0.1-beta.1', '1.0.1', '2026-12-17T00:00:00Z'), false);
   });
 
   await test('测试版通道取 beta/stable 中较新版本', async () => {
@@ -89,6 +98,11 @@ const AdmZip = require('adm-zip');
     }
     assert(error && /离线/.test(error.message));
     assert.equal(updater.selectNewestManifest([beta('1.2.28'), stable('1.2.28')]).channel, 'beta');
+    // 测试版带 -beta.N：beta 通道可收到新的测试版；同一主版本的正式版发布后优先正式版。
+    assert.equal(updater.selectNewestManifest([beta('1.0.1-beta.1'), stable('1.0.0')]).version, '1.0.1-beta.1');
+    assert.equal(updater.selectNewestManifest([beta('1.0.1-beta.2'), stable('1.0.0')]).version, '1.0.1-beta.2');
+    assert.equal(updater.selectNewestManifest([beta('1.0.1-beta.2'), stable('1.0.1')]).version, '1.0.1');
+    assert.equal(updater.selectNewestManifest([beta('1.0.2-beta.1'), stable('1.0.1')]).version, '1.0.2-beta.1');
   });
 
   await test('更新地址只允许皮肤站 HTTPS 域名', () => {

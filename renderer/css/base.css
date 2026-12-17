@@ -449,6 +449,7 @@ body.theme-light .winbtn:hover { background: rgba(20, 30, 50, 0.08); color: #1c2
 /* ------------------------------------------------------------ 窄窗口：侧栏折叠为图标栏 */
 @media (max-width: 1100px) {
   .sidebar { width: 64px; padding: 12px 6px; }
+  .sidebar-resizer { display: none; }
   .sidebar .logo-text { display: none; }
   .sidebar .logo { justify-content: center; }
   .nav-item { justify-content: center; padding: 10px 0; }

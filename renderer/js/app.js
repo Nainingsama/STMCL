@@ -457,6 +457,18 @@
     },
   };
 
+  /** 按设置显示/隐藏侧边栏导航项（首页与设置始终保留） */
+  function applyNavVisibility(settings) {
+    const s = settings || window.Store.get('settings') || {};
+    const hidden = Array.isArray(s.hiddenNavViews) ? s.hiddenNavViews : [];
+    document.querySelectorAll('#nav .nav-item[data-view]').forEach((btn) => {
+      const view = btn.dataset.view;
+      if (view === 'home' || view === 'settings') { btn.style.display = ''; return; }
+      btn.style.display = hidden.includes(view) ? 'none' : '';
+    });
+  }
+  app.applyNavVisibility = applyNavVisibility;
+
   /** 顶栏：当前页图标 + 名称 */
   function syncTopbarPage(view) {
     const nameEl = document.getElementById('topbarViewName');
@@ -521,6 +533,15 @@
       cfReady: state.cfReady || false,
     });
 
+    // 上次检测到的 Java 列表：先展示缓存，后台检测完成后再刷新，避免每次都要重新检测。
+    try {
+      const cachedJavaList = JSON.parse(localStorage.getItem('swustmcl.javaList') || '[]');
+      if (Array.isArray(cachedJavaList) && cachedJavaList.length) window.Store.set({ javaList: cachedJavaList });
+    } catch {}
+    window.Store.on('javaList', (list) => {
+      try { localStorage.setItem('swustmcl.javaList', JSON.stringify(Array.isArray(list) ? list : [])); } catch {}
+    });
+
     // 实例列表冷启动缓存：先渲染上次结果，后台扫描完成后再刷新，避免首页版本下拉空白/等待磁盘。
     try {
       const cachedInstalled = JSON.parse(localStorage.getItem('swustmcl.installed.cache') || '[]');
@@ -531,6 +552,19 @@
 
     // 主题先行，避免闪白。Theme 会按当前实际壁纸（含内置预设）异步取色。
     window.Theme.applyAll(state.settings, null);
+
+    // 极简模式全局外观：只要开启极简模式，未开启「极简模式显示壁纸」时
+    // 所有页面/窗口都隐藏壁纸（由 Set 写入全局 body class，离开首页也不回退）。
+    const applyMinimalModeClasses = (settings) => {
+      const st = settings || window.Store.get('settings') || {};
+      const minimal = st.homeMode === 'minimal';
+      document.body.classList.toggle('home-minimal-active', minimal);
+      document.body.classList.toggle('home-minimal-style-classic', minimal && st.homeMinimalStyle === 'classic');
+      document.body.classList.toggle('home-minimal-style-floating', minimal && st.homeMinimalStyle !== 'classic');
+      document.body.classList.toggle('home-minimal-wallpaper', minimal && st.homeMinimalWallpaper === true);
+    };
+    applyMinimalModeClasses(state.settings);
+    window.Store.on('settings', (next) => applyMinimalModeClasses(next));
 
     // 域上下文（个人域 / 站点型域）：先同步账号，再渲染首页
     try {
@@ -588,8 +622,23 @@
     document.getElementById('accountCard').addEventListener('click', () => window.app.goto('account'));
     document.getElementById('navBack').addEventListener('click', goBack);
     document.getElementById('navForward').addEventListener('click', goForward);
+    applyNavVisibility(window.Store.get('settings'));
     syncTopbarPage(window.app.current);
     syncNavHistory();
+    // 默认启动页：设置页可指定启动后进入的页面（跳过被隐藏的页面）
+    const bootSettings = window.Store.get('settings') || {};
+    const bootView = String(bootSettings.startView || 'home');
+    const bootHidden = Array.isArray(bootSettings.hiddenNavViews) ? bootSettings.hiddenNavViews : [];
+    if (bootView !== 'home' && bootView !== 'settings' && !bootHidden.includes(bootView) && VIEW_TITLES[bootView]) {
+      const target = document.querySelector(`.view[data-view="${bootView}"]`);
+      if (target) {
+        window.app.goto(bootView);
+        navHistory.length = 0;
+        navHistory.push(bootView);
+        navPos = 0;
+        syncNavHistory();
+      }
+    }
     document.addEventListener('keydown', (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
       const target = e.target;
@@ -599,7 +648,6 @@
     });
 
     // ---------- 日志抽屉 ----------
-    initLogDrawer();
 
     // ---------- 事件：设置变更 ----------
     window.smcl.onSettingsChanged((s) => {
@@ -610,6 +658,8 @@
         s.rev < cur.rev
       ) return; // 丢弃迟到的旧 settings 事件
       window.Store.set({ settings: s });
+      applyMinimalModeClasses(window.Store.get('settings') || s);
+      applyNavVisibility(window.Store.get('settings') || s);
       window.Theme.applyAll(window.Store.get('settings') || s, window.Store.get('wallpaperTheme'));
     });
 
@@ -1079,70 +1129,18 @@
       }
     }, true);
 
+    // 首次安装引导（跳过后写入 onboardingDone，不再显示）
+    if (window.Onboarding && window.Onboarding.shouldShow()) {
+      setTimeout(() => {
+        try { window.Onboarding.start(); } catch (e) { console.warn('[onboarding]', e); }
+      }, 650);
+    }
+
     // 历史日志改为首次展开日志抽屉时再加载，避免启动时创建数百个 DOM 节点。
   }
 
   function fmtMem(n) {
     return `${(n / 1073741824).toFixed(1)} GB`;
-  }
-
-  // ------------------------------------------------------------ 日志抽屉
-  let logErrorSeen = false;
-  let logHistoryLoaded = false;
-  async function loadLogHistory() {
-    if (logHistoryLoaded) return;
-    logHistoryLoaded = true;
-    try {
-      const recent = await window.smcl.logRecent();
-      for (const line of recent) appendLog(line);
-    } catch {}
-  }
-  function initLogDrawer() {
-    const drawer = document.getElementById('logDrawer');
-    const tab = document.getElementById('logTab');
-    const lines = document.getElementById('logLines');
-    const dot = document.getElementById('logDot');
-
-    tab.addEventListener('click', () => {
-      drawer.classList.toggle('expanded');
-      if (drawer.classList.contains('expanded')) {
-        dot.classList.remove('has-err');
-        loadLogHistory();
-        requestAnimationFrame(() => { lines.scrollTop = lines.scrollHeight; });
-      }
-    });
-    document.getElementById('logClear').addEventListener('click', () => window.smcl.logClear());
-    document.getElementById('logToggleWrap').addEventListener('click', (e) => {
-      lines.querySelectorAll('.log-line').forEach((l) => l.classList.toggle('nowrap'));
-      e.currentTarget.textContent = e.currentTarget.textContent === '自动换行' ? '单行模式' : '自动换行';
-    });
-
-    window.smcl.onLog((line) => {
-      appendLog(line);
-      if (line.level === 'error' || line.level === 'game-err') {
-        logErrorSeen = true;
-        dot.classList.add('has-err'); // 只亮红点提醒，不自动弹出抽屉
-      }
-      if (drawer.classList.contains('expanded')) lines.scrollTop = lines.scrollHeight;
-    });
-    window.smcl.onLogCleared(() => window.Dom.clear(lines));
-  }
-
-  function appendLog(line) {
-    const lines = document.getElementById('logLines');
-    if (!lines) return;
-    const t = new Date(line.t);
-    const pad = (x) => String(x).padStart(2, '0');
-    const el = h(`div.log-line.lvl-${line.level}`,
-      null,
-      h('span.log-time', null, `${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`),
-      line.text,
-    );
-    lines.append(el);
-    while (lines.children.length > 1200) lines.removeChild(lines.firstChild);
-    if (lines.parentElement && document.getElementById('logDrawer').classList.contains('expanded')) {
-      lines.scrollTop = lines.scrollHeight;
-    }
   }
 
   // ---------- Java 选择弹窗 ----------

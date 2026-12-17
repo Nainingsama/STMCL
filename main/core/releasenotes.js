@@ -57,4 +57,14 @@ function latest() {
   return { ok: false, version: '', date: '', items: [] };
 }
 
-module.exports = { latest, parse };
+function all() {
+  for (const file of candidates()) {
+    try {
+      const entries = parse(fs.readFileSync(file, 'utf8'));
+      if (entries.length) return { ok: true, entries };
+    } catch {}
+  }
+  return { ok: false, entries: [] };
+}
+
+module.exports = { latest, all, parse };

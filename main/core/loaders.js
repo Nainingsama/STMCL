@@ -135,7 +135,7 @@ async function downloadProfileLibraries(profile, mcDir, report, from = 62, to = 
   const list = (profile.libraries || []).filter((l) => l && /^[\w.-]+:[\w.-]+:[^:]+/.test(String(l.name || '')));
   if (!list.length) return;
   let done = 0;
-  await net.pool(list, 6, async (lib) => {
+  await net.pool(list, net.effectiveDownloadConcurrency({ taskCount: list.length, smallFileRatio: 0.2 }), async (lib) => {
     const art = lib.downloads && lib.downloads.artifact;
     const rel = (art && art.path) || mavenPathOf(lib.name);
     const dest = safe.safeJoin(libRoot, rel);

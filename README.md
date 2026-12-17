@@ -5,9 +5,11 @@
 深色 / 浅色双主题 · 玻璃拟物（毛玻璃）· 卡片化 · 流畅动效，叠加在你自己的壁纸上。
 开箱即用：解压双击，自动发现 PCL / HMCL / 美西螈的游戏目录与已装实例。
 
+> 当前最新测试版：**1.0.1-beta.1**（测试版通道）
+>
 > 当前正式版：**1.0.0**（星启 STMCL 首个正式版）
 
-![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.0-orange)
+![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.1--beta.1-orange)
 
 ---
 
@@ -43,11 +45,11 @@
 
 > **国内下载慢？** 在下载链接前加加速前缀即可，例如：
 > 
->     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v1.0.0/STMCL-1.0.0-Setup-x64.exe
+>     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.1/STMCL-1.0.1-beta.1-Setup-x64.exe
 > 
 > 也可把前缀换成 https://ghproxy.net/ ；启动器内置更新优先走皮肤站签名清单，下载失败时可用 GitHub Release 安装包兜底。
 
-**直接使用**：下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里最新的 `STMCL-1.0.0-win-x64.zip`（免安装便携包，解压到任意目录双击 `STMCL.exe`，数据存在程序旁的 `userdata/`）或 `STMCL-1.0.0-Setup-x64.exe`（Windows 安装包）。
+**直接使用**：测试版请下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里的 `STMCL-1.0.1-beta.1-win-x64.zip`（免安装便携包，解压到任意目录双击 `STMCL.exe`，数据存在程序旁的 `userdata/`）或 `STMCL-1.0.1-beta.1-Setup-x64.exe`（Windows 安装包）；稳定版请使用 `1.0.0`。
 
 **从源码运行**（需要 Node.js 18+）：
 
@@ -117,18 +119,21 @@ test/                单元测试
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)（MAJOR.MINOR.PATCH），所有变更记录在 [CHANGELOG.md](./CHANGELOG.md)（[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式）。
 
-- 当前 `1.0.0` 为**首个正式版**；正式版遵循语义化版本 `MAJOR.MINOR.PATCH`
-- 最新正式版与下载见 [GitHub Releases](https://github.com/Nainingsama/STMCL/releases)
+- 当前测试版 `1.0.1-beta.1`（beta 通道），当前正式版 `1.0.0`（stable 通道）
+- 测试版版本号格式为 `X.Y.Z-beta.N`，正式版版本号格式为 `X.Y.Z`；beta 基于下一个正式版号（例如正式版 `1.0.0` 之后的测试版从 `1.0.1-beta.1` 开始）
+- 更新通道严格分离：`stable` 只读取正式版清单；`beta` 同时读取测试版与正式版清单并选择版本较新者；同一主版本的正式版优先于对应 beta 版本
+- 最新正式版与测试版下载见 [GitHub Releases](https://github.com/Nainingsama/STMCL/releases)
 - `CHANGELOG.md` 记录各版本公告；更完整的版本说明见对应 Tag / Release
 
 **每次发版的固定流程**：
 
-1. `package.json` 的 `version` 改新版本号
-2. 在 `CHANGELOG.md` 的 `[Unreleased]` 下整理变更，发版时改为 `[x.y.z] - YYYY-MM-DD`
-3. `npm test` 全绿后 `npm run build:win`
+1. `package.json` 的 `version` 改新版本号（测试版带 `-beta.N`，正式版不带后缀）
+2. 在 `CHANGELOG.md` 的 `[Unreleased]` 下整理变更，发版时改为 `[x.y.z] - YYYY-MM-DD`（测试版写成 `[x.y.z-beta.N]`）
+3. `npm test` 全绿后 `npm run build:win`，并生成同版本号的 `app-<version>.zip`、Setup 与便携包
 4. 更新根目录 `version.json`：写入新版本、更新说明，以及 zip / Setup 等发布资产的 `name`、`size`、`sha256`、`url`（内置更新器的镜像兜底会读取它）
-5. 清理旧 Tag 后，在 GitHub 创建 `vx.y.z` Tag 的 Release，上传 `dist/STMCL-x.y.z-win-x64.zip`、`dist/app-x.y.z.zip`，如同时发布 NSIS 安装包一并上传 `STMCL-x.y.z-Setup-x64.exe`
-6. 客户端内置更新器从皮肤站签名清单 `https://www.swustmc.com/api/plugins/launcher-update/manifest` 检查更新（体积 / SHA-256 / zip 结构校验）
+5. 在 GitHub 创建 `vx.y.z` 或 `vx.y.z-beta.N` Tag 的 Release，上传 `dist/STMCL-<version>-win-x64.zip`、`dist/app-<version>.zip`，如同时发布 NSIS 安装包一并上传 `STMCL-<version>-Setup-x64.exe`；测试版必须勾选 **prerelease**，正式版不勾选
+6. 在皮肤站启动器更新管理上传同一组文件并发布：**测试版发布通道必须选择「测试版（beta）」**，正式版才选择「正式版（stable）」；测试版不得覆盖正式版通道的当前版本
+7. 客户端内置更新器从皮肤站签名清单 `https://www.swustmc.com/api/plugins/launcher-update/manifest` 检查更新（体积 / SHA-256 / zip 结构校验）；其他维护者上传更新时必须遵循相同的版本号与通道分离规则
 
 CHANGELOG 分类约定：`新增 Added` / `变更 Changed` / `修复 Fixed` / `移除 Removed` / `安全 Security`，面向用户描述行为变化，不写内部实现细节。
 

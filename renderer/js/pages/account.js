@@ -8,8 +8,26 @@
   const { h, icon } = window.Dom;
   let rootEl = null;
   let filter = 'all';
+  let viewMode = localStorage.getItem('swustmcl.accountView') === 'list' ? 'list' : 'grid';
 
   const TYPE_LABEL = { offline: '离线模式', msa: '微软账户', authlib: '皮肤站' };
+
+  function setViewMode(next) {
+    viewMode = next === 'list' ? 'list' : 'grid';
+    try { localStorage.setItem('swustmcl.accountView', viewMode); } catch {}
+    render();
+  }
+
+  function viewToggle() {
+    return h('div.seg.account-view-seg', null,
+      h('button.seg-item' + (viewMode === 'grid' ? '.active' : ''), {
+        type: 'button', title: '网格视图', onclick: () => { if (viewMode !== 'grid') setViewMode('grid'); },
+      }, '网格'),
+      h('button.seg-item' + (viewMode === 'list' ? '.active' : ''), {
+        type: 'button', title: '列表视图', onclick: () => { if (viewMode !== 'list') setViewMode('list'); },
+      }, '列表'),
+    );
+  }
   /** 皮肤站显示名：自定义名 > 登录时记录的站点名 > 域名 */
   function authNameOf(root, fallback) {
     const names = (window.Store.get('settings') || {}).authlibNames || {};
@@ -443,7 +461,7 @@
           render();
         } catch (e) { window.Toast.error(e.message); }
       };
-      const side = h('div.ver-side', { style: { width: '230px', flex: 'none', height: 'calc(100vh - 112px)' } },
+      const side = h('div.ver-side.account-side', null,
         ...list.map((a) => {
           const profiles = (a.payload && a.payload.profiles) || [];
           const av = h('canvas', { width: 16, height: 16, style: { width: '20px', height: '20px', imageRendering: 'pixelated' } });
@@ -499,19 +517,45 @@
         window.smcl.getAvatar(profile.id, profile.name, selected.uid).then((r) => window.SkinView.drawHead3D(canvas, r && r.dataUrl)).catch(() => {});
         return card;
       };
-      const grid = h('div.grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '14px' } });
+      const characterRow = (profile) => {
+        const isCurrent = profile.id === currentId;
+        const canvas = h('canvas', { width: 8, height: 8, style: { width: '100%', height: '100%', borderRadius: '0', imageRendering: 'pixelated' } });
+        const sub = selected ? ((selected.payload && (selected.payload.username || selected.payload.serverName)) || '') : '';
+        const row = h('div.account-row' + (isCurrent ? '.acct-active' : ''), {
+          onclick: () => switchProfile(profile),
+        },
+          h('div.account-row-avatar', null, canvas),
+          h('div.grow', { style: { minWidth: 0 } },
+            h('div.account-row-name.ellipsis', { title: profile.name || '未命名角色' }, profile.name || '未命名角色'),
+            sub ? h('div.account-row-meta.ellipsis', null, sub) : null,
+          ),
+          h('div.account-row-actions', null,
+            isCurrent
+              ? h('span.badge.badge-blue', null, '● 当前角色')
+              : h('button.btn.btn-ghost.btn-xs', {
+                  onclick: (e) => { e.stopPropagation(); switchProfile(profile); },
+                }, '切换角色'),
+          ),
+        );
+        window.smcl.getAvatar(profile.id, profile.name, selected.uid).then((r) => window.SkinView.drawHead3D(canvas, r && r.dataUrl)).catch(() => {});
+        return row;
+      };
+      const viewBox = viewMode === 'grid'
+        ? h('div.grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '14px' } })
+        : h('div.account-list');
       if (!displayProfiles.length) {
-        grid.append(h('div.empty', { style: { gridColumn: '1/-1' } }, h('div.empty-icon', null, icon('person', 34)), '该账号下还没有角色'));
+        viewBox.append(h('div.empty', { style: viewMode === 'grid' ? { gridColumn: '1/-1' } : null }, h('div.empty-icon', null, icon('person', 34)), '该账号下还没有角色'));
       } else {
-        for (const profile of displayProfiles) grid.append(characterCard(profile));
+        for (const profile of displayProfiles) viewBox.append(viewMode === 'list' ? characterRow(profile) : characterCard(profile));
       }
-      const head = h('div.row', null,
+      const head = h('div.row.account-head', null,
         h('div', { style: { fontWeight: '700', fontSize: '15px' } },
           selected ? (accountLabel(selected) + ' · 角色') : (domain.name + ' · 域账号')),
         h('span.spacer'),
+        viewToggle(),
         h('button.btn.btn-primary.btn-sm.pressable', { onclick: domainLogin }, '登录域账号'),
       );
-      root.append(h('div.row', { style: { alignItems: 'stretch' } }, side, h('div.col.grow', null, head, grid)));
+      root.append(h('div.account-shell', null, side, h('div.account-main', null, head, viewBox)));
       return;
     }
 
@@ -529,12 +573,12 @@
       extra || null,
     );
     const sources = managed
-      ? h('div.ver-side', { style: { width: '230px', flex: 'none', height: 'calc(100vh - 112px)' } },
+      ? h('div.ver-side.account-side', null,
           sideRow('all', domain.name + ' · 域账号', counts.all, icon('server', 16)),
           h('span.spacer'),
           h('button.ver-side-btn', { onclick: domainLogin }, icon('plus', 14), '登录域账号'),
         )
-      : h('div.ver-side', { style: { width: '230px', flex: 'none', height: 'calc(100vh - 112px)' } },
+      : h('div.ver-side.account-side', null,
           sideRow('all', '全部来源', counts.all, icon('person', 16)),
           sideRow('offline', '离线模式', counts.offline || 0, icon('bolt', 16)),
           sideRow('msa', '微软账户', counts.msa || 0, icon('apps', 16)),
@@ -549,33 +593,90 @@
           h('button.ver-side-btn', { onclick: () => openAddModal('authlib') }, icon('plus', 14), '添加认证服务器'),
         );
 
-    // ---- 右：标题 + 添加按钮 ----
-    const head = h('div.row', null,
+    // ---- 右：标题 + 视图切换 + 添加按钮 ----
+    const head = h('div.row.account-head', null,
       h('div', { style: { fontWeight: '700', fontSize: '15px' } },
         managed ? (domain.name + ' · 域账号') : (filter.startsWith('authlib:') ? authNameOf(filter.slice(8)) : (filter === 'all' ? '全部来源' : TYPE_LABEL[filter] || '全部来源'))),
       h('span.spacer'),
+      viewToggle(),
       managed
         ? h('button.btn.btn-primary.btn-sm.pressable', { onclick: domainLogin }, '登录域账号')
         : h('button.btn.btn-primary.btn-sm.pressable', { onclick: () => openAddModal('offline') }, '＋ 添加角色'),
     );
 
-    // ---- 网格 ----
+    // ---- 网格 / 列表 ----
     const shown = list.filter((a) => {
       if (filter === 'all') return true;
       if (filter.startsWith('authlib:')) return a.type === 'authlib' && rootOf(a) === filter.slice(8);
       return a.type === filter;
     });
-    const grid = h('div.grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '14px' } });
+    const viewBox = viewMode === 'grid'
+      ? h('div.grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '14px' } })
+      : h('div.account-list');
     if (!shown.length) {
-      grid.append(h('div.empty', { style: { gridColumn: '1/-1' } }, h('div.empty-icon', null, icon('person', 34)), managed ? '该域还没有登录账号 —— 点右上「登录域账号」' : '该来源还没有账户 —— 点右上「＋ 添加角色」'));
+      viewBox.append(h('div.empty', { style: viewMode === 'grid' ? { gridColumn: '1/-1' } : null }, h('div.empty-icon', null, icon('person', 34)), '该来源还没有账户 —— 点右上「＋ 添加角色」'));
     }
     for (const a of shown) {
-      grid.append(accountCard(a, a.uid === activeId));
+      viewBox.append(viewMode === 'list' ? accountRow(a, a.uid === activeId) : accountCard(a, a.uid === activeId));
     }
 
     root.append(
-      h('div.row', { style: { alignItems: 'stretch' } }, sources, h('div.col.grow', null, head, grid)),
+      h('div.account-shell', null, sources, h('div.account-main', null, head, viewBox)),
     );
+
+    async function switchPersonalAccount(a) {
+      if (a.uid === activeId) return;
+      try {
+        const st = await window.smcl.accountsSwitch(a.uid);
+        window.Store.set({ account: st, settings: await window.smcl.state().then((x) => x.settings) });
+        window.app.updateAccountCard();
+        window.Theme.applyAll(window.Store.state.settings, window.Store.get('wallpaperTheme'));
+        window.Toast.success('已切换到：' + a.name);
+        render();
+      } catch (e) { window.Toast.error(e.message); }
+    }
+
+    async function removePersonalAccount(a) {
+      const ok = await window.Modal.confirm({ title: '移除账户', message: `移除「${a.name}」（${TYPE_LABEL[a.type]}）？`, danger: true });
+      if (!ok) return;
+      try {
+        await window.smcl.accountsRemove(a.uid);
+        window.Store.set({ account: await window.smcl.authStatus() });
+        window.app.updateAccountCard();
+        render();
+      } catch (e) { window.Toast.error(String((e && e.message) || e)); }
+    }
+
+    function accountRow(a, isActive) {
+      const canvas = h('canvas', { width: 8, height: 8, style: { width: '100%', height: '100%', borderRadius: '0', imageRendering: 'pixelated' } });
+      const profiles = (a.payload && a.payload.profiles) || [];
+      const subtitle = a.type === 'authlib'
+        ? authNameOf(rootOf(a), a.payload && a.payload.serverName) + (profiles.length > 1 ? ' · ' + profiles.length + ' 个角色' : '')
+        : (TYPE_LABEL[a.type] || a.type);
+      const row = h('div.account-row' + (isActive ? '.acct-active' : ''), {
+        onclick: () => switchPersonalAccount(a),
+      },
+        h('div.account-row-avatar', null, canvas),
+        h('div.grow', { style: { minWidth: 0 } },
+          h('div.account-row-name.ellipsis', { title: a.name }, a.name),
+          h('div.account-row-meta.ellipsis', { title: subtitle }, subtitle),
+        ),
+        h('div.account-row-actions', null,
+          isActive ? h('span.badge.badge-blue', null, '● 当前') : null,
+          (a.type === 'authlib' && profiles.length > 1)
+            ? h('button.btn.btn-ghost.btn-xs', {
+                onclick: (e) => { e.stopPropagation(); openProfileSwitch(a); },
+              }, '切换角色')
+            : null,
+          h('button.iconbtn', {
+            title: '移除该账户',
+            onclick: (e) => { e.stopPropagation(); removePersonalAccount(a); },
+          }, h('span', { style: { color: '#ff6369', display: 'inline-flex' } }, icon('trash', 15))),
+        ),
+      );
+      window.smcl.getAvatar(a.uuid, a.name, a.uid).then((r) => window.SkinView.drawHead3D(canvas, r && r.dataUrl)).catch(() => {});
+      return row;
+    }
 
     function accountCard(a, isActive) {
       const canvas = h('canvas', { width: 8, height: 8, style: { width: '100%', height: '100%', borderRadius: '0', imageRendering: 'pixelated' } });
@@ -584,15 +685,7 @@
           isActive ? h('span.badge.badge-blue', null, '● 当前') : h('span', { style: { width: '18px' } }),
           h('button.iconbtn', {
             title: '移除该账户',
-            onclick: async (e) => {
-              e.stopPropagation();
-              const ok = await window.Modal.confirm({ title: '移除账户', message: `移除「${a.name}」（${TYPE_LABEL[a.type]}）？`, danger: true });
-              if (!ok) return;
-              await window.smcl.accountsRemove(a.uid);
-              window.Store.set({ account: await window.smcl.authStatus() });
-              window.app.updateAccountCard();
-              render();
-            },
+            onclick: (e) => { e.stopPropagation(); removePersonalAccount(a); },
           }, h('span', { style: { color: '#ff6369', display: 'inline-flex' } }, icon('trash', 15))),
         ),
         h('div', { style: { textAlign: 'center', margin: '6px 0 10px' } }, h('div.avatar-tile', null, canvas)),
@@ -607,17 +700,7 @@
           : null,
       );
       // 点击卡片 = 切换为当前账户
-      card.addEventListener('click', async () => {
-        if (isActive) return;
-        try {
-          const st = await window.smcl.accountsSwitch(a.uid);
-          window.Store.set({ account: st, settings: await window.smcl.state().then((x) => x.settings) });
-          window.app.updateAccountCard();
-          window.Theme.applyAll(window.Store.state.settings, window.Store.get('wallpaperTheme'));
-          window.Toast.success('已切换到：' + a.name);
-          render();
-        } catch (e) { window.Toast.error(e.message); }
-      });
+      card.addEventListener('click', () => switchPersonalAccount(a));
       if (isActive) card.classList.add('acct-active');
       window.smcl.getAvatar(a.uuid, a.name, a.uid).then((r) => window.SkinView.drawHead3D(canvas, r && r.dataUrl)).catch(() => {});
       return card;

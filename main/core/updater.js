@@ -91,11 +91,13 @@ function currentVersion() {
 // 0.1.0 测试版发布时间：此后的 1.x 视为正式版阶段，此前的 1.x 视为旧的测试阶段。
 const SCHEME_CUTOFF = Date.parse('2026-12-14T02:24:55Z');
 
-/** 版本阶段：0 = 旧 1.x 测试，1 = 0.x 测试版，2 = 正式版。 */
+/** 版本阶段：0 = 旧 1.x 测试，1 = 0.x 测试版，2 = 正式版阶段（含 1.0.x/1.1.x beta）。 */
 function releaseStage(version, publishedAt = '') {
   const v = String(version || '').replace(/^v/, '');
   if (/^0\./.test(v)) return 1;
   if (/^1\./.test(v)) {
+    // 1.0.x / 1.1.x 起正式版与 beta 共用正式版阶段，由语义化版本区分先后。
+    if (/^1\.[01](?:\.|$)/.test(v)) return 2;
     const at = Date.parse(publishedAt || '') || 0;
     return at > SCHEME_CUTOFF ? 2 : 0;
   }
@@ -124,13 +126,52 @@ function isNewerVersion(version, current = currentVersion(), publishedAt = '') {
   return compareVersion(a, b) > 0;
 }
 
-/** 语义化版本比较：>0 表示 a 更新 */
+/** 解析语义化版本：主版本号 + 可选预发布标识（beta.1 等）。 */
+function parseVersion(version) {
+  const raw = String(version || '').replace(/^v/, '').trim();
+  const m = raw.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (m) {
+    return {
+      nums: [Number(m[1]) || 0, Number(m[2]) || 0, Number(m[3]) || 0, Number(m[4]) || 0],
+      pre: m[5] ? m[5].split('.').filter(Boolean) : [],
+    };
+  }
+  return {
+    nums: raw.split(/[.+-]/).map((x) => parseInt(x, 10) || 0).slice(0, 4),
+    pre: [],
+  };
+}
+
+/**
+ * 语义化版本比较：>0 表示 a 更新。
+ * 同一主版本下正式版 > 对应 beta 预发布版，beta.10 > beta.2。
+ */
 function compareVersion(a, b) {
-  const pa = String(a || '').split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
-  const pb = String(b || '').split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
   for (let i = 0; i < 4; i++) {
-    const d = (pa[i] || 0) - (pb[i] || 0);
+    const d = (pa.nums[i] || 0) - (pb.nums[i] || 0);
     if (d) return d;
+  }
+  if (!pa.pre.length && !pb.pre.length) return 0;
+  if (!pa.pre.length) return 1;
+  if (!pb.pre.length) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const xa = pa.pre[i];
+    const xb = pb.pre[i];
+    if (xa === undefined) return -1;
+    if (xb === undefined) return 1;
+    const na = /^\d+$/.test(xa);
+    const nb = /^\d+$/.test(xb);
+    if (na && nb) {
+      const d = Number(xa) - Number(xb);
+      if (d) return d > 0 ? 1 : -1;
+    } else if (na !== nb) {
+      return na ? -1 : 1;
+    } else if (xa !== xb) {
+      return xa > xb ? 1 : -1;
+    }
   }
   return 0;
 }
@@ -493,6 +534,8 @@ async function prepare(asset, onProgress, signal) {
   try {
     await fsp.writeFile(preparedFile(), JSON.stringify(info, null, 2), 'utf8');
   } catch {}
+  // 已解压成 staged 目录，原始 zip 不再需要，立即删除避免长期占用数 GB 空间
+  try { await fsp.unlink(zipPath); } catch {}
   log.info('更新包已下载并校验：v' + (version || name));
   return info;
 }
@@ -547,6 +590,8 @@ async function apply() {
     "  Remove-Item -LiteralPath (Join-Path $app '.ready') -Force -ErrorAction SilentlyContinue",
     "  Remove-Item -LiteralPath (Join-Path $app 'SWUSTMCL.exe') -Force -ErrorAction SilentlyContinue",
     '  Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue',
+    '  Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue',
+    "  Remove-Item -LiteralPath (Join-Path (Split-Path $staged -Parent) 'prepared.json') -Force -ErrorAction SilentlyContinue",
     "  Write-Log '更新完成，启动新版本'",
     "  Start-Process -FilePath (Join-Path $app 'STMCL.exe') -WorkingDirectory $app",
     '  exit 0',
@@ -588,6 +633,84 @@ async function apply() {
   return { ok: true, restarting: true };
 }
 
+/** 清理旧版本更新缓存：删除所有 app-*.zip 与不再需要的 staged 目录，保留比当前版本新的待安装包。 */
+async function cleanupStaleUpdates() {
+  const dir = updatesDir();
+  if (!fs.existsSync(dir)) return { removed: 0 };
+  let pendingStaged = '';
+  try {
+    const cached = readPreparedCache();
+    if (cached && isNewerVersion(cached.version, currentVersion(), cached.publishedAt || cached.preparedAt)) {
+      pendingStaged = path.resolve(cached.stagedDir);
+    }
+  } catch {}
+  let entries = [];
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return { removed: 0 }; }
+  let removed = 0;
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    try {
+      if (entry.isDirectory() && /^staged(?:-|$)/.test(entry.name)) {
+        if (pendingStaged && path.resolve(full) === pendingStaged) continue;
+        await fsp.rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+        removed += 1;
+      } else if (entry.isFile() && /^app-.*\.zip$/i.test(entry.name)) {
+        await fsp.unlink(full);
+        removed += 1;
+      }
+    } catch {}
+  }
+  if (!pendingStaged) {
+    try { await fsp.unlink(preparedFile()); removed += 1; } catch {}
+  }
+  if (removed) log.info('已清理旧更新缓存 ' + removed + ' 项');
+  return { removed };
+}
+
+async function dirStats(dir) {
+  let bytes = 0;
+  let files = 0;
+  const walk = async (d) => {
+    let entries;
+    try { entries = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(d, entry.name);
+      try {
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.isFile()) {
+          const st = await fsp.stat(full);
+          bytes += st.size;
+          files += 1;
+        }
+      } catch {}
+    }
+  };
+  await walk(dir);
+  return { bytes, files };
+}
+
+/** 更新缓存目录信息（旧更新包与暂存目录占用）。 */
+async function updateCacheInfo() {
+  const dir = updatesDir();
+  if (!fs.existsSync(dir)) return { dir, size: 0, files: 0 };
+  const st = await dirStats(dir);
+  return { dir, size: st.bytes, files: st.files };
+}
+
+/** 清除更新缓存：删除 updates 目录下的旧包、暂存目录与待安装包。 */
+async function clearUpdateCache() {
+  const dir = updatesDir();
+  const before = fs.existsSync(dir) ? await dirStats(dir) : { bytes: 0, files: 0 };
+  prepared = null;
+  await fsp.mkdir(dir, { recursive: true });
+  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) await fsp.rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    else await fsp.unlink(full);
+  }
+  return { ok: true, dir, removed: before.files, bytes: before.bytes };
+}
+
 /** 兼容旧调用：下载 + 立即换装。 */
 async function install(asset, onProgress) {
   await prepare(asset, onProgress);
@@ -605,4 +728,4 @@ async function showChangelogIfUpdated(mainWindow, checkResult) {
   }
 }
 
-module.exports = { check, prepare, apply, cachedPrepared, install, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };
+module.exports = { check, prepare, apply, cachedPrepared, install, cleanupStaleUpdates, updateCacheInfo, clearUpdateCache, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };

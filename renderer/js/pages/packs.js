@@ -54,9 +54,7 @@
     );
 
     root.append(
-      h('div.section-title', null, '导入整合包',
-        h('span.spacer'),
-        h('button.btn.btn-ghost.btn-xs.pressable', { title: '导出启动器日志、实例日志和失败任务记录', onclick: () => window.exportDiagnostics() }, '导出诊断日志')),
+      h('div.section-title', null, '导入整合包'),
       h('div.card', null, h('div.card-body', null, drop, progWrap)),
       h('div.section-title', null, '导出整合包', h('span.hint', null, '可自选导出内容；PCL/HMCL/YMCL 推荐 PCL 兼容 zip，Modrinth 用 .mrpack')),
       h('div.card', null,

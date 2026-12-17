@@ -205,10 +205,11 @@ function findLauncherRoots(force = false) {
 function all(settings) {
   const list = [];
   const extraNorm = new Set((settings.extraDirs || []).map(norm));
+  const removedNorm = new Set((settings.removedDirs || []).map(norm));
   const push = (p, kind, name) => {
     if (!p) return;
     const key = norm(p);
-    if (!key || list.some((x) => norm(x.path) === key)) return;
+    if (!key || removedNorm.has(key) || list.some((x) => norm(x.path) === key)) return;
     if (!isDir(p)) return;
     list.push({ path: path.resolve(p), kind, name: name || path.basename(path.dirname(p)) || p });
   };

@@ -1286,7 +1286,7 @@
     const instance = viewer.instance;
     try {
       instance.playerWrapper.rotation.x = 0;
-      instance.playerWrapper.rotation.y = viewer.initialAngle || 0.55;
+      instance.playerWrapper.rotation.y = viewer.initialAngle ?? 0;
       instance.zoom = 0.86;
       instance.controls.target.set(0, 4, 0);
       instance.controls.update();
@@ -1668,7 +1668,8 @@
       instance.playerWrapper.position.y = 2.6;
       instance.controls.target.set(0, 4, 0);
       instance.controls.update();
-      const initialAngle = previews.cape ? 2.55 : 0.55;
+      // 无论是否装备披风，初始与复位都朝向正面
+      const initialAngle = 0;
       instance.playerWrapper.rotation.y = initialAngle;
       instance.autoRotate = true;
       instance.render();

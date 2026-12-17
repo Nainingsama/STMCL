@@ -29,6 +29,8 @@ const DEFAULTS = {
   rev: 0, // 设置写版本：渲染层用它丢弃迟到的旧 settings 事件/回包
   mcDir: portableMcDir(),
   extraDirs: [],
+  removedDirs: [], // 用户从列表中移除的目录（即使被自动发现也隐藏，重新添加会恢复）
+  autoCleanLogs: true, // 自动清理 30 天及以前的启动器日志文件
   dirNames: {}, // 自定义启动器/目录显示名：{ 'D:\\PCL\\.minecraft': 'PCL' }
   javaPath: '',
   memory: 4096,
@@ -36,6 +38,9 @@ const DEFAULTS = {
   autoFreeMemory: true, // 启动游戏前自动优化内存（整理工作集）
   downloadSource: 'auto', // auto（官方优先） | bmcl | mojang
   downloadThreads: 16,
+  autoDownloadThreads: true, // 自动选择下载并发数（关闭后使用 downloadThreads）
+  downloadSpeedLimitEnabled: false, // 限制下载速度
+  downloadSpeedLimit: 4, // 下载限速（MB/s）
   doh: false, // DoH（DNS over HTTPS）：域名被污染/解析异常时开启
   playerName: 'Steve',
   jvmArgs: '',
@@ -44,13 +49,21 @@ const DEFAULTS = {
   autoCheck: true, // 每 5 分钟后台检查新正式版
   autoUpdateCheck: true, // 检查启动器自身更新
   updateChannel: 'stable', // stable = 正式版 | beta = 测试版（设置页可切换）
+  startView: 'home', // 启动时默认打开的页面
+  hiddenNavViews: [], // 侧边栏隐藏的页面（首页与设置始终显示）
+  onboardingDone: false, // 首次安装引导是否已完成
+  domainOnboardingDone: false, // 首次切换到站点域后的域内容引导是否已完成
+  homeMode: 'info', // info = 信息主页 | minimal = 极简主页
+  homeMinimalStyle: 'floating', // 极简主页样式：floating = 右下悬浮 | classic = 经典居中
+  homeMinimalWallpaper: false, // 极简模式是否显示壁纸（默认关闭）
+  downloadCacheDir: '', // 下载缓存目录，留空 = userData/stmcl-cache
   gpuFallback: false, // GPU 进程崩溃后的兼容模式标记
   autoHideOnGame: true, // 启动游戏后隐藏到托盘，所有游戏退出后自动恢复
   autoFixInjectors: true, // 自动结束搜狗等输入法的注入型附加组件（防启动闪退）
   isolateByDefault: true, // 版本隔离：新安装默认每个实例的 gameDir 指向各自目录
   autoDownloadJava: true, // 启动时缺对应版本 Java 自动下载运行时
-  theme: 'dark', // dark | light
-  accent: 'brand', // brand = 固定校徽蓝 | wallpaper = 跟随壁纸取色
+  theme: 'dark', // dark | light | oled | system
+  accent: 'brand', // brand | wallpaper | pink | orange | green | purple | cyan | red | gold | mint | indigo | lime | cocoa | slate
   wallpaper: {
     enabled: true,
     image: '', // 空 = 出厂默认壁纸（随包内置） // wallpapers/ 下的文件名
@@ -196,4 +209,27 @@ function ensureGameDir() {
   return dir;
 }
 
-module.exports = { init, all, save, ensureGameDir, getSecret, setSecret, DEFAULTS, BRAND_BLUE };
+/** 重置所有启动器设置到默认值（保留 rev 递增；不触碰账号密钥、域、游戏与日志文件） */
+function reset() {
+  const prev = load();
+  const next = {
+    ...DEFAULTS,
+    resolution: { ...DEFAULTS.resolution },
+    wallpaper: { ...DEFAULTS.wallpaper },
+    // 引导状态与已见版本属于内部进度，重置设置时保留，避免重置后又弹首次引导
+    onboardingDone: prev.onboardingDone === true,
+    domainOnboardingDone: prev.domainOnboardingDone === true,
+    lastSeenVersion: prev.lastSeenVersion || '',
+    rev: (Number(prev.rev) || 0) + 1,
+  };
+  cache = next;
+  try {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify(next, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[settings] 重置写入失败:', e.message);
+  }
+  return next;
+}
+
+module.exports = { init, all, save, reset, ensureGameDir, getSecret, setSecret, DEFAULTS, BRAND_BLUE };

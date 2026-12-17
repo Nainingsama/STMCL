@@ -105,6 +105,7 @@ async function count(dir, id, kind) {
 }
 
 const TRASHABLE = ['resourcepacks', 'shaderpacks', 'screenshots'];
+const PREVIEW_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
 
 /** 校验待删除文件确实位于某个资源目录内，避免误删 */
 function assertTrashable(file) {
@@ -114,4 +115,24 @@ function assertTrashable(file) {
   return p;
 }
 
-module.exports = { list, count, assertTrashable, KINDS };
+/** 读取原尺寸截图 dataURL，供详情页双击查看大图 */
+async function preview(file) {
+  const p = path.resolve(String(file || ''));
+  const parts = p.split(path.sep).map((x) => x.toLowerCase());
+  if (!parts.includes('screenshots')) throw new Error('该文件不在截图目录内');
+  const ext = path.extname(p).toLowerCase();
+  const mime = PREVIEW_MIME[ext];
+  if (!mime) throw new Error('仅支持查看 PNG / JPG 截图');
+  let st;
+  try { st = await fsp.stat(p); } catch { throw new Error('截图文件不存在'); }
+  if (!st.isFile()) throw new Error('截图文件不存在');
+  if (st.size > 64 * 1024 * 1024) throw new Error('截图文件过大，无法预览');
+  const buf = await fsp.readFile(p);
+  return {
+    dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+    size: st.size,
+    mtime: st.mtimeMs,
+  };
+}
+
+module.exports = { list, count, preview, assertTrashable, KINDS };

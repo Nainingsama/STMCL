@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('smcl', {
 
   // 设置
   save: (patch) => ipcRenderer.invoke('settings:save', patch),
+  resetSettings: () => ipcRenderer.invoke('settings:reset'),
+  logDir: () => ipcRenderer.invoke('log:dir'),
   onSettingsChanged: (cb) => on('settings:changed', cb),
 
   // 游戏目录 / Java
@@ -30,6 +32,7 @@ contextBridge.exposeInMainWorld('smcl', {
   addDir: () => ipcRenderer.invoke('dirs:add'),
   removeDir: (path) => ipcRenderer.invoke('dirs:remove', { path }),
   detectJava: () => ipcRenderer.invoke('java:detect'),
+  installJava: (opts) => ipcRenderer.invoke('java:install', opts || {}),
 
   // 版本
   manifest: (opts) => ipcRenderer.invoke('versions:manifest', opts || {}),
@@ -168,11 +171,13 @@ contextBridge.exposeInMainWorld('smcl', {
   domainContentOpen: (domainId, url) => ipcRenderer.invoke('domaincontent:open', { domainId, url }),
 
   historyList: () => ipcRenderer.invoke('history:list'),
-  instanceLog: (id, lines) => ipcRenderer.invoke('log:instance', { id, lines }),
-  instanceLogClear: (id) => ipcRenderer.invoke('log:instance:clear', { id }),
+  instanceLog: (dir, id, lines) => ipcRenderer.invoke('log:instance', { dir, id, lines }),
+  instanceLogClear: (dir, id) => ipcRenderer.invoke('log:instance:clear', { dir, id }),
+  instanceLogExport: (dir, id) => ipcRenderer.invoke('log:instance:export', { dir, id }),
   instanceAssets: (dir, id, kind) => ipcRenderer.invoke('instance:assets', { dir, id, kind }),
   instanceAssetCount: (dir, id, kind) => ipcRenderer.invoke('instance:asset:count', { dir, id, kind }),
   instanceAssetTrash: (path) => ipcRenderer.invoke('instance:asset:trash', { path }),
+  instanceAssetPreview: (path) => ipcRenderer.invoke('instance:asset:preview', { path }),
 
   // 壁纸
   wallpaperPick: (slot) => ipcRenderer.invoke('wallpaper:pick', slot),
@@ -184,13 +189,21 @@ contextBridge.exposeInMainWorld('smcl', {
   applyGpuAll: (mode) => ipcRenderer.invoke('gpu:applyAll', { mode }),
   gpuStatus: () => ipcRenderer.invoke('gpu:status'),
   releaseNotes: () => ipcRenderer.invoke('app:release-notes'),
+  releaseNotesAll: () => ipcRenderer.invoke('app:release-notes-all'),
   cancelTask: (key) => ipcRenderer.invoke('task:cancel', { key }),
   onVersionsChanged: (cb) => on('versions:changed', cb),
 
   // 内存
   freeMemory: () => ipcRenderer.invoke('memory:free'),
+  onMemoryOptimizeProgress: (cb) => on('memory:optimize-progress', cb),
   memoryUsage: () => ipcRenderer.invoke('memory:usage'),
-  memoryAuto: () => ipcRenderer.invoke('memory:auto'),
+  cacheInfo: () => ipcRenderer.invoke('cache:info'),
+  cachePickDir: () => ipcRenderer.invoke('cache:pickDir'),
+  cacheClear: () => ipcRenderer.invoke('cache:clear'),
+  updateCacheInfo: () => ipcRenderer.invoke('update:cacheInfo'),
+  updateCacheClear: () => ipcRenderer.invoke('update:cacheClear'),
+  storageOverview: (opts) => ipcRenderer.invoke('storage:overview', opts || {}),
+  memoryAuto: (mods) => ipcRenderer.invoke('memory:auto', { mods: Number(mods) || 0 }),
 
   // 实例级管理
   instanceGetSettings: (dir, id) => ipcRenderer.invoke('instance:settings:get', { dir, id }),

@@ -247,10 +247,12 @@ async function install(id, entry, source, onProgress, opts = {}) {
   let lastBytesAt = 0;
   let lastBytesVal = 0;
   let speedText = '';
-  const baseThreads = Math.max(1, Math.min(16, settingsLib.all().downloadThreads || 16));
-  // 资源（assets）都是小文件，吃并发不吃带宽：单独放大
+  // 资源（assets）都是小文件，吃并发不吃带宽：按自动/手动并发设置计算
   const assetCount = tasks.filter((t) => t.kind === 'asset').length;
-  const threads = assetCount > tasks.length / 2 ? Math.min(32, baseThreads * 2) : baseThreads;
+  const threads = net.effectiveDownloadConcurrency({
+    taskCount: tasks.length,
+    smallFileRatio: assetCount / Math.max(1, tasks.length),
+  });
 
   const emit = (force = false) => {
     const now = Date.now();

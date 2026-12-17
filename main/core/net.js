@@ -7,6 +7,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const log = require('./log');
 
 // HTTP 头只能是 ByteString：UA 不能带中文（星启 → XingQi）
@@ -88,6 +89,46 @@ async function fetchViaDoh(url) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+// ---- 全局下载限速（所有 net.download / downloadLarge 共用，单位 byte/s）----
+let speedLimitBytesPerSec = 0;
+let speedNextAt = 0;
+function setSpeedLimit(bytesPerSec) {
+  speedLimitBytesPerSec = Math.max(0, Number(bytesPerSec) || 0);
+  speedNextAt = Date.now();
+}
+function getSpeedLimit() {
+  return speedLimitBytesPerSec;
+}
+async function throttleBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (!speedLimitBytesPerSec || n <= 0) return;
+  const now = Date.now();
+  if (speedNextAt < now) speedNextAt = now;
+  const duration = (n / speedLimitBytesPerSec) * 1000;
+  speedNextAt += duration;
+  const wait = Math.max(0, speedNextAt - now);
+  if (wait > 0) await sleep(Math.min(30000, wait));
+}
+
+/** 下载并发数：自动模式按 CPU/任务数/小文件占比决定；手动模式读取设置里的线程数 */
+function effectiveDownloadConcurrency(meta = {}) {
+  let s = {};
+  try { s = require('./settings').all(); } catch {}
+  const taskCount = Math.max(1, Number(meta.taskCount) || 1);
+  const smallRatio = Math.max(0, Math.min(1, Number(meta.smallFileRatio) || 0));
+  let n;
+  if (s.autoDownloadThreads !== false) {
+    const cores = (os.cpus() && os.cpus().length) || 4;
+    n = smallRatio > 0.5
+      ? Math.max(16, Math.min(32, cores * 4))
+      : Math.max(4, Math.min(16, cores * 2));
+  } else {
+    n = Math.max(1, Math.min(32, Number(s.downloadThreads) || 16));
+    if (smallRatio > 0.5) n = Math.min(32, n * 2);
+  }
+  return Math.max(1, Math.min(32, taskCount, Math.round(n)));
 }
 
 /** 边读边算哈希，不把整个文件读进内存 */
@@ -263,6 +304,7 @@ async function download(url, dest, opts = {}) {
           await handle.write(value);
           received += value.length;
           if (onBytes) onBytes(value.length);
+          await throttleBytes(value.length);
         }
       } finally {
         await handle.close();
@@ -395,6 +437,7 @@ async function downloadLarge(url, dest, opts = {}) {
             got += value.length;
             receivedBytes += value.length;
             if (opts.onBytes) opts.onBytes(value.length);
+            await throttleBytes(value.length);
           }
         } finally {
           clearTimeout(idle);
@@ -470,4 +513,4 @@ async function pool(items, limit, worker) {
   await Promise.all(runners);
 }
 
-module.exports = { fetchJson, download, downloadLarge, pool, fileSize, sleep, sha1File, sha256File, isZipFile, UA, setDoh, dohResolve, fetchViaDoh, sourceHealth, betterSource, recordSource };
+module.exports = { fetchJson, download, downloadLarge, pool, fileSize, sleep, sha1File, sha256File, isZipFile, UA, setDoh, dohResolve, fetchViaDoh, sourceHealth, betterSource, recordSource, setSpeedLimit, getSpeedLimit, effectiveDownloadConcurrency };

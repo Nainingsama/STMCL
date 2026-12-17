@@ -363,7 +363,7 @@ async function importPack(file, info, hooks = {}) {
     report({ stage: 'files', message: `下载清单文件 ${done}/${todo.length}${active}`, percent: Math.min(96, pct) });
   };
   const signal = hooks.signal || null;
-  await net.pool(todo, Math.min(24, Math.max(1, todo.length)), async (f) => {
+  await net.pool(todo, net.effectiveDownloadConcurrency({ taskCount: todo.length, smallFileRatio: 0.7 }), async (f) => {
     if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
     let rel = safe.safeEntryName(f.path);
     let cf = null;

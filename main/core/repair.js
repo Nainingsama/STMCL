@@ -256,7 +256,7 @@ async function fix(mcDir, id, onProgress, source, opts = {}) {
   const remaining = [];
   let done = 0;
   const src = source || 'bmcl';
-  await net.pool(tasks, 12, async (t) => {
+  await net.pool(tasks, net.effectiveDownloadConcurrency({ taskCount: tasks.length, smallFileRatio: 0.4 }), async (t) => {
     abortIf();
     const alt = src === 'bmcl' ? 'mojang' : 'bmcl';
     try {

@@ -16,6 +16,35 @@
   const PRESET_RE = /^assets\/default-wallpaper(?:-day|-light)?\.png$/;
   const LOCAL_PREFIX = 'smcl-wall://local/';
 
+  const ACCENT_PRESETS = {
+    brand: { dark: ['#1668dc', '#4b8df0'], light: ['#0f56bb', '#3a7de0'], textDark: '#dbe8ff', textLight: '#0f56bb' },
+    wallpaper: { dark: ['#1668dc', '#4b8df0'], light: ['#0f56bb', '#3a7de0'], textDark: '#dbe8ff', textLight: '#0f56bb' },
+    pink: { dark: ['#d94f95', '#f07fb3'], light: ['#b8387a', '#d9649f'], textDark: '#ffd7ea', textLight: '#b8387a' },
+    orange: { dark: ['#e8822d', '#f8a85c'], light: ['#bb6418', '#d98232'], textDark: '#ffe1c6', textLight: '#a85a16' },
+    green: { dark: ['#249f68', '#4fcf8f'], light: ['#197f52', '#2ea86e'], textDark: '#c9f4de', textLight: '#127a4d' },
+    purple: { dark: ['#8b5cf6', '#b08cff'], light: ['#6e45cf', '#8f66e8'], textDark: '#e2d4ff', textLight: '#613ab8' },
+    cyan: { dark: ['#12a4b8', '#42c9dc'], light: ['#0d8394', '#22adbf'], textDark: '#c7f4fb', textLight: '#0b6f7d' },
+    red: { dark: ['#d94b52', '#f2767c'], light: ['#b3383e', '#c9575d'], textDark: '#ffd5d7', textLight: '#9c2e34' },
+    gold: { dark: ['#c99526', '#e7b955'], light: ['#9a7112', '#bc8f2d'], textDark: '#f8e8bd', textLight: '#7b5a0e' },
+    mint: { dark: ['#1fa99a', '#58dccb'], light: ['#118778', '#2bb3a2'], textDark: '#c6f7f0', textLight: '#0b6e61' },
+    indigo: { dark: ['#5566e8', '#8c98ff'], light: ['#3c4bcc', '#6271e4'], textDark: '#dfe3ff', textLight: '#3440b2' },
+    lime: { dark: ['#6fa52d', '#a7d85c'], light: ['#547f1b', '#74a637'], textDark: '#e6f7c9', textLight: '#456913' },
+    cocoa: { dark: ['#a96a3f', '#d39a6d'], light: ['#87512f', '#ac7250'], textDark: '#f8e3d2', textLight: '#6e4024' },
+    slate: { dark: ['#5b6b82', '#8796ad'], light: ['#445268', '#62728a'], textDark: '#e3e9f2', textLight: '#334155' },
+  };
+
+  function effectiveTheme(theme) {
+    const mode = String(theme || 'dark');
+    if (mode === 'system') {
+      try {
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      } catch {
+        return 'dark';
+      }
+    }
+    return mode === 'light' ? 'light' : 'dark';
+  }
+
   /** 夜间：19:00 - 次日 08:00 */
   function isNightTime(now = new Date()) {
     const h = now.getHours();
@@ -42,7 +71,7 @@
 
   /** 解析当前应显示的壁纸：轮换模式按时间取第 N 张；昼夜模式按时间取白天/夜间 */
   function resolveWallpaperSrc(wp, theme) {
-    const isLight = theme === 'light';
+    const isLight = effectiveTheme(theme) === 'light';
     const mode = wp.mode === 'slideshow' ? 'slideshow' : 'daynight';
     if (mode === 'slideshow') {
       const imgs = (wp.images || []).filter(Boolean);
@@ -76,7 +105,7 @@
 
   /** 如果调用方刚拿到同一来源的 theme，先放入缓存，省一次 IPC。 */
   function seedTheme(settings, wallpaperTheme) {
-    if (!settings || !wallpaperTheme || !wallpaperTheme.source) return;
+    if (!settings || settings.theme === 'oled' || !wallpaperTheme || !wallpaperTheme.source) return;
     const wp = settings.wallpaper || {};
     if (!wp.enabled) return;
     const key = themeKeyFor(resolveWallpaperSrc(wp, settings.theme));
@@ -176,7 +205,16 @@
     const imgB = document.getElementById('wallpaperImg2');
     const mask = document.getElementById('wallpaperMask');
     if (!layer || !imgA) return;
-    const isLight = theme === 'light';
+    const effective = effectiveTheme(theme);
+    const isLight = effective === 'light';
+
+    // OLED 纯黑主题：关闭壁纸显示，避免亮色背景破坏纯黑效果
+    if (theme === 'oled') {
+      layer.hidden = true;
+      if (rotationTimer) { clearInterval(rotationTimer); rotationTimer = null; }
+      ensureTheme('', latestSettings);
+      return;
+    }
 
     // “启用背景壁纸”关闭时，预设图也不显示；主题回落校徽蓝。
     if (!wp || !wp.enabled) {
@@ -277,32 +315,38 @@
 
   function applyAccent(settings, wallpaperTheme) {
     if (!settings) return;
-    let accent = BRAND_BLUE;
-    let accent2 = '#4b8df0';
-    if (settings.accent === 'wallpaper' && wallpaperTheme && wallpaperTheme.dark && wallpaperTheme.light) {
-      const pal = settings.theme === 'light' ? wallpaperTheme.light : wallpaperTheme.dark;
+    const mode = String(settings.theme || 'dark');
+    const eff = effectiveTheme(mode);
+    const lightTheme = eff === 'light';
+    const presetKey = ACCENT_PRESETS[settings.accent] ? settings.accent : 'brand';
+    const preset = ACCENT_PRESETS[presetKey];
+    let accent = lightTheme ? preset.light[0] : preset.dark[0];
+    let accent2 = lightTheme ? preset.light[1] : preset.dark[1];
+    let accentText = lightTheme ? preset.textLight : preset.textDark;
+
+    if (presetKey === 'wallpaper' && wallpaperTheme && wallpaperTheme.dark && wallpaperTheme.light) {
+      const pal = lightTheme ? wallpaperTheme.light : wallpaperTheme.dark;
       accent = pal.base;
       accent2 = pal.base2;
-    } else if (settings.accent === 'brand' && settings.theme === 'light') {
-      accent = '#0f56bb';
-      accent2 = '#3a7de0';
+      accentText = lightTheme ? accent : '#dbe8ff';
     }
+
     const root = document.documentElement.style;
     root.setProperty('--accent', accent);
     root.setProperty('--accent-2', accent2);
     // 浅色 accent 上的按钮改用深色字，避免“按钮像消失了一样”
     root.setProperty('--accent-contrast', hexLuminance(accent) > 0.46 ? '#101828' : '#ffffff');
-    // 计算 soft：hex → rgba
     const n = parseInt(accent.slice(1), 16);
     root.setProperty('--accent-soft', `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, 0.18)`);
-    root.setProperty('--accent-text', settings.theme === 'light' ? '#0f56bb' : '#dbe8ff');
-    document.body.classList.toggle('theme-light', settings.theme === 'light');
+    root.setProperty('--accent-text', accentText);
+    document.body.classList.toggle('theme-light', lightTheme);
+    document.body.classList.toggle('theme-oled', mode === 'oled');
+    try { localStorage.setItem('swustmcl.theme', lightTheme ? 'light' : 'dark'); } catch {}
+
     // 顶栏 / 底部日志条文字：跟随主题；若壁纸可测亮度，则按壁纸明暗选深/浅字
     const wp = settings.wallpaper || {};
     const lum = wallpaperTheme && wallpaperTheme.lum != null ? wallpaperTheme.lum : null;
-    const lightTheme = settings.theme === 'light';
-    // 背景是亮的吗？：浅主题恒亮；深主题看壁纸亮度（未取色时按深底处理）
-    const brightBg = wp.enabled && lum != null ? lum > 0.5 : lightTheme;
+    const brightBg = mode !== 'oled' && wp.enabled && lum != null ? lum > 0.5 : lightTheme;
     const chromeText = brightBg ? '#141a24' : '#f2f5fa';
     root.setProperty('--chrome-text', chromeText);
     root.setProperty('--chrome-text-dim', brightBg ? 'rgba(20, 26, 36, 0.68)' : 'rgba(232, 237, 245, 0.66)');
@@ -336,7 +380,41 @@
   }
   scheduleDayNight();
 
-  window.Theme = { applyAll, applyAccent, applyWallpaper };
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = () => {
+      try {
+        const st = window.Store && window.Store.state && window.Store.state.settings;
+        if (st && st.theme === 'system') applyAll(st, null);
+      } catch {}
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onSystemThemeChange);
+    else if (mq.addListener) mq.addListener(onSystemThemeChange);
+  } catch {}
+
+  function previewInfo(settings) {
+    const st = settings || latestSettings || {};
+    const mode = String(st.theme || 'dark');
+    const eff = effectiveTheme(mode);
+    const wp = st.wallpaper || {};
+    const enabled = Boolean(wp && wp.enabled) && mode !== 'oled';
+    const src = enabled ? resolveWallpaperSrc(wp, mode) : '';
+    return {
+      src,
+      enabled,
+      isLight: eff === 'light',
+      isOled: mode === 'oled',
+      fit: ['cover', 'contain', 'stretch'].includes(wp.fit) ? wp.fit : 'cover',
+      blur: Math.max(0, Math.min(40, Number(wp.blur) || 0)),
+      opacity: Math.min(1, Math.max(0.05, Number(wp.opacity ?? 0.6))),
+      dim: Math.min(0.85, Math.max(0, Number(wp.dim ?? 0.35))),
+      ui: Math.min(1, Math.max(0.35, Number(wp.ui ?? 0.78))),
+      mask: ['none', 'soft', 'top', 'bottom', 'vignette'].includes(wp.mask) ? wp.mask : 'soft',
+      mode: wp.mode === 'slideshow' ? 'slideshow' : 'daynight',
+    };
+  }
+
+  window.Theme = { applyAll, applyAccent, applyWallpaper, previewInfo };
   // defaultDarkWallpaper 保留给旧调用方/调试
   window.Theme.defaultDarkWallpaper = defaultDarkWallpaper;
 })();

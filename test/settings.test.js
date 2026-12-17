@@ -57,6 +57,13 @@ async function run() {
     assert.equal(settings.all().updateChannel, 'beta', '保存后为测试版');
   });
 
+  await test('首页与导航默认使用首页启动且不隐藏导航项', () => {
+    const settings = loadSettings(null);
+    assert.equal(settings.all().startView, 'home', '默认启动首页');
+    assert.equal(Array.isArray(settings.all().hiddenNavViews), true, '隐藏列表为数组');
+    assert.equal(settings.all().hiddenNavViews.length, 0, '默认不隐藏导航');
+  });
+
   summary();
 }
 

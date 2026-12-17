@@ -39,8 +39,104 @@ let aliasCache = new Map();
 let diskCacheLoaded = false;
 const persistTimers = new Map();
 
-function cacheDir() {
+function defaultCacheDir() {
   return path.join(app.getPath('userData'), 'stmcl-cache');
+}
+
+function isSafeCacheDir(dir) {
+  try {
+    const resolved = path.resolve(String(dir || ''));
+    const root = path.parse(resolved).root;
+    if (!resolved || resolved === root) return false;
+    const lower = resolved.toLowerCase();
+    const userData = path.resolve(app.getPath('userData')).toLowerCase();
+    const home = path.resolve(require('os').homedir()).toLowerCase();
+    let mcDir = '';
+    try {
+      const d = settingsLib.all().mcDir;
+      if (d) mcDir = path.resolve(d).toLowerCase();
+    } catch {}
+    for (const forbidden of [userData, home, mcDir]) {
+      if (!forbidden) continue;
+      if (lower === forbidden) return false;
+      // 不能选择受保护目录的上级目录（例如启动器目录、磁盘根目录）
+      if (forbidden.startsWith(lower + path.sep)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function cacheDir() {
+  let custom = '';
+  try { custom = String((settingsLib.all() || {}).downloadCacheDir || '').trim(); } catch {}
+  const dir = custom ? path.resolve(custom) : defaultCacheDir();
+  return isSafeCacheDir(dir) ? dir : defaultCacheDir();
+}
+
+function collectDirStats(dir) {
+  let files = 0;
+  let bytes = 0;
+  const walk = (d) => {
+    let entries;
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const p = path.join(d, ent.name);
+      if (ent.isDirectory()) walk(p);
+      else if (ent.isFile()) {
+        files += 1;
+        try { bytes += fs.statSync(p).size; } catch {}
+      }
+    }
+  };
+  walk(dir);
+  return { files, bytes };
+}
+
+function cacheInfo() {
+  const dir = cacheDir();
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const st = collectDirStats(dir);
+  return { dir, size: st.bytes, files: st.files };
+}
+
+function clearCache() {
+  for (const timer of persistTimers.values()) {
+    try { clearTimeout(timer); } catch {}
+  }
+  persistTimers.clear();
+  searchCache.clear();
+  versionsCache.clear();
+  metaCache.clear();
+  aliasCache.clear();
+  diskCacheLoaded = true; // 保持空缓存，避免重新读回旧文件
+  const dir = cacheDir();
+  if (!isSafeCacheDir(dir)) throw new Error('缓存目录不可用或路径不安全，已取消清除');
+  let removed = 0;
+  let bytes = 0;
+  try {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      try {
+        if (ent.isDirectory()) {
+          const st = collectDirStats(p);
+          removed += st.files;
+          bytes += st.bytes;
+          fs.rmSync(p, { recursive: true, force: true });
+        } else if (ent.isFile()) {
+          let sz = 0;
+          try { sz = fs.statSync(p).size; } catch {}
+          fs.rmSync(p, { force: true });
+          removed += 1;
+          bytes += sz;
+        }
+      } catch {}
+    }
+    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  } catch {}
+  return { ok: true, dir, removed, bytes };
 }
 
 function cacheFile(name) {
@@ -743,4 +839,4 @@ async function resolveCurseforgeFile(projectId, fileId) {
   };
 }
 
-module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile };
+module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile, cacheDir, cacheInfo, clearCache, isSafeCacheDir };

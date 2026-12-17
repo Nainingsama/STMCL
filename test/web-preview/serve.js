@@ -21,18 +21,30 @@ const MIME = {
 };
 
 const settings = {
+  rev: 1,
   mcDir: 'D:\\mock\\.minecraft',
   extraDirs: [],
   javaPath: '',
   memory: 4096,
   downloadSource: 'bmcl',
   downloadThreads: 8,
+  autoDownloadThreads: true,
+  downloadSpeedLimitEnabled: false,
+  downloadSpeedLimit: 4,
+  onboardingDone: true,
+  autoCleanLogs: true,
   playerName: 'Steve',
   jvmArgs: '',
   fullscreen: false,
   resolution: { enabled: false, width: 925, height: 530 },
   autoCheck: true,
   autoUpdateCheck: true,
+  updateChannel: 'stable',
+  startView: 'home',
+  hiddenNavViews: [],
+  homeMode: 'info',
+  homeMinimalStyle: 'floating',
+  homeMinimalWallpaper: false,
   gpuFallback: false,
   theme: 'dark',
   accent: 'brand',
@@ -98,12 +110,13 @@ const mock = {
     gameRunning, taskMap: taskMapMock, latestRelease: '1.21.10', version: '1.0.0', gpuFallback: false, sysMemory: 16 * 1073741824,
   }),
   win: { minimize() {}, maximize() {}, close() {} },
-  save: async (patch) => { Object.assign(settings, patch.wallpaper ? { wallpaper: { ...settings.wallpaper, ...patch.wallpaper } } : patch); return settings; },
+  save: async (patch) => { Object.assign(settings, patch.wallpaper ? { wallpaper: { ...settings.wallpaper, ...patch.wallpaper } } : patch); return { ...settings }; },
   onSettingsChanged: () => () => {},
   dirs: async () => [],
   addDir: async () => null,
   removeDir: async () => [],
   detectJava: async () => javaList,
+  installJava: async (opts) => ({ ok: true, path: 'C:/mock/java-' + (opts && opts.major || 21) + '/bin/javaw.exe', existing: false, vendor: opts && opts.vendor, major: opts && opts.major, kind: opts && opts.kind }),
   manifest: async () => ({ latest: { release: '1.21.10' }, source: 'race', versions: manifestVersions }),
   installed: async () => installed,
   sizes: async () => true,
@@ -138,8 +151,13 @@ const mock = {
   exportPack: async () => ({ count: 1 }),
   onExportProgress: () => () => {},
   contentSearch: async (q) => ({ source: q.source, total: modrinthHits.length, hits: modrinthHits }),
+  releaseNotesAll: async () => ({ ok: true, entries: [
+    { version: '1.0.0', date: '2026-12-16', items: ['星启 STMCL 1.0.0 正式版发布，这是第一个正式版。'] },
+    { version: '1.0.0-beta.51', date: '2026-12-15', items: ['个人域不再内置 CurseForge API Key，CurseForge 搜索必须由用户在设置里填写自己的 API Key', '安装包、便携包与 app 更新包不再包含 cf-key.json'] },
+    { version: '1.0.0-beta.50', date: '2026-12-15', items: ['资源页实例筛选新增「不按默认实例选择」，默认展示全部版本与全部加载器', '版本管理左侧实例导航固定，不再随右侧实例列表滚动'] },
+  ] }),
   releaseNotes: async () => ({ ok: true, version: '0.1.7', date: '2026-12-14', items: ['服务器整合包：皮肤站管理员可在「版本管理 → 发布到域」把已有版本隔离实例发布为服务器整合包','进服策略：必装整合包在进服前强制安装/更新；原版增强包提供三选一','最低 Java：发布时可设置 Java 8/11/16/17/21/25/26+','增量发布：按 SHA-256 文件清单比对，只上传新增/修改文件'] }),
-  memoryAuto: async () => 5632,
+  memoryAuto: async (mods) => { const m = Number(mods) || 0; return Math.min(8192, 5632 + (m > 0 ? Math.min(2048, 256 + Math.ceil(m / 8) * 128) : 0)); },
   contentVersions: async () => [
     { id: 'v1', name: 'Sodium 0.6.3', versionNumber: '0.6.3+mc1.21.2', date: '', gameVersions: ['1.21.2'], loaders: ['fabric'], files: [{ url: '', filename: 'sodium-0.6.3.jar', size: 1048576, hashSha1: '', primary: true }], dependencies: [{ projectId: 'b', type: 'required' }] },
     { id: 'v2', name: 'Sodium 0.6.2', versionNumber: '0.6.2+mc1.21.1', date: '', gameVersions: ['1.21.1'], loaders: ['fabric'], files: [{ url: '', filename: 'sodium-0.6.2.jar', size: 1048576, hashSha1: '', primary: true }], dependencies: [] },
@@ -162,8 +180,26 @@ const mock = {
     { id: '1.21.2', dir: 'D:/mock/.minecraft', start: now - 86400000 * 1 - 3600000, end: now - 86400000 * 1 },
     { id: 'SWUSTMC-特供包', dir: 'D:/mock/.minecraft', start: now - 86400000 * 3 - 7200000, end: now - 86400000 * 3 },
   ]; },
-  instanceLog: async () => ({ file: 'D:/mock/logs/test.log', exists: true, lines: ['[12:00:01] [main/INFO]: Environment: mock', '[12:00:02] [Render thread/INFO]: Backend library: LWJGL'] }),
-  instanceLogClear: async () => true,
+  logDir: async () => ({ dir: 'D:/mock/logs' }),
+  resetSettings: async () => ({ ...settings, rev: (Number(settings.rev) || 0) + 1 }),
+  instanceLog: async (dir, id, lines) => {
+    if (window.__mockLogCleared) return { file: 'D:/mock/logs/instances/' + id + '.log', exists: false, lines: [], total: 0, start: 1 };
+    const rows = [
+      '[12:00:01] [main/INFO]: Environment: Minecraft 1.21.2 (mock)',
+      '[12:00:02] [Render thread/INFO]: Backend library: LWJGL version 3.3.3',
+      '[12:00:03] [Render thread/INFO]: Reloading ResourceManager: vanilla, Fabric',
+      '[12:00:04] [modloading-worker-0/WARN]: Mod sodium uses deprecated API',
+      '[12:00:05] [Render thread/INFO]: Sound engine started',
+      '[12:00:06] [Render thread/INFO]: Created: 4096x4096x4 minecraft:textures/atlas/blocks.png',
+      '[12:00:07] [Server thread/ERROR]: Failed to load advancement data/minecraft/test.json',
+      '[12:00:08] [Render thread/INFO]: Loaded 1727 recipes',
+      '[12:01:32] [Render thread/INFO]: Stopping worker threads',
+      '[12:01:33] [Render thread/INFO]: Game closed',
+    ];
+    return { file: 'D:/mock/logs/instances/' + id + '.log', exists: true, lines: rows.slice(-(Number(lines) || 500)), total: rows.length, start: 1 };
+  },
+  instanceLogClear: async () => { window.__mockLogCleared = true; return true; },
+  instanceLogExport: async (dir, id) => ({ ok: true, file: 'D:/mock/logs/' + id + '-logs.log' }),
   closeChoice: async () => ({ ok: true }),
   instanceAssets: async (dir, id, kind) => ({
     folder: 'D:/mock/.minecraft/' + kind,
@@ -178,6 +214,11 @@ const mock = {
         ],
   }),
   instanceAssetTrash: async () => true,
+  instanceAssetPreview: async (p) => ({
+    dataUrl: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d2b4a"/><stop offset="1" stop-color="#4b6ea8"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><text x="640" y="360" font-family="Arial" font-size="52" fill="#eaf2ff" text-anchor="middle" dominant-baseline="middle">Screenshot Preview</text><text x="640" y="430" font-family="Arial" font-size="26" fill="#b8c9e6" text-anchor="middle">Double-click to zoom</text></svg>'),
+    size: 1348576,
+    mtime: Date.now() - 3600000,
+  }),
   authStatus: async () => ({ mode: 'offline', name: 'Steve', uuid: 'mock', skinUrl: '' }),
   authLogin: async () => { emit('auth:stage', { stage: 'code', userCode: 'ABCD123EF', url: 'https://www.microsoft.com/link', copied: true, message: '请在打开的页面输入代码' }); await new Promise((r) => setTimeout(r, 15000)); return { name: 'Steve', uuid: 'mock' }; },
   authCancel: () => {},
@@ -212,6 +253,76 @@ const mock = {
 
   openPath: async () => true,
   openUrl: async () => true,
+  pickDirNew: async () => null,
+  clipboardWrite: async () => true,
+  appInfo: async () => ({ version: '1.0.0', packaged: false, platform: 'win32', electron: '33.4.11', node: '20.18.3' }),
+  gpuStatus: async () => ({ supported: true, total: javaList.length, high: javaList.length }),
+  memoryUsage: async () => (window.__mockMemUsage || { total: 16 * 1073741824, free: 8 * 1073741824 }),
+  cacheInfo: async () => ({ dir: 'D:/SWUSTMCL/userdata/stmcl-cache', size: 124000, files: 3 }),
+  cachePickDir: async () => null,
+  cacheClear: async () => ({ ok: true, dir: 'D:/SWUSTMCL/userdata/stmcl-cache', removed: 3, bytes: 124000 }),
+  updateCacheInfo: async () => {
+    const bytes = (window.__mockUpdateBytes ?? 16 * 1048576);
+    return { dir: 'D:/SWUSTMCL/userdata/updates', size: bytes, files: bytes > 0 ? 3 : 0 };
+  },
+  updateCacheClear: async () => {
+    const bytes = (window.__mockUpdateBytes ?? 16 * 1048576);
+    window.__mockUpdateBytes = 0;
+    return { ok: true, dir: 'D:/SWUSTMCL/userdata/updates', removed: bytes > 0 ? 3 : 0, bytes };
+  },
+  storageOverview: async (opts) => {
+    if (opts && opts.force) await sleep(500);
+    if (opts && opts.force) {
+      for (const v of installed) if (v.size == null) v.size = 512 * 1048576;
+    }
+    const inst = installed.map((v) => ({ id: v.id, name: v.id, dir: v.dir, instDir: v.dir + '\\versions\\' + v.id, dirName: v.dirName, mcVersion: v.mcVersion, loader: v.loader, size: Number(v.size) || 0 })).sort((a, b) => b.size - a.size);
+    const instanceBytes = inst.reduce((s, x) => s + x.size, 0);
+    const librariesBytes = 422 * 1048576;
+    const assetsBytes = 1470 * 1048576;
+    const cacheBytes = 124000;
+    const launcherBytes = 186 * 1048576;
+    const logsBytes = 24 * 1048576;
+    const updatesBytes = (window.__mockUpdateBytes ?? 16 * 1048576);
+    const categories = [
+      { id: 'instances', label: '实例数据', bytes: instanceBytes, path: 'D:/mock/.minecraft/versions' },
+      { id: 'libraries', label: '运行库', bytes: librariesBytes, path: 'D:/mock/.minecraft/libraries' },
+      { id: 'assets', label: '游戏资源', bytes: assetsBytes, path: 'D:/mock/.minecraft/assets' },
+      { id: 'cache', label: '下载缓存', bytes: cacheBytes, path: 'D:/SWUSTMCL/userdata/stmcl-cache' },
+      { id: 'launcher', label: '启动器数据', bytes: launcherBytes, path: 'D:/SWUSTMCL/userdata' },
+      { id: 'logs', label: '日志记录', bytes: logsBytes, path: 'D:/SWUSTMCL/userdata/logs' },
+      { id: 'updates', label: '更新缓存', bytes: updatesBytes, path: 'D:/SWUSTMCL/userdata/updates' },
+    ];
+    const total = categories.reduce((s, c) => s + c.bytes, 0);
+    return { total, updatedAt: Date.now(), categories, instances: inst };
+  },
+  freeMemory: async () => {
+    const total = 16 * 1073741824;
+    const beforeFree = 6.2 * 1073741824;
+    window.__mockMemUsage = { total, free: beforeFree };
+    const steps = [
+      [8, 'prepare', '准备内存优化'],
+      [18, 'processes', '整理进程工作集'],
+      [36, 'processes', '整理进程工作集'],
+      [52, 'filecache', '清理系统文件缓存'],
+      [68, 'system', '整理系统工作集与已修改内存'],
+      [84, 'standby', '释放待机内存'],
+      [96, 'standby', '释放待机内存'],
+    ];
+    for (const [pct, phase, label] of steps) {
+      const free = Math.round((6.2 + (pct / 100) * 4.8) * 1073741824);
+      window.__mockMemUsage = { total, free };
+      emit('memory:optimize-progress', { source: 'manual', phase, label, percent: pct, usage: { total, free } });
+      await sleep(220);
+    }
+    const afterFree = 11 * 1073741824;
+    window.__mockMemUsage = { total, free: afterFree };
+    const before = { total, free: beforeFree, used: total - beforeFree };
+    const after = { total, free: afterFree, used: total - afterFree };
+    const freed = afterFree - beforeFree;
+    emit('memory:optimize-progress', { source: 'manual', phase: 'done', label: '优化完成', percent: 100, usage: after, freed });
+    return { ok: true, processes: 64, total: 96, before, after, freed, freedMB: Math.round(freed / 1048576), durationMs: 1600, privileges: { profile: false, quota: false }, system: { fileCache: false, emptyWorkingSets: false, flushModified: false, purgeStandby: false, purgeLowStandby: false }, error: '' };
+  },
+  exportLogs: async () => ({ ok: true, file: 'D:/logs/stmcl-diagnostics.zip' }),
   wallpaperPick: async () => null,
   wallpaperClear: async () => settings,
   wallpaperPalette: async () => ({ sampled: false, hue: 214, sat: 0.68, dark: { base: '#1668dc', base2: '#4b8df0', soft: 'rgba(22,104,220,0.18)' }, light: { base: '#0f56bb', base2: '#3a7de0', soft: 'rgba(22,104,220,0.13)' } }),
@@ -249,6 +360,7 @@ const mockStoreList = [
 const onChan = (ch) => new Function('cb', `(listeners[${JSON.stringify(ch)}] = listeners[${JSON.stringify(ch)}] || []).push(cb); return () => {};`);
 mock.onJavaProgress = onChan('java:progress');
 mock.onInstall = onChan('install:progress');
+mock.onMemoryOptimizeProgress = onChan('memory:optimize-progress');
 mock.onLoader = onChan('loader:progress');
 mock.onPack = onChan('modpack:progress');
 mock.onExportProgress = onChan('pack:exportProgress');

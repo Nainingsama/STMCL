@@ -128,12 +128,75 @@ async function renameInstance(mcDir, oldId, newId) {
 }
 
 // ------------------------------------------------------------ Mod 管理
+// 模组元数据缓存：按「规范化路径 + 体积 + 修改时间」命中；只有 jar 变化才重新解包读取，
+// 并落盘到 userData，避免重启后再次扫描上百个 jar 卡住主进程。
+const MOD_CACHE_VERSION = 1;
+let modMetaCache = null; // Map<key, { t, meta }>
+let modCacheLoaded = false;
+let modCacheDirty = false;
+
+function modCacheFile() {
+  try {
+    const { app } = require('electron');
+    return path.join(app.getPath('userData'), 'mod-meta-cache.json');
+  } catch {
+    return '';
+  }
+}
+
+function loadModMetaCache() {
+  if (modCacheLoaded && modMetaCache) return modMetaCache;
+  modCacheLoaded = true;
+  modMetaCache = new Map();
+  const file = modCacheFile();
+  if (!file) return modMetaCache;
+  try {
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (j && j.version === MOD_CACHE_VERSION && j.entries && typeof j.entries === 'object') {
+      const keys = Object.keys(j.entries);
+      for (const k of keys.slice(-4000)) {
+        const v = j.entries[k];
+        if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, 'meta')) {
+          modMetaCache.set(k, { t: Number(v.t) || 0, meta: v.meta && typeof v.meta === 'object' ? v.meta : null });
+        }
+      }
+    }
+  } catch {}
+  return modMetaCache;
+}
+
+function saveModMetaCache() {
+  if (!modCacheDirty) return;
+  const cache = loadModMetaCache();
+  const file = modCacheFile();
+  if (!file) { modCacheDirty = false; return; }
+  try {
+    if (cache.size > 4000) {
+      const sorted = [...cache.entries()].sort((a, b) => (a[1].t || 0) - (b[1].t || 0));
+      for (const [k] of sorted.slice(0, sorted.length - 3000)) cache.delete(k);
+    }
+    const entries = {};
+    for (const [k, v] of cache) entries[k] = v;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ version: MOD_CACHE_VERSION, entries }), 'utf8');
+    modCacheDirty = false;
+  } catch {}
+}
+
+function modCacheKey(file, size, mtime) {
+  const norm = path.resolve(file).replace(/\.disabled$/i, '').toLowerCase();
+  return `${norm}|${size}|${Math.round(mtime)}`;
+}
+
 /**
  * 列出 mods 目录，并从 jar 内读取 mod 元数据（fabric.mod.json / mods.toml）。
+ * 元数据按文件 size+mtime 缓存；目录/文件未变时直接复用缓存，不重新解压。
  * @returns 数组：{file,name,fileName,enabled,size,mtime, modName, version, authors, icon(dataUrl|null), description}
  */
-async function listMods(instanceDir) {
+async function listMods(instanceDir, options = {}) {
+  const force = Boolean(options && options.force);
   const modsDir = path.join(instanceDir, 'mods');
+  const cache = loadModMetaCache();
   const out = [];
   let ents = [];
   try {
@@ -148,23 +211,55 @@ async function listMods(instanceDir) {
     const full = path.join(modsDir, e.name);
     try {
       const st = await fsp.stat(full);
-      files.push({ file: full, name: e.name.replace(/\.disabled$/i, ''), fileName: e.name, enabled: !/\.disabled$/i.test(e.name), size: st.size, mtime: st.mtimeMs });
+      const item = {
+        file: full,
+        name: e.name.replace(/\.disabled$/i, ''),
+        fileName: e.name,
+        enabled: !/\.disabled$/i.test(e.name),
+        size: st.size,
+        mtime: st.mtimeMs,
+      };
+      item.__key = modCacheKey(full, st.size, st.mtimeMs);
+      files.push(item);
     } catch {}
   }
 
-  // 元数据解析（受控并发，几十个 jar 也在 1 秒内）
-  let cursor = 0;
-  const workers = new Array(Math.min(4, files.length)).fill(0).map(async () => {
-    for (;;) {
-      const item = files[cursor++];
-      if (!item) return;
-      const meta = readJarMeta(item.file).catch(() => null);
-      const r = await meta;
-      Object.assign(item, r || {});
+  const pending = [];
+  for (const item of files) {
+    const hit = !force ? cache.get(item.__key) : null;
+    if (hit) {
+      hit.t = Date.now();
+      const meta = hit.meta || {};
+      if (meta && typeof meta === 'object') Object.assign(item, meta);
+      delete item.__key;
       out.push(item);
+    } else {
+      pending.push(item);
     }
-  });
-  await Promise.all(workers);
+  }
+
+  if (pending.length) {
+    let cursor = 0;
+    const workers = new Array(Math.min(4, pending.length)).fill(0).map(async () => {
+      for (;;) {
+        const item = pending[cursor++];
+        if (!item) return;
+        const key = item.__key;
+        // 每个 jar 解析前让出事件循环：首次扫描也保持界面/IPC 响应，不把主进程堵死
+        await new Promise((r) => setImmediate(r));
+        let meta = null;
+        try { meta = await readJarMeta(item.file); } catch {}
+        cache.set(key, { t: Date.now(), meta: meta || null });
+        modCacheDirty = true;
+        if (meta && typeof meta === 'object') Object.assign(item, meta);
+        delete item.__key;
+        out.push(item);
+      }
+    });
+    await Promise.all(workers);
+    saveModMetaCache();
+  }
+
   out.sort((a, b) => (a.modName || a.name).localeCompare(b.modName || b.name));
   return out;
 }
@@ -277,8 +372,12 @@ async function setModEnabled(file, enabled) {
 async function deleteMod(file) {
   const { shell } = require('electron');
   safe.assertWithin(path.dirname(file), file, 'Mod 文件');
-  const moved = await shell.trashItem(file);
-  if (!moved) throw new Error('移入回收站失败——文件可能被占用');
+  try {
+    // Electron 的 shell.trashItem 成功时 resolve(undefined)，失败才会抛异常
+    await shell.trashItem(file);
+  } catch {
+    throw new Error('移入回收站失败——文件可能被占用，请关闭相关程序后重试');
+  }
   return { ok: true };
 }
 

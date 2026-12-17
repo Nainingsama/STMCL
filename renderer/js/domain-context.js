@@ -151,6 +151,9 @@
       const item = active();
       window.Toast.success('已切换到：' + (item ? item.name : '个人域'));
       await promptLogin();
+      if (item && !item.personal && window.Onboarding && window.Onboarding.maybeDomainGuide) {
+        window.Onboarding.maybeDomainGuide({ delay: 650 });
+      }
     } catch (e) {
       window.Toast.error(String((e && e.message) || e));
     }

@@ -63,19 +63,27 @@
       if (!p || !p.message) return;
       if (p.stage === 'preflight' || p.stage === 'meta' || p.stage === 'verify') detail.textContent = p.message;
     });
+    const offMem = window.smcl.onMemoryOptimizeProgress ? window.smcl.onMemoryOptimizeProgress((p) => {
+      if (!p || p.source !== 'launch' || !p.label) return;
+      detail.textContent = '正在优化内存：' + p.label + (typeof p.percent === 'number' ? ' ' + Math.round(p.percent) + '%' : '');
+    }) : () => {};
+    const cleanupSubs = () => {
+      try { off(); } catch {}
+      try { offMem(); } catch {}
+    };
     const taskPromise = Promise.resolve().then(task);
     // 任务结束后再解除 game:started 监听：取消后延迟启动的进程仍要能立即杀掉。
     taskPromise.then(() => offStart(), () => offStart());
     try {
       const result = await Promise.race([taskPromise, cancelPromise]);
       if (result === canceledToken) {
-        off();
+        cleanupSubs();
         const error = new Error('已取消启动');
         error.aborted = true;
         error.__cancelHandled = true;
         throw error;
       }
-      off();
+      cleanupSubs();
       if (canceled) {
         closeModal(false);
         return result;
@@ -84,7 +92,7 @@
       window.Toast.success(options.success || '游戏启动成功');
       return result;
     } catch (error) {
-      off();
+      cleanupSubs();
       if (error && error.__cancelHandled) throw error;
       if (canceled) {
         const canceledError = new Error('已取消启动');

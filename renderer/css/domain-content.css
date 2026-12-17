@@ -398,7 +398,7 @@ body.theme-light .dc-skin-canvas { filter: drop-shadow(0 10px 15px rgba(20, 42, 
 body.theme-light .dc-tex-type-tag { background: rgba(20, 30, 50, .07); }
 
 /* 响应式 */
-@media (max-width: 1080px) {
+@media (max-width: 760px) {
   .dc-shell { flex-direction: column; }
   .dc-side { width: 100%; position: static; flex-direction: row; align-items: center; padding: 9px 11px; gap: 10px; }
   .dc-side-brand { flex: 1; min-width: 0; padding: 0 2px; }
@@ -426,4 +426,58 @@ body.theme-light .dc-tex-type-tag { background: rgba(20, 30, 50, .07); }
   .dc-toolbar-row > .spacer { display: none; }
   .dc-detail-stats { grid-template-columns: 1fr; }
   .dc-view-seg { margin-left: auto; }
+}
+
+/* ------------------------------------------------------------ 域内容：左侧卡片固定拉满，右侧独立滚动 */
+.view[data-view="domaincontent"] { padding-bottom: 0; }
+.view[data-view="domaincontent"].active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  animation: none;
+}
+.domain-content-page { padding-bottom: 0; }
+.dc-shell {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+.dc-side {
+  position: static;
+  top: auto;
+  height: 100%;
+  max-height: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  border-bottom: none;
+  padding-bottom: 12px;
+}
+.dc-side-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  padding-bottom: 2px;
+}
+.dc-main {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 4px 26px 0;
+}
+@media (max-width: 760px) {
+  .view[data-view="domaincontent"].active {
+    display: block;
+    height: auto;
+    overflow: visible;
+    padding-bottom: 30px;
+  }
+  .dc-shell { flex: none; height: auto; }
+  .dc-side {
+    height: auto;
+    border-radius: var(--radius);
+    border-bottom: 1px solid var(--card-border);
+  }
+  .dc-main { height: auto; overflow: visible; padding: 0; }
 }

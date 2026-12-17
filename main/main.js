@@ -13,6 +13,28 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+// ------------------------------------------------------------ 管理员内存优化模式（--memory）
+// 普通模式点击「内存优化」时用 UAC 重新拉起当前 STMCL.exe --memory；此模式不创建窗口、
+// 不占用单实例锁，直接让原生小工具执行内存清理并写入进度/结果文件后退出。
+if (process.argv.includes('--memory')) {
+  try {
+    const cp = require('child_process');
+    const jobFile = path.join(path.dirname(process.execPath), 'userdata', 'mem-optimize-job.json');
+    let outPath = '';
+    try {
+      const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+      outPath = String((job && job.out) || '');
+    } catch {}
+    if (outPath) {
+      let helper = path.join(__dirname, 'bin', 'stmcl-mem.exe');
+      if (helper.includes('app.asar')) helper = helper.replace('app.asar', 'app.asar.unpacked');
+      cp.spawnSync(helper, ['--optimize', '--out', outPath], { windowsHide: true, timeout: 90000 });
+    }
+  } catch {}
+  try { app.exit(0); } catch {}
+  process.exit(0);
+}
+
 // ------------------------------------------------------------ 便携模式（先于一切）
 // 免安装发行版把全部数据（配置/缓存/密钥/壁纸）放在 exe 旁的 userdata/，
 // 不碰 %APPDATA% —— 部分机器对 AppData 存在系统级写保护（Chromium 网络沙箱
@@ -103,7 +125,15 @@ try {
 const settingsLib = require('./core/settings');
 settingsLib.init();
 const bootSettings = settingsLib.all();
-require('./core/net').setDoh(bootSettings.doh);
+function speedLimitBytes(settings) {
+  if (!settings || !settings.downloadSpeedLimitEnabled) return 0;
+  const mb = Number(settings.downloadSpeedLimit);
+  if (!Number.isFinite(mb) || mb <= 0) return 4 * 1024 * 1024;
+  return Math.max(64 * 1024, Math.min(1024 * 1024 * 1024, mb * 1024 * 1024));
+}
+const netLib = require('./core/net');
+netLib.setDoh(bootSettings.doh);
+netLib.setSpeedLimit(speedLimitBytes(bootSettings));
 
 function relaunchCompat() {
   const args = process.argv.slice(1).concat(FALLBACK_ARGS, MARKER_ARG);
@@ -164,6 +194,7 @@ const core = {
   history: require('./core/history'),
   instancelog: require('./core/instancelog'),
   instanceassets: require('./core/instanceassets'),
+  storage: require('./core/storage'),
 };
 
 const log = core.log;
@@ -771,6 +802,34 @@ app.whenReady().then(async () => {
 
   createWindow();
   setTimeout(cleanupStaleImportDirs, 4500);
+  setTimeout(() => {
+    try {
+      core.updater.cleanupStaleUpdates().then((r) => {
+        if (!r || !r.removed) return;
+        // 旧更新包清理后，后台重算一次存储缓存，避免存储页仍显示清理前的占用
+        core.storage.invalidate();
+        setTimeout(() => {
+          try { core.storage.overview({ force: true }).catch(() => {}); } catch {}
+        }, 500);
+      }).catch((e) => log.warn('清理旧更新缓存失败：' + e.message));
+    } catch {}
+  }, 1200);
+  // 实例日志超过 30 天自动清理（启动后执行一次，此后每 12 小时检查；可在设置中关闭）
+  const runLogCleanup = () => {
+    try {
+      if (settingsLib.all().autoCleanLogs === false) return;
+      core.instancelog.cleanupOldLogs({ days: 30 }).then((r) => {
+        if (r && r.removed) log.info(`已自动清理超过 30 天的日志文件 ${r.removed} 个`);
+      }).catch(() => {});
+    } catch {}
+  };
+  setTimeout(() => {
+    runLogCleanup();
+    try {
+      const timer = setInterval(runLogCleanup, 12 * 60 * 60 * 1000);
+      if (timer.unref) timer.unref();
+    } catch {}
+  }, 3500);
   const initialInvite = protocolUrlFromArgs(process.argv);
   if (initialInvite) setTimeout(() => handleProtocolUrl(initialInvite), 600);
   startManifestWatch();
@@ -1052,14 +1111,37 @@ ipcMain.handle('settings:save', (_e, patch) => {
         out.downloadThreads = Math.round(n);
         break;
       }
+      case 'autoDownloadThreads':
+        out.autoDownloadThreads = Boolean(value);
+        break;
+      case 'downloadSpeedLimitEnabled':
+        out.downloadSpeedLimitEnabled = Boolean(value);
+        break;
+      case 'downloadSpeedLimit': {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0.1 || n > 1024) throw new Error('下载限速无效：请输入 0.1~1024 MB/s');
+        out.downloadSpeedLimit = Math.round(n * 10) / 10;
+        break;
+      }
+      case 'onboardingDone':
+        out.onboardingDone = Boolean(value);
+        break;
+      case 'domainOnboardingDone':
+        out.domainOnboardingDone = Boolean(value);
+        break;
+      case 'autoCleanLogs':
+        out.autoCleanLogs = value !== false;
+        break;
       case 'downloadSource':
         out.downloadSource = ['auto', 'bmcl', 'mojang'].includes(value) ? value : 'auto';
         break;
       case 'theme':
-        out.theme = value === 'light' ? 'light' : 'dark';
+        out.theme = ['dark', 'light', 'oled', 'system'].includes(value) ? value : 'dark';
         break;
       case 'accent':
-        out.accent = value === 'wallpaper' ? 'wallpaper' : 'brand';
+        out.accent = ['brand', 'wallpaper', 'pink', 'orange', 'green', 'purple', 'cyan', 'red', 'gold', 'mint', 'indigo', 'lime', 'cocoa', 'slate'].includes(value)
+          ? value
+          : 'brand';
         break;
       case 'playerName': {
         const v = String(value || '').trim();
@@ -1086,6 +1168,12 @@ ipcMain.handle('settings:save', (_e, patch) => {
         const v = String(value || '').trim();
         if (v && !fs.existsSync(v)) throw new Error('Java 路径不存在：' + v);
         out.javaPath = v;
+        break;
+      }
+      case 'removedDirs': {
+        out.removedDirs = Array.isArray(value)
+          ? [...new Set(value.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 300)
+          : [];
         break;
       }
       case 'dirNames': {
@@ -1158,6 +1246,37 @@ ipcMain.handle('settings:save', (_e, patch) => {
       case 'updateChannel':
         out.updateChannel = value === 'beta' ? 'beta' : 'stable';
         break;
+      case 'startView':
+        out.startView = ['home', 'versions', 'servers', 'download', 'content', 'packs', 'downloads', 'account'].includes(value)
+          ? value
+          : 'home';
+        break;
+      case 'homeMode':
+        out.homeMode = value === 'minimal' ? 'minimal' : 'info';
+        break;
+      case 'homeMinimalStyle':
+        out.homeMinimalStyle = value === 'classic' ? 'classic' : 'floating';
+        break;
+      case 'homeMinimalWallpaper':
+        out.homeMinimalWallpaper = Boolean(value);
+        break;
+      case 'downloadCacheDir': {
+        const v = String(value || '').trim();
+        if (!v) { out.downloadCacheDir = ''; break; }
+        const p = path.resolve(v);
+        if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true });
+        if (!fs.statSync(p).isDirectory()) throw new Error('下载缓存目录必须是文件夹');
+        if (!core.content.isSafeCacheDir(p)) throw new Error('不能把该目录设为下载缓存目录');
+        out.downloadCacheDir = p;
+        break;
+      }
+      case 'hiddenNavViews': {
+        const allowedNav = new Set(['account', 'versions', 'servers', 'download', 'content', 'packs', 'downloads']);
+        out.hiddenNavViews = Array.isArray(value)
+          ? Array.from(new Set(value.map(String).filter((v) => allowedNav.has(v))))
+          : [];
+        break;
+      }
       case 'lastSeenVersion':
         out.lastSeenVersion = String(value || '').slice(0, 32);
         break;
@@ -1166,32 +1285,85 @@ ipcMain.handle('settings:save', (_e, patch) => {
     }
   }
   const next = settingsLib.save(out);
-  require('./core/net').setDoh(next.doh);
+  const netMod = require('./core/net');
+  netMod.setDoh(next.doh);
+  netMod.setSpeedLimit(speedLimitBytes(next));
   send('settings:changed', next);
+  if (patch && patch.autoCleanLogs === true) {
+    try { core.instancelog.cleanupOldLogs({ days: 30 }).catch(() => {}); } catch {}
+  }
+  return next;
+});
+
+ipcMain.handle('log:dir', () => {
+  const dir = path.join(app.getPath('userData'), 'logs');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  return { dir };
+});
+
+ipcMain.handle('settings:reset', () => {
+  const next = settingsLib.reset();
+  const netMod = require('./core/net');
+  netMod.setDoh(next.doh);
+  netMod.setSpeedLimit(speedLimitBytes(next));
+  invalidateInstalledPacksCache();
+  send('settings:changed', next);
+  log.info('已重置所有启动器设置');
   return next;
 });
 
 // ---------- 游戏目录 ----------
 ipcMain.handle('dirs:list', async () => {
+  const s = settingsLib.all();
   const dirs = gameDirs();
-  return dirs.map((d) => ({ ...d, instances: core.versions.listInstalled([d]).length }));
+  const extraNorm = new Set((s.extraDirs || []).map((x) => core.dirs.norm(x)));
+  const protectedKinds = new Set(['primary', 'official', 'PCL', 'HMCL', 'BakaXL']);
+  return dirs.map((d) => ({
+    ...d,
+    instances: core.versions.listInstalled([d]).length,
+    removable: extraNorm.has(core.dirs.norm(d.path)) && !protectedKinds.has(d.kind),
+  }));
 });
 
 ipcMain.handle('dirs:add', async () => {
   const r = await dialog.showOpenDialog(win, { title: '选择 .minecraft 或实例根目录', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths.length) return null;
-  const p = r.filePaths[0];
+  const p = path.resolve(r.filePaths[0]);
   const s = settingsLib.all();
+  const pNorm = core.dirs.norm(p);
+  if (gameDirs().some((d) => core.dirs.norm(d.path) === pNorm)) {
+    return { ok: true, already: true, added: p, dirs: gameDirs(), settings: s };
+  }
   const extra = Array.from(new Set([...(s.extraDirs || []), p]));
-  settingsLib.save({ extraDirs: extra });
-  return gameDirs();
+  const removedDirs = (s.removedDirs || []).filter((x) => core.dirs.norm(x) !== pNorm);
+  const next = settingsLib.save({ extraDirs: extra, removedDirs });
+  invalidateInstalledPacksCache();
+  send('settings:changed', next);
+  return { ok: true, added: p, dirs: gameDirs(), settings: next };
 });
 
 ipcMain.handle('dirs:remove', (_e, payload) => {
-  const p = path.resolve(String((payload && payload.path) || ''));
+  const targetRaw = String((payload && payload.path) || '').trim();
+  if (!targetRaw) throw new Error('缺少要移除的目录');
+  const target = path.resolve(targetRaw);
+  const targetNorm = core.dirs.norm(target);
   const s = settingsLib.all();
-  settingsLib.save({ extraDirs: (s.extraDirs || []).filter((x) => path.resolve(x) !== p) });
-  return gameDirs();
+  const inExtra = (s.extraDirs || []).some((x) => core.dirs.norm(x) === targetNorm);
+  if (!inExtra) throw new Error('只能移除通过「添加与导入」添加的目录');
+  const current = core.dirs.all(s).find((d) => core.dirs.norm(d.path) === targetNorm);
+  const protectedKinds = new Set(['primary', 'official', 'PCL', 'HMCL', 'BakaXL']);
+  if (current && protectedKinds.has(current.kind)) throw new Error('默认目录不能移除');
+  const extraDirs = (s.extraDirs || []).filter((x) => core.dirs.norm(x) !== targetNorm);
+  const removedDirs = Array.from(new Set([...(s.removedDirs || []), target]));
+  const dirNames = { ...(s.dirNames || {}) };
+  for (const key of Object.keys(dirNames)) {
+    if (core.dirs.norm(key) === targetNorm) delete dirNames[key];
+  }
+  const next = settingsLib.save({ extraDirs, removedDirs, dirNames });
+  invalidateInstalledPacksCache();
+  send('settings:changed', next);
+  log.info('已从实例列表移除目录：' + target);
+  return { ok: true, dirs: gameDirs(), settings: next };
 });
 
 // ---------- Java ----------
@@ -1204,6 +1376,25 @@ ipcMain.handle('java:detect', async () => {
     preferred: s.javaPath,
   });
   return list;
+});
+
+ipcMain.handle('java:install', async (_e, payload = {}) => {
+  const vendor = payload && payload.vendor === 'mojang' ? 'mojang' : 'adoptium';
+  const kind = vendor === 'mojang' ? 'jre' : (payload && payload.kind === 'jdk' ? 'jdk' : 'jre');
+  const major = Number(payload && payload.major);
+  if (!Number.isInteger(major) || major < 8 || major > 30) throw new Error('Java 版本无效');
+  try {
+    const r = await core.javainstall.installJava({
+      vendor,
+      major,
+      kind,
+      onProgress: (p) => send('java:progress', { ...p, vendor, major, kind }),
+    });
+    return { ok: true, ...r };
+  } catch (e) {
+    send('java:progress', { stage: 'failed', message: String((e && e.message) || e), percent: 0, vendor, major, kind });
+    throw e;
+  }
 });
 
 // ---------- 版本清单 / 已安装 ----------
@@ -1546,15 +1737,37 @@ async function launchGame(payload, signal) {
 
   if (signal && signal.aborted) throw abortedError();
 
-  // 内存：自动分配（物理内存 35%，2048~8192 取整）或用户设定
-  const memoryMB = s.autoMemory ? core.memory.autoMemoryFromUsage() : s.memory;
-  // 启动前自动优化内存（整理工作集，失败不阻塞启动；取消时立即结束 PowerShell）
+  // 内存：自动分配（物理内存 / 可用内存 / 已安装模组动态计算）或用户设定
+  let launchModCount = 0;
+  try {
+    const instDirMem = core.versions.instanceDir(dir || settingsLib.ensureGameDir(), id);
+    const countMods = (d) => {
+      try {
+        return fs.readdirSync(d).filter((f) => /\.jar$/i.test(f)).length;
+      } catch {
+        return 0;
+      }
+    };
+    launchModCount = countMods(path.join(instDirMem, 'mods'));
+    if (!launchModCount) launchModCount = countMods(path.join(dir, 'mods'));
+  } catch {}
+  const memoryMB = s.autoMemory ? core.memory.autoMemoryFromUsage(launchModCount) : s.memory;
+  // 启动前自动优化内存（整理工作集/缓存/待机内存，失败不阻塞启动；取消时立即结束 PowerShell）
   if (s.autoFreeMemory) {
     try {
       log.info('启动前内存优化：整理中…');
-      const fr = await core.memory.freeWorkingSets(12000, signal);
-      if (fr && fr.ok) log.info('启动前内存优化完成：整理 ' + fr.processes + ' / ' + (fr.total || fr.processes) + ' 个进程工作集');
-      else log.warn('启动前内存优化未完成（' + ((fr && fr.error) || '超时') + '），继续启动');
+      const fr = await core.memory.freeWorkingSets({
+        timeoutMs: 25000,
+        signal,
+        tmpDir: app.getPath('userData'),
+        onProgress: (p) => send('memory:optimize-progress', { ...p, source: 'launch' }),
+      });
+      if (fr && fr.ok) {
+        const freedText = fr.freed > 0 ? `，释放约 ${fr.freed >= 1073741824 ? (fr.freed / 1073741824).toFixed(2) + ' GB' : (fr.freed / 1048576).toFixed(1) + ' MB'}` : '';
+        log.info('启动前内存优化完成：整理 ' + fr.processes + ' / ' + (fr.total || fr.processes) + ' 个进程工作集' + freedText);
+      } else {
+        log.warn('启动前内存优化未完成（' + ((fr && fr.error) || '超时') + '），继续启动');
+      }
     } catch (e) {
       log.warn('启动前内存优化失败：' + e.message + '，继续启动');
     }
@@ -1573,7 +1786,7 @@ async function launchGame(payload, signal) {
     ...(joinServer ? { server: joinServer } : {}),
   };
 
-  log.info(`启动游戏：${id}（隔离=${(core.versions.ymclLayout(dir) || core.dirs.isIsolatedInstance(core.versions.instanceDir(dir, id))) ? '是' : '否'}，内存 ${s.memory}M）`);
+  log.info(`启动游戏：${id}（隔离=${(core.versions.ymclLayout(dir) || core.dirs.isIsolatedInstance(core.versions.instanceDir(dir, id))) ? '是' : '否'}，内存 ${memoryMB}M${s.autoMemory ? '，自动分配' : ''}）`);
 
   // 启动前确保中文（MC 只在启动时读 options.txt）
   // 注意：gameDir 可能因「默认版本隔离」或实例设置而指向 versions/<id>，不能只看目录特征
@@ -1592,13 +1805,17 @@ async function launchGame(payload, signal) {
   if (signal && signal.aborted) throw abortedError();
   const sessionId = id + '#' + Date.now();
   const sessionStart = Date.now();
+  // 日志按「实际启动实例目录」分文件，不同目录同名实例也不会共用
+  const logInstanceDir = core.versions.instanceDir(dir || settingsLib.ensureGameDir(), id);
+  core.instancelog.append(logInstanceDir, `[启动器] 启动游戏：${id}（内存 ${memoryMB}M${s.autoMemory ? ' · 自动分配' : ''}）`);
   const proc = core.launch.launch(id, options, {
     onLog: (line, isErr) => {
       log.game(line, isErr);
-      core.instancelog.append(id, line); // 每个实例的日志各自归档
+      core.instancelog.append(logInstanceDir, line);
     },
     onExit: (code) => {
       log.info(`游戏进程退出：${id}，退出码 ${code}`);
+      core.instancelog.append(logInstanceDir, `[启动器] 游戏进程退出，退出码 ${code}`);
       core.history.record({ id, dir, start: sessionStart, end: Date.now() });
       gameProcs.delete(sessionId);
       send('game:exit', { id, pid: proc.pid || 0, code, running: gameProcs.size });
@@ -1606,6 +1823,7 @@ async function launchGame(payload, signal) {
     },
     onError: (err) => {
       log.error(`游戏进程错误（${id}）：${err.message}`);
+      core.instancelog.append(logInstanceDir, `[启动器] 游戏进程错误：${err.message}`);
       gameProcs.delete(sessionId);
       send('game:error', { message: err.message, id, pid: proc.pid || 0, running: gameProcs.size });
       if (autoHiddenForGame && gameProcs.size === 0) showMainWindow();
@@ -1655,6 +1873,22 @@ ipcMain.handle('saves:reveal', async (_e, payload) => {
   return true;
 });
 
+async function trashItemRetry(target) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      // Electron 的 shell.trashItem 成功时 resolve(undefined)，失败才抛异常
+      await shell.trashItem(target);
+      return;
+    } catch (e) {
+      lastErr = e;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
+  const detail = String((lastErr && lastErr.message) || '').trim();
+  throw new Error('移入回收站失败——文件可能被占用，请关闭相关程序后重试' + (detail ? '（' + detail + '）' : ''));
+}
+
 ipcMain.handle('saves:trash', async (_e, payload) => {
   const p = String((payload && payload.path) || '');
   const st = fs.statSync(p);
@@ -1669,8 +1903,7 @@ ipcMain.handle('saves:trash', async (_e, payload) => {
     cancelId: 1,
   });
   if (r.response !== 0) return { ok: false };
-  const moved = await shell.trashItem(p);
-  if (!moved) throw new Error('移入回收站失败——文件可能被占用，请关闭相关程序后重试');
+  await trashItemRetry(p);
   log.info(`存档已移入回收站：${path.basename(p)}`);
   return { ok: true };
 });
@@ -2126,6 +2359,35 @@ ipcMain.handle('dialog:pickDirNew', async () => {
   return r.filePaths[0];
 });
 
+ipcMain.handle('cache:info', () => core.content.cacheInfo());
+ipcMain.handle('cache:pickDir', async () => {
+  let defaultPath;
+  try { defaultPath = core.content.cacheInfo().dir; } catch {}
+  const r = await dialog.showOpenDialog(win, { title: '选择下载缓存目录', defaultPath, properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths.length) return null;
+  return r.filePaths[0];
+});
+ipcMain.handle('cache:clear', async () => {
+  const r = await core.content.clearCache();
+  core.storage.invalidate();
+  return r;
+});
+ipcMain.handle('update:cacheInfo', () => core.updater.updateCacheInfo());
+ipcMain.handle('update:cacheClear', async () => {
+  if (bgUpdateAbort) {
+    try { bgUpdateAbort.abort(); } catch {}
+  }
+  bgPreparePromise = null;
+  if (bgUpdate.status === 'downloading' || bgUpdate.status === 'ready') {
+    bgUpdate = { status: 'idle', version: '', percent: 0, message: '', asset: null };
+    send('update:state', updateStatePayload());
+  }
+  const r = await core.updater.clearUpdateCache();
+  core.storage.invalidate();
+  return r;
+});
+ipcMain.handle('storage:overview', (_e, opts = {}) => core.storage.overview({ force: Boolean(opts && opts.force) }));
+
 ipcMain.handle('dialog:pickJava', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: '选择 javaw.exe',
@@ -2178,10 +2440,12 @@ ipcMain.handle('instance:asset:count', async (_e, payload) => {
 
 ipcMain.handle('instance:asset:trash', async (_e, payload) => {
   const p = core.instanceassets.assertTrashable(String((payload && payload.path) || ''));
-  const ok = await shell.trashItem(p);
-  if (!ok) throw new Error('移入回收站失败——文件可能被占用');
+  await trashItemRetry(p);
+  log.info('资源已移入回收站：' + path.basename(p));
   return true;
 });
+
+ipcMain.handle('instance:asset:preview', async (_e, payload) => core.instanceassets.preview(String((payload && payload.path) || '')));
 
 // ---------- 服务器列表（首页） ----------
 ipcMain.handle('servers:list', () => core.servers.list());
@@ -2426,11 +2690,42 @@ ipcMain.handle('domains:installResource', async (_e, payload) => {
 
 // ---------- 游玩历史 / 每实例日志 ----------
 ipcMain.handle('history:list', () => core.history.read());
-ipcMain.handle('log:instance', (_e, payload) => core.instancelog.tail(String((payload && payload.id) || ''), Number((payload && payload.lines) || 500)));
-ipcMain.handle('log:instance:clear', (_e, payload) => core.instancelog.clear(String((payload && payload.id) || '')));
+function instanceLogDirOf(payload) {
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const dir = String((payload && payload.dir) || settingsLib.all().mcDir || settingsLib.ensureGameDir());
+  return core.versions.instanceDir(dir, id);
+}
+ipcMain.handle('log:instance', (_e, payload) => {
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const instanceDir = instanceLogDirOf(payload);
+  return core.instancelog.tail(instanceDir, Number((payload && payload.lines) || 500));
+});
+ipcMain.handle('log:instance:clear', (_e, payload) => core.instancelog.clear(instanceLogDirOf(payload)));
+ipcMain.handle('log:instance:export', async (_e, payload) => {
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const instanceDir = instanceLogDirOf(payload);
+  const src = core.instancelog.fileOf(instanceDir);
+  if (!fs.existsSync(src)) return { ok: false, error: '这个实例还没有日志文件' };
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const safeId = String(id).replace(/[<>:"/\\|?*]/g, '_').slice(0, 60) || 'instance';
+  const save = await dialog.showSaveDialog(win, {
+    title: '导出实例日志',
+    defaultPath: path.join(app.getPath('desktop'), `${safeId}-logs-${stamp}.log`),
+    filters: [{ name: '日志文件', extensions: ['log', 'txt'] }],
+  });
+  if (save.canceled || !save.filePath) return { ok: false, canceled: true };
+  try {
+    fs.copyFileSync(src, save.filePath);
+    log.info(`实例日志已导出：${id} → ${save.filePath}`);
+    return { ok: true, file: save.filePath };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+});
 
 // ---------- 更新日志（公告卡片）----------
 ipcMain.handle('app:release-notes', () => core.releasenotes.latest());
+ipcMain.handle('app:release-notes-all', () => core.releasenotes.all());
 
 // ---------- 关闭确认（渲染层主题化弹窗）
 const mwState = { allowClose: false, promptAt: 0 };
@@ -2549,7 +2844,12 @@ ipcMain.handle('instance:rename', async (_e, payload) => {
   const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
   const oldId = core.safe.assertVersionId(String((payload && payload.oldId) || ''));
   const newId = core.safe.assertVersionId(String((payload && payload.newId) || ''));
+  const oldInstanceDir = core.versions.instanceDir(dir, oldId);
   const result = await core.instances.renameInstance(dir, oldId, newId);
+  try {
+    const newInstanceDir = core.versions.instanceDir(dir, newId);
+    core.instancelog.rename(oldInstanceDir, newInstanceDir);
+  } catch {}
   invalidateInstalledPacksCache();
   return result;
 });
@@ -2761,9 +3061,18 @@ ipcMain.on('authlib:logout', () => {
 
 ipcMain.handle('memory:usage', () => core.memory.usage());
 
-ipcMain.handle('memory:auto', () => core.memory.autoMemoryFromUsage());
+ipcMain.handle('memory:auto', (_e, payload = {}) => {
+  const mods = payload && typeof payload === 'object' ? (Number(payload.mods) || 0) : (Number(payload) || 0);
+  return core.memory.autoMemoryFromUsage(mods);
+});
 
-ipcMain.handle('memory:free', async () => core.memory.freeWorkingSets());
+ipcMain.handle('memory:free', async () => core.memory.freeWorkingSets({
+  timeoutMs: 90000,
+  elevate: app.isPackaged,
+  exePath: process.execPath,
+  tmpDir: app.getPath('userData'),
+  onProgress: (p) => send('memory:optimize-progress', { ...p, source: 'manual' }),
+}));
 
 ipcMain.handle('gpu:status', async () => {
   if (!core.gpu.supported()) return { supported: false, total: 0, high: 0 };
