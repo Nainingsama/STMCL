@@ -438,6 +438,7 @@ body.theme-light .winbtn:hover { background: rgba(20, 30, 50, 0.08); color: #1c2
   -webkit-app-region: no-drag;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
+.topbar-updatebtn[hidden] { display: none; }
 .topbar-updatebtn:hover { background: rgba(22, 104, 220, 0.32); color: #fff; }
 .topbar-updatebtn.ready {
   border-color: rgba(82, 196, 26, 0.5);

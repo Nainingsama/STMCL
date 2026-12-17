@@ -147,7 +147,10 @@ async function main() {
   const zipSize = fs.statSync(zipPath).size;
   const sha256 = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
 
-  // 自更新专用平铺包（含兼容旧版 updater 的 SWUSTMCL.exe 启动名）
+  // 自更新专用平铺包。
+  // 旧版 v1.2.11 及更早测试版的 updater 要求包内存在 SWUSTMCL.exe；
+  // 现代 updater 已兼容 STMCL.exe，默认不再附加第二份 181 MB 主程序副本
+  // （可让 app-*.zip 体积减少约 80 MB）。需要兼容极旧客户端时设置 STMCL_LEGACY_EXE=1。
   const appZipName = `app-${pkg.version}.zip`;
   const appZipPath = path.join(dist, appZipName);
   const appZip = new AdmZip();
@@ -156,7 +159,9 @@ async function main() {
     if (ent.isDirectory()) appZip.addLocalFolder(full, ent.name);
     else appZip.addLocalFile(full, '', ent.name);
   }
-  try { appZip.addLocalFile(path.join(stage, 'STMCL.exe'), '', 'SWUSTMCL.exe'); } catch {}
+  if (process.env.STMCL_LEGACY_EXE === '1') {
+    try { appZip.addLocalFile(path.join(stage, 'STMCL.exe'), '', 'SWUSTMCL.exe'); } catch {}
+  }
   appZip.writeZip(appZipPath);
   const appZipSha = crypto.createHash('sha256').update(fs.readFileSync(appZipPath)).digest('hex');
 

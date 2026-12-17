@@ -60,6 +60,8 @@ npm test           # 单元测试（NBT / 安全边界 / 双源回退 / 启动�
 npm run build:win  # 打 Windows 免安装包 → dist/STMCL-<版本>-win-x64.zip
 ```
 
+> 自更新包 `app-<版本>.zip` 默认不再重复附带兼容极旧测试版的 `SWUSTMCL.exe` 副本（减少约 80 MB）；如需兼容 v1.2.11 及更早版本，使用 `STMCL_LEGACY_EXE=1 npm run build:win`。
+
 ## 目录结构
 
 ```
