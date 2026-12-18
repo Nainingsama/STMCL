@@ -358,16 +358,6 @@
       ),
     );
     rootEl.append(shell);
-    const nextMain = shell.querySelector('.dc-main');
-    if (resetScroll) {
-      if (nextMain) nextMain.scrollTop = 0;
-      if (pageMain) pageMain.scrollTop = 0;
-    } else {
-      // 切换皮肤/披风/皮肤库、角色或刷新衣柜时重建 DOM，保留右侧滚动位置。
-      if (nextMain && prevMainScroll > 0) nextMain.scrollTop = prevMainScroll;
-      // 窄屏下右侧区域不独立滚动，页面滚动由 #main 承担。
-      if (pageMain && prevPageScroll > 0) pageMain.scrollTop = prevPageScroll;
-    }
     if (state.tab === 'wardrobe' && state.wardrobeLoaded) {
       const nextGrid = rootEl.querySelector('.dc-tex-grid');
       if (nextGrid && prevScroll > 0
@@ -379,6 +369,16 @@
         const slot = shell.querySelector('#dcStageSlot');
         if (slot) mountStagePreview(slot);
       }
+    }
+    const nextMain = shell.querySelector('.dc-main');
+    if (resetScroll) {
+      if (nextMain) nextMain.scrollTop = 0;
+      if (pageMain) pageMain.scrollTop = 0;
+    } else {
+      // 等舞台预览内容重新填入后再恢复滚动位置；否则内容变短时会被浏览器截断到较小的 scrollTop。
+      if (nextMain && prevMainScroll > 0) nextMain.scrollTop = prevMainScroll;
+      // 窄屏下右侧区域不独立滚动，页面滚动由 #main 承担。
+      if (pageMain && prevPageScroll > 0) pageMain.scrollTop = prevPageScroll;
     }
   }
 
