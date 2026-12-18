@@ -505,19 +505,48 @@ function collectDownloadTasks(meta, mcDir) {
   return tasks;
 }
 
-async function downloadOne(task, downloadSource, signal) {
+const ALIYUN_MAVEN = 'https://maven.aliyun.com/repository/public/';
+const BMCL_MAVEN = 'https://bmclapi2.bangbang93.com/maven/';
+
+/** 为实例依赖库生成下载地址顺序：国内镜像优先，官方源兜底 */
+function candidateUrls(rawUrl, downloadSource) {
   const urls = [];
   const push = (u) => { if (u && !urls.includes(u)) urls.push(u); };
-  const mirrorsFirst = downloadSource !== 'mojang' && mirror.rewrite(task.url, 'bmcl') !== task.url;
-  if (mirrorsFirst) push(mirror.rewrite(task.url, 'bmcl'));
-  push(task.url);
-  push(mirror.rewrite(task.url, 'bmcl'));
-  if (task.url.includes('https://repo1.maven.org/maven2/')) {
-    push(task.url.replace('https://repo1.maven.org/maven2/', 'https://maven.aliyun.com/repository/public/'));
+  const preferMirror = downloadSource !== 'mojang';
+  const forgeBase = 'https://maven.minecraftforge.net/';
+  if (rawUrl.startsWith(forgeBase)) {
+    const rel = rawUrl.slice(forgeBase.length);
+    const ali = ALIYUN_MAVEN + rel;
+    const bmcl = BMCL_MAVEN + rel;
+    if (preferMirror) {
+      // Forge 仓库的 Scala 依赖实际来自 Maven Central，阿里云镜像最快；
+      // Forge 本体走 BMCLAPI Maven 镜像，官方 maven.minecraftforge.net 在国内常卡住/断流。
+      if (/^org\/scala-lang\//.test(rel)) { push(ali); push(bmcl); }
+      else { push(bmcl); push(ali); }
+    }
+    push(rawUrl);
+    if (!preferMirror) { push(bmcl); push(ali); }
+    return urls;
   }
-  if (task.url.includes('https://repo.maven.apache.org/maven2/')) {
-    push(task.url.replace('https://repo.maven.apache.org/maven2/', 'https://maven.aliyun.com/repository/public/'));
+  for (const base of ['https://repo1.maven.org/maven2/', 'https://repo.maven.apache.org/maven2/']) {
+    if (!rawUrl.startsWith(base)) continue;
+    const rel = rawUrl.slice(base.length);
+    const ali = ALIYUN_MAVEN + rel;
+    const bmcl = BMCL_MAVEN + rel;
+    if (preferMirror) { push(ali); push(bmcl); }
+    push(rawUrl);
+    if (!preferMirror) { push(ali); push(bmcl); }
+    return urls;
   }
+  const mirrored = mirror.rewrite(rawUrl, 'bmcl');
+  if (preferMirror && mirrored !== rawUrl) push(mirrored);
+  push(rawUrl);
+  if (mirrored !== rawUrl) push(mirrored);
+  return urls;
+}
+
+async function downloadOne(task, downloadSource, signal) {
+  const urls = candidateUrls(task.url, downloadSource);
   let lastErr = null;
   for (const url of urls) {
     try {
@@ -645,5 +674,5 @@ module.exports = {
   prepare,
   collectDownloadTasks,
   install,
-  _internal: { parseInstanceCfg, mavenPathOf, libraryKeyOf, classifierAllowed, normalizePrismLibrary },
+  _internal: { parseInstanceCfg, mavenPathOf, libraryKeyOf, classifierAllowed, normalizePrismLibrary, candidateUrls },
 };

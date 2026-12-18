@@ -143,6 +143,16 @@ async function run() {
     assert.ok(pre.ok, '不应把仅有 classifiers 的库当主 jar 检查：' + pre.missing.map((x) => x.name).join(','));
   });
 
+  await test('依赖库下载国内镜像优先', () => {
+    const prismpack = require('../main/core/prismpack');
+    const forgeUrl = 'https://maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-universal.jar';
+    const scalaUrl = 'https://maven.minecraftforge.net/org/scala-lang/scala-library/2.11.1/scala-library-2.11.1.jar';
+    const forgeUrls = prismpack._internal.candidateUrls(forgeUrl, 'bmcl');
+    const scalaUrls = prismpack._internal.candidateUrls(scalaUrl, 'bmcl');
+    assert.equal(forgeUrls[0], 'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-universal.jar');
+    assert.ok(scalaUrls[0].startsWith('https://maven.aliyun.com/repository/public/org/scala-lang/'), 'Scala 走阿里云镜像');
+  });
+
   await test('导入 Prism 实例并生成可通过体检的实例', async () => {
     const info = modpack.inspect(zipPath);
     let vanillaCalled = false;
