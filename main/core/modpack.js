@@ -207,6 +207,9 @@ async function importPack(file, info, hooks = {}) {
     if (!found) throw new Error('无法解析 Prism/MultiMC 实例元数据（mmc-pack.json / patches）');
     const pkg = found.pkg;
     if (!pkg.mcVersion) throw new Error('Prism/MultiMC 实例包缺少 Minecraft 版本信息');
+    const baseDir = path.join(mcDir, 'versions', pkg.mcVersion);
+    const baseMarker = path.join(baseDir, '.swustmcl-prism-base');
+    let baseManaged = fs.existsSync(baseMarker);
     let needBase = false;
     try {
       const existingBase = versionLib.loadVersionJson(mcDir, pkg.mcVersion);
@@ -215,6 +218,14 @@ async function importPack(file, info, hooks = {}) {
       needBase = true;
     }
     if (needBase) {
+      // 首次导入时标记临时原版底座；即使安装中断，下次重试完成导入后也能清理掉它。
+      if (!baseManaged && !fs.existsSync(baseDir)) {
+        try {
+          fs.mkdirSync(baseDir, { recursive: true });
+          fs.writeFileSync(baseMarker, new Date().toISOString(), 'utf8');
+          baseManaged = true;
+        } catch {}
+      }
       report({ stage: 'base', message: `安装原版 ${pkg.mcVersion}`, percent: 2 });
       if (!hooks.installVanilla) throw new Error('缺少原版安装器，无法安装 Prism/MultiMC 实例');
       const r = await hooks.installVanilla(pkg.mcVersion, (p) => report({ ...p, stage: 'base', percent: Math.min(45, Math.round((p.percent || 0) * 0.45)) }));
@@ -240,7 +251,7 @@ async function importPack(file, info, hooks = {}) {
       signal: hooks.signal,
       warnings,
     });
-    if (needBase) {
+    if (baseManaged) {
       try {
         const vroot = path.join(mcDir, 'versions');
         let usedByOthers = false;
@@ -251,7 +262,7 @@ async function importPack(file, info, hooks = {}) {
             if (j.inheritsFrom === pkg.mcVersion) { usedByOthers = true; break; }
           } catch {}
         }
-        if (!usedByOthers) fs.rmSync(path.join(vroot, pkg.mcVersion), { recursive: true, force: true });
+        if (!usedByOthers) fs.rmSync(baseDir, { recursive: true, force: true });
       } catch {}
     }
     try { fs.unlinkSync(importingMarker); } catch {}
