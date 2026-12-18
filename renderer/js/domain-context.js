@@ -67,7 +67,7 @@
   }
 
   function iconSvg(size = 16) {
-    const el = h('span', { style: { display: 'inline-flex', width: size + 'px', height: size + 'px', alignItems: 'center' } });
+    const el = h('span', { style: { display: 'inline-flex', width: size + 'px', height: size + 'px', alignItems: 'center', justifyContent: 'center' } });
     el.innerHTML = '<svg viewBox="0 0 20 20" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M3.5 10h13M10 3.5c2.2 2.2 2.2 10.8 0 13M10 3.5c-2.2 2.2-2.2 10.8 0 13" stroke-width="1.3"/></svg>';
     return el;
   }
@@ -82,16 +82,20 @@
     nameEl.textContent = item ? item.name : '个人域';
     hintEl.textContent = item && !item.personal ? (manifest.description || '站点型域') : '本地环境';
     const card = document.getElementById('domainCard');
-    if (card) card.title = item ? ('当前域：' + item.name + ' · 点击切换') : '切换域';
+    if (card) {
+      const tip = item ? item.name : '个人域';
+      card.dataset.tip = tip;
+      card.setAttribute('aria-label', tip);
+    }
     window.Dom.clear(iconEl);
     if (item && item.icon) iconEl.append(h('img', { src: item.icon, alt: '' }));
-    else iconEl.append(iconSvg(16));
+    else iconEl.append(iconSvg(24));
     document.body.classList.toggle('has-domain', managed());
     const contentBtn = document.getElementById('domainContentBtn');
     if (contentBtn) {
       contentBtn.hidden = !managed();
-      const domainName = item ? item.name : '';
-      contentBtn.title = managed() ? ('域内容 · ' + domainName) : '域内容';
+      contentBtn.dataset.tip = '域内容';
+      contentBtn.setAttribute('aria-label', '域内容');
     }
     if (!managed() && window.app && window.app.current === 'domaincontent') {
       window.app.goto('home');
@@ -291,7 +295,7 @@
       ));
     }
     host.append(
-      h('div.section-title', null, '来自域 · ' + item.name, h('span.hint', null, '域管理员发布的资源')),
+      h('div.section-title', null, item.name, h('span.hint', null, '域管理员发布的资源')),
       list,
     );
   }

@@ -34,12 +34,30 @@
     seg.querySelectorAll('.seg-item').forEach((x, i) => x.classList.toggle('active', (i === 0) === (viewMode === 'grid')));
   }
 
-  const TYPE_LABEL = { mod: '模组', shader: '光影', resourcepack: '材质包', datapack: '数据包' };
+  const TYPE_LABEL = { mod: '模组', shader: '光影', resourcepack: '材质包', datapack: '数据包', modpack: '整合包' };
+  const FORCED_LABEL = { mod: 'Mod', shader: '光影包', resourcepack: '资源包', datapack: '数据包', modpack: '整合包' };
 
-  function render(root) {
+  function render(root, opts) {
     rootEl = root;
     window.Dom.clear(root);
     searchComposing = false;
+    const forcedType = opts && Object.prototype.hasOwnProperty.call(FORCED_LABEL, opts.type) ? opts.type : '';
+    if (forcedType && state.type !== forcedType) {
+      state.type = forcedType;
+      state.query = '';
+      state.hits = [];
+      state.total = 0;
+      state.effectiveGv = '';
+      autoLoaded = false;
+      page = 1;
+      if (forcedType === 'modpack') {
+        filters = { instance: '', instanceDir: '', gameVersion: '', loader: '' };
+      }
+    }
+    // 数据包使用 Modrinth 的 datapack 分类，CurseForge 的 classId 6 是通用 Mod 分类。
+    if (state.type === 'datapack') state.source = 'modrinth';
+    // 个人域未配置 CurseForge Key 时默认走 Modrinth，避免打开页面就报错。
+    if (state.source === 'curseforge' && !window.Store.get('cfReady')) state.source = 'modrinth';
     const activeDomain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
     const domainKey = (activeDomain && activeDomain.id) || 'personal';
     if (lastDomainId !== domainKey) {
@@ -57,7 +75,12 @@
       doSearch();
     }, 350);
     const search = h('input.input', {
-      placeholder: '搜索模组 / 光影 / 材质包…（回车立即搜索）',
+      placeholder: forcedType === 'modpack'
+        ? '搜索 Modrinth / CurseForge 整合包…（回车立即搜索）'
+        : forcedType
+          ? `搜索${FORCED_LABEL[forcedType]}…（回车立即搜索）`
+          : '搜索模组 / 光影 / 材质包 / 数据包…（回车立即搜索）',
+      value: state.query,
       style: { maxWidth: '300px' },
       oncompositionstart: () => { searchComposing = true; },
       oncompositionend: () => {
@@ -82,10 +105,20 @@
       segItem('source', 'modrinth', 'Modrinth'),
       segItem('source', 'curseforge', 'CurseForge'),
     );
-    const typeSeg = h('div.seg', null,
+    const syncSourceSeg = () => {
+      const isDatapack = state.type === 'datapack';
+      if (isDatapack) state.source = 'modrinth';
+      sourceSeg.querySelectorAll('.seg-item').forEach((btn) => {
+        const isCf = (btn.textContent || '').trim() === 'CurseForge';
+        btn.hidden = isDatapack && isCf;
+        btn.classList.toggle('active', (btn.textContent || '').trim().toLowerCase() === state.source);
+      });
+    };
+    const typeSeg = forcedType ? null : h('div.seg', null,
       segItem('type', 'mod', '模组'),
       segItem('type', 'shader', '光影'),
       segItem('type', 'resourcepack', '材质包'),
+      segItem('type', 'datapack', '数据包'),
     );
 
     // 加载器筛选（Forge / NeoForge / Fabric）
@@ -145,14 +178,31 @@
     fillVersions(versionSel);
     if (filters.gameVersion) versionSel.value = filters.gameVersion;
 
+    const isModpackType = state.type === 'modpack';
+    const isDatapackType = state.type === 'datapack';
     const cf = cfDomain();
 
     root.append(
-      h('div.section-title', null, '资源下载',
-        h('span.hint', null, cf
-          ? (cf.configured ? 'Modrinth 全功能 · CurseForge 由当前域提供' : 'Modrinth 全功能 · 当前域未配置 CurseForge')
-          : 'Modrinth 全功能 · CurseForge 需在设置里填写自己的 API Key')),
-      h('div.res-toolbar', null, search, sourceSeg, typeSeg,
+      h('div.section-title', null, forcedType ? (FORCED_LABEL[forcedType] + ' 下载') : '资源下载',
+        h('span.hint', null, isModpackType
+          ? '支持 Modrinth / CurseForge 在线搜索 · 下载后自动创建实例'
+          : isDatapackType
+            ? '数据包由 Modrinth 在线提供 · 下载后安装到实例 datapacks 目录'
+          : cf
+            ? (cf.configured ? 'Modrinth 全功能 · CurseForge 由当前域提供' : 'Modrinth 全功能 · 当前域未配置 CurseForge')
+            : 'Modrinth 全功能 · CurseForge 需在设置里填写自己的 API Key'),
+        ...(forcedType === 'modpack' ? [
+          h('span.spacer'),
+          h('button.btn.btn-sm.pressable', {
+            title: '从本地选择 .mrpack / .zip 整合包导入',
+            onclick: () => {
+              if (window.Pages.packs && window.Pages.packs.pickPackFlow) window.Pages.packs.pickPackFlow();
+              else window.Toast.warn('本地导入模块尚未加载');
+            },
+          }, '导入本地整合包'),
+        ] : []),
+      ),
+      h('div.res-toolbar', null, search, sourceSeg, ...(typeSeg ? [typeSeg] : []),
         h('span.spacer'),
         h('div.seg', null,
           h('button.seg-item' + (viewMode === 'grid' ? '.active' : ''), { title: '网格视图', onclick: (e) => { viewMode = 'grid'; localStorage.setItem('swustmcl.resView.v2', viewMode); syncViewSeg(e.currentTarget.parentElement); drawHits(); } }, iconSvg('grid', 15)),
@@ -160,15 +210,15 @@
         ),
       ),
       h('div.res-ver-group', null,
-        h('span.field-hint', { style: { whiteSpace: 'nowrap' } }, '版本选择'),
+        h('span.field-hint', { style: { whiteSpace: 'nowrap' } }, isModpackType ? '游戏版本' : '版本选择'),
         versionSel,
-        loaderSeg,
+        ...(isModpackType || isDatapackType ? [] : [loaderSeg]),
       ),
-      h('div.res-instance-row', null,
+      ...(isModpackType ? [] : [h('div.res-instance-row', null,
         h('span.field-hint', { style: { whiteSpace: 'nowrap' } }, '实例选择'),
         instanceSel,
         h('span.spacer'),
-      ),
+      )]),
       h('div.faint.mb-8#resFilterHint'),
       h('div.res-grid#resGrid', null, h('div.empty', { style: { gridColumn: '1/-1' } }, h('div.empty-icon', null, '🔍'), '输入关键词开始搜索')),
     );
@@ -177,13 +227,16 @@
       return h(`button.seg-item.${state[kind] === value ? 'active' : ''}`, {
         onclick: (e) => {
           state[kind] = value;
+          if (kind === 'type' && value === 'datapack') state.source = 'modrinth';
           const seg = e.currentTarget.parentElement;
           seg.querySelectorAll('.seg-item').forEach((x) => x.classList.toggle('active', x === e.currentTarget));
+          if (kind === 'type') syncSourceSeg();
           doSearch();
         },
       }, label);
     }
 
+    syncSourceSeg();
     updateFilters();
     syncLoaderSeg();
     if (state.hits.length) drawHits();
@@ -230,14 +283,19 @@
     filters.instance = inst ? inst.value : '';
     filters.instanceDir = filters.instance && opt ? (opt.dataset.dir || '') : '';
     if (filters.instance && opt) {
-      // 实例模式：版本 + 加载器都取自实例
+      // 实例模式：版本取自实例；整合包/数据包不受加载器筛选影响
       filters.gameVersion = opt.dataset.mc || '';
-      const ldr = opt.dataset.loader || '';
-      filters.loader = ldr === '原版' ? '' : String(ldr).toLowerCase();
+      if (state.type !== 'mod') {
+        filters.loader = '';
+      } else {
+        const ldr = opt.dataset.loader || '';
+        filters.loader = ldr === '原版' ? '' : String(ldr).toLowerCase();
+      }
     } else {
       // 自定义模式：版本来自下拉，加载器仍可自由选择
       const ver = rootEl.querySelector('#resVersion');
       filters.gameVersion = ver ? ver.value : '';
+      if (state.type !== 'mod') filters.loader = '';
     }
     updateHint();
   }
@@ -245,6 +303,16 @@
   function updateHint() {
     const hint = rootEl.querySelector('#resFilterHint');
     if (!hint) return;
+    if (state.type === 'modpack') {
+      const only = filters.gameVersion ? ` · 游戏版本 ${filters.gameVersion}` : ' · 全部游戏版本';
+      hint.textContent = `在线搜索 Modrinth / CurseForge 整合包${only}（下载后自动创建新实例）`;
+      return;
+    }
+    if (state.type === 'datapack') {
+      const only = filters.gameVersion ? `游戏版本 ${filters.gameVersion}` : '全部游戏版本';
+      hint.textContent = `按 ${only} 筛选 Modrinth 数据包（安装时再选择目标实例）`;
+      return;
+    }
     const LBL = { forge: 'Forge', neoforge: 'NeoForge', fabric: 'Fabric', quilt: 'Quilt' };
     const ldr = filters.loader && filters.loader !== '原版' ? ' · ' + (LBL[filters.loader] || filters.loader) : '';
     if (filters.instance) {
@@ -279,8 +347,8 @@
 
   /**
    * 搜索（分页制）。
-   * - Modrinth 恒查；CurseForge 已配 Key 时并行聚合（CF 中文内容多，中文搜索主要靠它）
-   * - 空关键词不带版本过滤；有关键词且该版本 0 适配时自动去版本过滤重试
+   * - Modrinth 恒查；CurseForge 已配 Key 时使用对应来源
+   * - 选择游戏版本时严格按版本筛选，不自动改写为其他版本的热门内容
    */
   async function doSearch(pageNum = 1) {
     updateHint();
@@ -295,7 +363,6 @@
     try {
       const offset = (page - 1) * PAGE_SIZE;
       const gv = state.effectiveGv !== undefined && page > 1 ? state.effectiveGv : filters.gameVersion;
-      let degraded = false;
 
       const jobs = [];
       // 中文关键词：先经 MC百科 译名桥接换成英文名再搜
@@ -360,31 +427,17 @@
         total += cf.total || 0;
       }
 
-      // 有关键词 + 版本过滤但 0 结果：去掉版本和关键词，回退为「全部版本热门内容」
-      // （提示文案承诺的就是热门内容；若仍带着关键词，单字/生僻词会导致兜底也空）
-      // 有关键词 + 版本过滤但 0 结果：去掉版本和关键词，回退为「全部版本热门内容」
-      if (!hits.length && state.query && filters.gameVersion) {
-        const retry = state.source === 'curseforge'
-          ? req('curseforge', '', offset, '')
-          : req('modrinth', '', offset, '');
-        const r2 = await Promise.all([retry]).then((x) => x[0]).catch(() => ({ hits: [], total: 0 }));
-        hits = (r2.hits || []).map((x) => ({ ...x, __src: state.source === 'curseforge' ? 'curseforge' : 'modrinth' }));
-        total = r2.total || 0;
-        degraded = true;
-      }
-
       if (mySeq !== searchSeq) return;
       state.hits = hits;
       state.total = total;
-      state.effectiveGv = degraded ? '' : (filters.gameVersion || '');
+      state.effectiveGv = filters.gameVersion || '';
       if (showingCache) {
         if (aliasNote && hint2El) hint2El.innerHTML = '✓ ' + aliasNote;
         else updateHint();
       }
       drawHits();
       const hint2 = rootEl.querySelector('#resFilterHint');
-      if (hint2 && degraded) hint2.innerHTML = '⚠ 当前版本暂无适配结果，已显示全部版本的热门内容';
-      if (hint2 && !state.query && !window.Store.get('cfReady')) {
+      if (hint2 && !state.query && !window.Store.get('cfReady') && state.source === 'curseforge') {
         const cfCtx = cfDomain();
         hint2.innerHTML = cfCtx
           ? '提示：当前域尚未配置 CurseForge API Key，请联系域管理员'
@@ -823,9 +876,10 @@
       const type = String(v.versionType || 'release').toLowerCase();
       const beta = type === 'beta' || type === 'alpha';
       const deps = (v.dependencies || []).filter((d) => d.type === 'required');
+      const isModpack = state.type === 'modpack';
       const dateMs = Date.parse(v.date || '');
       const metaText = [
-        loaderText(v),
+        isModpack ? '整合包' : loaderText(v),
         (v.gameVersions || []).filter((g) => /^\d/.test(String(g))).slice(0, 3).join(', '),
         file.filename,
         Number.isFinite(dateMs) ? '更新于 ' + fmtRelative(dateMs) : '',
@@ -842,6 +896,38 @@
           onclick: async (e) => {
             const btn = e.currentTarget;
             btn.disabled = true;
+            const isModpack = state.type === 'modpack';
+            if (isModpack) {
+              btn.textContent = '下载中…';
+              try {
+                const dl = await window.smcl.contentInstall({
+                  source, projectId: hit.id, versionId: v.id, type: 'modpack',
+                });
+                if (!dl || !dl.file) throw new Error('整合包下载失败');
+                btn.textContent = '正在导入…';
+                window.Toast.info('整合包已下载，正在创建实例…');
+                const r = await window.smcl.installPack(dl.file);
+                window.Toast.success(`整合包已安装：${r.id}${r.warnings && r.warnings.length ? `（${r.warnings.length} 个警告）` : ''}`);
+                if (r.warnings && r.warnings.length) {
+                  window.Modal.open({
+                    title: '整合包导入完成，但有部分文件失败',
+                    body: (el) => el.append(h('div.col', { style: { gap: '6px' } },
+                      ...r.warnings.slice(0, 30).map((w) => h('div.faint', { style: { wordBreak: 'break-all' } }, `• ${w}`)))),
+                  });
+                }
+                if (r.dependencies && !r.dependencies.ok) {
+                  window.Toast.warn(`有 ${r.dependencies.missing} 个依赖文件缺失，可在「版本管理」里体检修复`);
+                }
+                modal.close(true);
+                window.app.refreshInstalled();
+                window.app.goto('versions');
+              } catch (err) {
+                window.Toast.error(err.message.replace(/^Error: /, ''));
+                btn.disabled = false;
+                btn.textContent = '安装';
+              }
+              return;
+            }
             btn.textContent = '选择位置…';
             try {
               const pick = await pickInstance(v, filters.instance
@@ -933,7 +1019,7 @@
       const cur = window.Store.get('homeVersionId') || '';
       const list = window.Store.get('installed') || [];
       if (cur && list.some((v) => v.id === cur) && rootEl) {
-        const sel = rootEl.querySelector('.res-toolbar select');
+        const sel = rootEl.querySelector('#resInstance');
         if (sel) sel.value = cur;
       }
       updateFilters();

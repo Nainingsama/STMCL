@@ -32,51 +32,56 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
   const { h } = window.Dom;
   let rootEl = null;
   let manifestData = null;
-  let type = 'release';
   let query = '';
-  let shown = 0; // 分批渲染数量
-  const PAGE = 300;
   let manifestLoading = false;
-
-  const installState = {}; // id -> {bar, meta}
+  let latestHost = null;
+  let sectionsHost = null;
+  let sourceHint = null;
+  const PAGE = 50;
+  const expanded = { release: false, snapshot: false, old: false, fools: false };
+  const shownCount = { release: PAGE, snapshot: PAGE, old: PAGE, fools: PAGE };
+  const installState = {};
 
   function render(root) {
     rootEl = root;
     window.Dom.clear(root);
-
+    latestHost = null;
+    sectionsHost = null;
+    sourceHint = null;
     const search = h('input.input', {
       placeholder: '搜索版本号，如 1.21.2',
-      style: { maxWidth: '240px' },
-      oninput: window.Dom.debounce((e) => { query = e.target.value.trim().toLowerCase(); shown = 0; drawRows(); }, 180),
+      value: query,
+      style: { maxWidth: '260px' },
+      oninput: window.Dom.debounce((e) => {
+        query = e.target.value.trim().toLowerCase();
+        drawSections();
+      }, 180),
     });
-    const seg = h('div.seg', null,
-      segItem('release', '正式版'),
-      segItem('snapshot', '快照'),
-      segItem('fools', '愚人节'),
-      segItem('old', '旧版'),
-      segItem('all', '全部'),
-    );
-    function segItem(t, label) {
-      return h(`button.seg-item${t === type ? '.active' : ''}`, {
-        onclick: (e) => {
-          type = t;
-          shown = 0;
-          seg.querySelectorAll('.seg-item').forEach((x) => x.classList.toggle('active', x === e.currentTarget));
-          drawRows();
-        },
-      }, label);
-    }
-
+    sourceHint = h('span.hint', null, manifestData
+      ? `清单来源：${manifestData.source === 'race' ? '双源竞速' : manifestData.source}`
+      : '加载中…');
+    latestHost = h('div.dl-latest-host');
+    sectionsHost = h('div.dl-sections');
     root.append(
-      h('div.section-title', null, '官方版本',
+      h('div.section-title', null, '原版游戏',
         h('span.spacer'),
         h('button.btn.btn-primary.btn-sm.pressable', { onclick: () => window.Pages.download.openCreateWizard() }, '➕ 创建实例'),
-        h('span.hint', null, manifestData ? `清单来源：${manifestData.source === 'race' ? '双源竞速' : manifestData.source}` : '加载中…')),
-      h('div.dl-tabs', null, search, seg),
-      h('div.dl-list#dlList', null, h('div.skeleton', { style: { height: '48px' } })),
+        sourceHint,
+      ),
+      h('div.dl-tabs', null, search,
+        h('span.faint', { style: { fontSize: '12px' } }, '点击分类展开对应版本列表'),
+      ),
+      latestHost,
+      sectionsHost,
     );
-
-    loadManifest();
+    if (manifestData) {
+      drawLatest();
+      drawSections();
+    } else {
+      latestHost.append(h('div.skeleton', { style: { height: '92px', borderRadius: '14px' } }));
+      sectionsHost.append(h('div.skeleton', { style: { height: '170px', borderRadius: '14px' } }));
+      loadManifest();
+    }
   }
 
   async function loadManifest(force) {
@@ -84,54 +89,115 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
     manifestLoading = true;
     try {
       manifestData = await window.smcl.manifest({ force: Boolean(force), type: 'all' });
-      drawRows();
-      const hint = rootEl.querySelector('.section-title .hint');
-      if (hint) hint.textContent = `清单来源：${manifestData.source === 'race' ? '双源竞速' : manifestData.source}`;
+      if (sourceHint) sourceHint.textContent = `清单来源：${manifestData.source === 'race' ? '双源竞速' : manifestData.source}`;
+      drawLatest();
+      drawSections();
     } catch (e) {
-      const list = rootEl.querySelector('#dlList');
-      window.Dom.clear(list).append(
-        h('div.empty', null, h('div.empty-icon', null, '📡'), h('div', null, `清单获取失败：${e.message}`)),
-        h('button.btn.btn-sm', { style: { margin: '0 auto' }, onclick: () => loadManifest(true) }, '重试'),
-      );
+      if (latestHost) {
+        window.Dom.clear(latestHost).append(
+          h('div.card.dl-error', null,
+            h('div.grow', null,
+              h('div', null, '版本清单获取失败'),
+              h('div.faint', { style: { marginTop: '4px' } }, e.message || String(e)),
+            ),
+            h('button.btn.btn-sm.pressable', { onclick: () => loadManifest(true) }, '重试'),
+          ),
+        );
+      }
+      if (sectionsHost) window.Dom.clear(sectionsHost);
     } finally {
       manifestLoading = false;
     }
   }
 
-  function drawRows() {
-    const list = rootEl.querySelector('#dlList');
-    if (!list || !manifestData) return;
-    window.Dom.clear(list);
-    let rows = manifestData.versions || [];
-    if (type === 'old') rows = rows.filter((v) => v.type === 'old_beta' || v.type === 'old_alpha');
-    else if (type === 'fools') rows = rows.filter(mcIsFool);
-    else if (type === 'snapshot') rows = rows.filter((v) => v.type === 'snapshot' && !mcIsFool(v));
-    else if (type !== 'all') rows = rows.filter((v) => v.type === type);
-    if (query) rows = rows.filter((v) => v.id.toLowerCase().includes(query));
-    // 分批渲染，保证老版本（含早期愚人节快照）不会被截断
-    if (!shown) shown = PAGE;
-    const total = rows.length;
-    const pageRows = rows.slice(0, shown);
+  function sortVersions(list) {
+    return list.slice().sort((a, b) => (Date.parse(b.releaseTime) || 0) - (Date.parse(a.releaseTime) || 0));
+  }
 
-    const installed = window.Store.get('installed') || [];
-    const installedIds = new Set(installed.map((v) => v.id));
+  function drawLatest() {
+    if (!latestHost || !manifestData) return;
+    window.Dom.clear(latestHost);
+    const releases = sortVersions((manifestData.versions || []).filter((v) => v.type === 'release' && !mcIsFool(v)));
+    const v = releases[0];
+    if (!v) return;
+    const installed = (window.Store.get('installed') || []).some((x) => x.id === v.id);
+    const installNow = (e) => {
+      if (e) e.stopPropagation();
+      window.Pages.download.openCreateWizard({ mc: v.id, mcEntry: v, startStep: 2 });
+    };
+    latestHost.append(
+      h('div.card.hoverable.dl-latest', {
+        title: '安装或创建 ' + mcVersionName(v),
+        onclick: installNow,
+      },
+        h('div.dl-latest-icon', { innerHTML: window.LoaderIcon.svg('vanilla', 44) }),
+        h('div.grow', { style: { minWidth: 0 } },
+          h('div.dl-latest-kicker', null, '最新版本'),
+          h('div.dl-latest-name.ellipsis', { title: mcVersionName(v) }, mcVersionName(v)),
+          h('div.dl-latest-sub', null, '最新正式版' + (v.releaseTime ? ' · ' + String(v.releaseTime).slice(0, 10) : '')),
+        ),
+        installed ? h('span.badge.badge-green', null, '✓ 已安装') : null,
+        h('button.btn.btn-primary.btn-sm.pressable', { onclick: installNow }, '安装'),
+      ),
+    );
+  }
 
-    if (!rows.length) {
-      list.append(h('div.empty', null, h('div.empty-icon', null, '🔍'), '没有匹配的版本'));
-      return;
+  function drawSections() {
+    if (!sectionsHost || !manifestData) return;
+    window.Dom.clear(sectionsHost);
+    const all = manifestData.versions || [];
+    const groups = [
+      { key: 'release', title: '正式版', desc: '稳定发布的正式版本', items: sortVersions(all.filter((v) => v.type === 'release' && !mcIsFool(v))) },
+      { key: 'snapshot', title: '预览版', desc: '快照与测试版本', items: sortVersions(all.filter((v) => v.type === 'snapshot' && !mcIsFool(v))) },
+      { key: 'old', title: '远古版', desc: 'Beta / Alpha 历史版本', items: sortVersions(all.filter((v) => v.type === 'old_beta' || v.type === 'old_alpha')) },
+      { key: 'fools', title: '愚人节版', desc: '愚人节特别版本', items: sortVersions(all.filter((v) => mcIsFool(v))) },
+    ];
+    if (query) {
+      for (const g of groups) g.items = g.items.filter((v) => String(v.id || '').toLowerCase().includes(query));
+      if (!groups.some((g) => g.items.length)) {
+        sectionsHost.append(h('div.empty', null, h('div.empty-icon', null, '🔍'), '没有匹配的版本'));
+        return;
+      }
     }
-    for (const v of pageRows) {
-      list.append(rowOf(v, installedIds.has(v.id)));
-    }
-    if (total > pageRows.length) {
-      list.append(h('div', { style: { display: 'flex', justifyContent: 'center', padding: '12px 0 4px' } },
-        h('button.btn.btn-sm.pressable', {
-          onclick: () => { shown += PAGE; drawRows(); },
-        }, '加载更多（已显示 ' + pageRows.length + ' / ' + total + '）'),
-      ));
-    } else if (total > PAGE) {
-      list.append(h('div.faint', { style: { textAlign: 'center', padding: '10px 0', fontSize: '12px' } },
-        '共 ' + total + ' 个版本'));
+    const installedIds = new Set((window.Store.get('installed') || []).map((v) => v.id));
+    for (const g of groups) {
+      if (query && !g.items.length) continue;
+      const count = g.items.length;
+      const open = query ? true : Boolean(expanded[g.key]);
+      const head = h('button.dl-section-head', {
+        type: 'button',
+        'aria-expanded': open ? 'true' : 'false',
+        onclick: () => {
+          if (query) return;
+          expanded[g.key] = !expanded[g.key];
+          drawSections();
+        },
+      },
+        h('span.dl-section-arrow' + (open ? '.open' : ''), null, '›'),
+        h('span.dl-section-title', null, g.title),
+        h('span.dl-section-desc', null, g.desc),
+        h('span.badge', null, String(count)),
+      );
+      const section = h('div.dl-section' + (open ? '.open' : ''), null, head);
+      if (open) {
+        const body = h('div.dl-section-body.dl-list');
+        if (!count) {
+          body.append(h('div.empty.dl-section-empty', null, '此分类暂无版本'));
+        } else {
+          const shown = shownCount[g.key] || PAGE;
+          const slice = g.items.slice(0, shown);
+          for (const v of slice) body.append(rowOf(v, installedIds.has(v.id)));
+          if (g.items.length > slice.length) {
+            body.append(h('div.dl-more-wrap', null,
+              h('button.btn.btn-ghost.btn-sm.pressable', {
+                onclick: () => { shownCount[g.key] = shown + PAGE; drawSections(); },
+              }, `加载更多（已显示 ${slice.length} / ${g.items.length}）`),
+            ));
+          }
+        }
+        section.append(body);
+      }
+      sectionsHost.append(section);
     }
   }
 
@@ -142,11 +208,13 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
       h('div.progress-meta', null, h('span.msg', null, ''), h('span.pct.tnum', null, '')),
     );
     const badge = mcBadgeClass(v);
-    // 无论是否已安装，点「安装」都进入创建向导（可选加载器；已存在的文件增量跳过）
     const action = h('button.btn.btn-sm.pressable', {
       title: installed ? '重新安装（可选择加载器，已存在的文件会跳过）' : '',
-      onclick: () => window.Pages.download.openCreateWizard({ mc: v.id, mcEntry: v, startStep: 2 }),
-    }, '安装');
+      onclick: (e) => {
+        e.stopPropagation();
+        window.Pages.download.openCreateWizard({ mc: v.id, mcEntry: v, startStep: 2 });
+      },
+    }, installed ? '重装' : '安装');
 
     const desc = mcFoolDesc(v);
     const nameEl = desc
@@ -159,7 +227,7 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
       h('span.badge.' + badge, null, mcTypeLabel(v)),
       nameEl,
       installed ? h('span.badge.badge-green', null, '✓ 已安装') : null,
-      h('span.dl-time.grow', null, (v.releaseTime || '').slice(0, 10)),
+      h('span.dl-time.grow', null, String(v.releaseTime || '').slice(0, 10)),
       prog,
       action,
     );
@@ -167,127 +235,13 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
     return row;
   }
 
-  async function installFlow(v, action) {
-    action.disabled = true;
-    action.textContent = '安装中…';
-    const st = installState[v.id];
-    if (st) st.row.classList.add('installing');
-    try {
-      const r = await window.smcl.install(v.id, v.url);
-      if (!r.ok) window.Tasks && window.Tasks.fail('安装 ' + v.id, r.error);
-      if (r.ok) {
-        window.Toast.success(`${v.id} 安装完成（${r.files} 个文件${r.skipped ? `，复用 ${r.skipped}` : ''}，${(r.bytes / 1048576).toFixed(1)} MB）`);
-        window.__sizesAt = 0; // 解除体积扫描节流，让新实例的占用尽快显示
-        window.app.refreshInstalled();
-      } else {
-        window.Toast.error(r.error || '安装失败');
-        action.disabled = false;
-        action.textContent = '修复';
-      }
-    } catch (e) {
-      const msg = e.message.replace(/^Error: /, '');
-      if (/取消/.test(msg)) window.Toast.info('已取消安装');
-      else window.Toast.error(msg);
-      action.disabled = false;
-      action.textContent = '重试';
-    } finally {
-      if (st) st.row.classList.remove('installing');
-    }
-  }
-
-  async function repairFlow(v) {
-    window.Toast.info(`开始体检 ${v.id}…`);
-    try {
-      const inst = (window.Store.get('installed') || []).find((x) => x.id === v.id);
-      const r = await window.smcl.repair(v.id, inst ? inst.dir : undefined);
-      if (r.ok) window.Toast.success(r.fixed ? `修复完成：补齐 ${r.fixed} 个文件` : '依赖完整，无需修复');
-      else window.Toast.error(`仍有 ${r.remaining.length} 个未补齐，可切换下载源重试`);
-    } catch (e) {
-      window.Toast.error(e.message.replace(/^Error: /, ''));
-    }
-  }
-
-  // ------------------------------------------------------------ 加载器卡
-  function buildLoaderCard(key, name, desc, color) {
-    const grid = rootEl.querySelector('#loaderGrid');
-    if (!grid) return;
-
-    const mcInput = h('select.select', null, h('option', { value: '' }, '加载中…'));
-    const lvSelect = h('select.select', null, h('option', { value: '' }, '先选游戏版本'));
-    const instBtn = h('button.btn.btn-primary.btn-sm.pressable.block', { disabled: true }, '安装');
-    const bar = h('div.progress-bar', { style: { width: '0%' } });
-    const prog = h('div', { style: { display: 'none', flexDirection: 'column', gap: '6px', marginTop: '10px' } },
-      h('div.progress', null, bar),
-      h('div.progress-meta', null, h('span.msg', null, ''), h('span.pct.tnum', null, '')),
-    );
-
-    // MC 版本选项：取本地已装 + 清单里最近 30 个正式版
-    const fillMc = () => {
-      window.Dom.clear(mcInput);
-      const local = (window.Store.get('installed') || []).map((v) => v.mcVersion).filter(Boolean);
-      const remote = ((manifestData && manifestData.versions) || []).filter((v) => v.type === 'release').slice(0, 30).map((v) => v.id);
-      const all = [...new Set([...local, ...remote])].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-      for (const v of all.slice(0, 40)) mcInput.append(h('option', { value: v }, v));
-      if (!all.length) mcInput.append(h('option', { value: '' }, '暂无可用版本'));
-    };
-    fillMc();
-
-    mcInput.addEventListener('change', async () => {
-      const mc = mcInput.value;
-      window.Dom.clear(lvSelect).append(h('option', { value: '' }, '加载中…'));
-      instBtn.disabled = true;
-      if (!mc) return;
-      try {
-        const list = await window.smcl.listLoaders(key, mc);
-        window.Dom.clear(lvSelect);
-        for (const l of list.slice(0, 25)) {
-          lvSelect.append(h('option', { value: l.version }, `${l.version}${l.stable ? '' : '（测试）'}`));
-        }
-        if (!list.length) lvSelect.append(h('option', { value: '' }, '该版本暂无'));
-        else instBtn.disabled = false;
-      } catch (e) {
-        window.Dom.clear(lvSelect).append(h('option', { value: '' }, '获取失败'));
-      }
-    });
-
-    instBtn.addEventListener('click', async () => {
-      const mc = mcInput.value;
-      const lv = lvSelect.value;
-      if (!mc || !lv) return;
-      instBtn.disabled = true;
-      prog.style.display = 'flex';
-      try {
-        const r = await window.smcl.installLoader(key, mc, lv, '');
-        window.Toast.success(`${name} ${lv} 安装完成 → ${r.id || mc}`);
-        window.__sizesAt = 0;
-        window.app.refreshInstalled();
-      } catch (e) {
-        window.Toast.error(e.message.replace(/^Error: /, ''));
-      } finally {
-        instBtn.disabled = false;
-        setTimeout(() => { prog.style.display = 'none'; bar.style.width = '0%'; }, 1500);
-      }
-    });
-
-    grid.append(h('div.card.hoverable', { style: { padding: '16px' } },
-      h('div.row', null,
-        h('div.ver-icon.ver-icon-img', { innerHTML: window.LoaderIcon.svg(key, 30) }),
-        h('div.grow', null,
-          h('div.ver-title', null, name),
-          h('div.ver-sub', null, desc),
-        ),
-      ),
-      h('div.row.mt-12', null, h('div.field.grow', null, h('span.field-label', null, '游戏版本'), mcInput)),
-      h('div.row.mt-8', null, h('div.field.grow', null, h('span.field-label', null, '加载器版本'), lvSelect)),
-      h('div.mt-12', null, instBtn),
-      prog,
-    ));
-  }
-
   window.Pages = window.Pages || {};
   window.Pages.download = {
     render,
-    onShow() { if (!manifestData) loadManifest(); window.app.refreshInstalled(); },
+    onShow() {
+      if (!manifestData) loadManifest();
+      window.app.refreshInstalled();
+    },
     /** 安装进度事件（主进程推送） */
     onProgress(p) {
       const st = installState[p.id];
@@ -300,7 +254,6 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
     },
   };
 })();
-
 
 // ============================================================ 创建实例向导
 (function () {

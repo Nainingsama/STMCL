@@ -10,7 +10,7 @@
     {
       target: '.nav-item[data-view="home"]',
       title: '启动页',
-      desc: '在这里选择账户与游戏实例，一键启动 Minecraft；还能查看服务器状态、公告、日历与时钟。',
+      desc: '在这里选择账户与游戏实例，一键启动 Minecraft；还能查看最近项目、日历与时钟。',
     },
     {
       target: '.nav-item[data-view="account"]',
@@ -23,29 +23,9 @@
       desc: '在此处添加并选择您的 Minecraft 游戏实例，下载和管理各类游戏资源。',
     },
     {
-      target: '.nav-item[data-view="servers"]',
-      title: '服务器',
-      desc: '查看校服与自定义服务器的状态和在线人数，绑定实例后可直接一键进服。',
-    },
-    {
       target: '.nav-item[data-view="download"]',
-      title: '下载游戏',
-      desc: '安装新的 Minecraft 版本与加载器，自动补全依赖并支持断点续传。',
-    },
-    {
-      target: '.nav-item[data-view="content"]',
-      title: '资源库',
-      desc: '搜索并安装 Mod、整合包、光影与材质包，支持一键补全前置。',
-    },
-    {
-      target: '.nav-item[data-view="packs"]',
-      title: '整合包',
-      desc: '导入、导出与安装整合包，预览包内内容并自动校验依赖。',
-    },
-    {
-      target: '.nav-item[data-view="downloads"]',
-      title: '记录',
-      desc: '查看正在进行的下载任务，以及历史下载和安装记录。',
+      title: '下载',
+      desc: '下载原版游戏、加载器，以及 Mod、整合包、数据包、资源包与光影包。',
     },
     {
       target: '.nav-item[data-view="settings"]',
@@ -68,7 +48,7 @@
     {
       target: '#domainContentBtn',
       title: '域内容',
-      desc: '切换到域后新增的入口：查看当前域的活动与公告、报名参与活动，还能打开玩家衣柜更换皮肤与披风。',
+      desc: '切换到域后新增的入口：查看当前域的服务器、社团活动与公告、报名参与活动，还能打开玩家衣柜更换皮肤与披风。',
     },
   ];
 

@@ -35,15 +35,22 @@
   let thumbShared = null;
   let thumbQueue = Promise.resolve();
 
+  function normalizeTab(tab) {
+    return tab === 'wardrobe' || tab === 'servers' ? tab : 'activities';
+  }
+
   function freshState(tab) {
-    let savedTab = tab || 'activities';
+    let savedTab = tab || '';
+    if (!savedTab) {
+      try { savedTab = localStorage.getItem(STORAGE_TAB_KEY) || 'activities'; } catch { savedTab = 'activities'; }
+    }
     let savedView = 'grid';
     try {
       savedView = localStorage.getItem(STORAGE_VIEW_KEY) === 'list' ? 'list' : 'grid';
     } catch {}
     return {
       domainId: '',
-      tab: savedTab === 'wardrobe' ? 'wardrobe' : 'activities',
+      tab: normalizeTab(savedTab),
       filter: 'all',
       query: '',
       activityView: savedView,
@@ -75,6 +82,7 @@
     shirt: '<path d="M7 3.5l-3.4 2 1.8 3 1.8-1v8h5.6v-8l1.8 1 1.8-3-3.4-2a2.6 2.6 0 01-6 0z"/>',
     user: '<circle cx="10" cy="6.8" r="3.1"/><path d="M3.8 16.6c.9-3.2 3.4-4.8 6.2-4.8s5.3 1.6 6.2 4.8"/>',
     calendar: '<rect x="3.2" y="4.6" width="13.6" height="12" rx="1.6"/><path d="M3.2 8.2h13.6M6.6 3.2v2.6M13.4 3.2v2.6"/>',
+    server: '<rect x="3" y="4" width="14" height="5" rx="1.4"/><rect x="3" y="11" width="14" height="5" rx="1.4"/><path d="M6 6.5h.1M6 13.5h.1"/>',
     pin: '<path d="M10 17s5-4.3 5-8.2a5 5 0 10-10 0C5 12.7 10 17 10 17z"/><circle cx="10" cy="8.7" r="1.7"/>',
     users: '<circle cx="7.6" cy="7.4" r="2.4"/><path d="M3.3 16c.5-2.7 2.2-4 4.3-4s3.8 1.3 4.3 4"/><path d="M12.6 5.4a2.2 2.2 0 010 4.3M13.4 12.4c1.8.3 3.1 1.4 3.6 3.6"/>',
     grid: '<rect x="3" y="3" width="5.6" height="5.6" rx="1"/><rect x="11.4" y="3" width="5.6" height="5.6" rx="1"/><rect x="3" y="11.4" width="5.6" height="5.6" rx="1"/><rect x="11.4" y="11.4" width="5.6" height="5.6" rx="1"/>',
@@ -349,15 +357,30 @@
     const domainName = domain.name || '当前域';
     const ctx = state.context || fallbackContext(domain);
     const shell = h('div.dc-shell');
+    const activePanel = state.tab === 'wardrobe'
+      ? buildWardrobePanel(domain)
+      : state.tab === 'servers'
+        ? buildServersPanel()
+        : buildActivitiesPanel(domain);
     shell.append(
       buildSidebar(domainName),
       h('div.dc-main',
         buildHero(domainName, ctx),
         h('div.dc-notices', null, buildNotices()),
-        state.tab === 'wardrobe' ? buildWardrobePanel(domain) : buildActivitiesPanel(domain),
+        activePanel,
       ),
     );
     rootEl.append(shell);
+    if (state.tab === 'servers') {
+      const host = rootEl.querySelector('.dc-servers-host');
+      if (host && window.Pages.servers && window.Pages.servers.render) {
+        try {
+          window.Pages.servers.render(host, { embedded: true });
+        } catch (e) {
+          window.Dom.clear(host).append(h('div.empty', null, '服务器面板加载失败：' + errText(e)));
+        }
+      }
+    }
     if (state.tab === 'wardrobe' && state.wardrobeLoaded) {
       const nextGrid = rootEl.querySelector('.dc-tex-grid');
       if (nextGrid && prevScroll > 0
@@ -382,15 +405,21 @@
     }
   }
 
+  function buildServersPanel() {
+    return h('div.dc-servers-panel', null, h('div.dc-servers-host'));
+  }
+
   function buildSidebar(domainName) {
     const item = (id, label, iconName, tab) => h('button.dc-side-btn' + (state.tab === tab ? '.active' : ''), {
       onclick: () => {
         if (state.tab === tab) return;
-        state.tab = tab;
-        try { localStorage.setItem(STORAGE_TAB_KEY, tab); } catch {}
+        state.tab = normalizeTab(tab);
+        try { localStorage.setItem(STORAGE_TAB_KEY, state.tab); } catch {}
         paint({ resetScroll: true });
-        if (tab === 'wardrobe') loadWardrobe();
-        else loadActivities();
+        if (state.tab === 'wardrobe') loadWardrobe();
+        else if (state.tab === 'servers') {
+          if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
+        } else loadActivities();
       },
     }, icon(iconName, 17), h('span', null, label));
     return h('aside.dc-side.card',
@@ -400,6 +429,7 @@
         h('div.dc-side-domain', { title: domainName }, domainName),
       ),
       h('nav.dc-side-nav', null,
+        item('servers', '服务器', 'server', 'servers'),
         item('activities', '社团活动', 'calendar', 'activities'),
         item('wardrobe', '玩家衣柜', 'shirt', 'wardrobe'),
       ),
@@ -427,7 +457,7 @@
       h('div.dc-hero-main',
         h('div.dc-hero-eyebrow', null, icon('spool', 14), h('span', null, 'SWUST DOMAIN · ' + domainName)),
         h('h1.dc-hero-title', null, '域内容'),
-        h('p.dc-hero-sub', null, '查看当前域皮肤站发布的活动、报名参与，或者打开玩家衣柜更换你的皮肤与披风。'),
+        h('p.dc-hero-sub', null, '查看当前域服务器与社团活动、报名参与，或者打开玩家衣柜更换你的皮肤与披风。'),
         h('div.dc-hero-actions',
           h('button.btn.btn-primary.btn-sm', { onclick: () => openSite(ctx.homeUrl, '皮肤站主页') }, icon('home', 15), h('span', null, '皮肤站主页')),
           // 个人信息已绑定（或已选择非本校/已毕业）时不再展示去绑定入口，只保留右上角状态
@@ -1917,8 +1947,8 @@
     if (!rootEl) return;
     if (state.tab === 'activities') {
       if (!state.activityLoading && !state.activityLoaded) loadActivities();
-    } else if (!state.wardrobeLoading && !state.wardrobeLoaded) {
-      loadWardrobe();
+    } else if (state.tab === 'wardrobe') {
+      if (!state.wardrobeLoading && !state.wardrobeLoaded) loadWardrobe();
     }
   }
 
@@ -1952,6 +1982,10 @@
   function onEnter() {
     if (!rootEl) return;
     ensureDomainState();
+    if (state.tab === 'servers') {
+      if (window.Pages.servers && window.Pages.servers.onEnter) window.Pages.servers.onEnter();
+      return;
+    }
     maybeLoad();
     mountViewerIfNeeded();
   }
@@ -1961,8 +1995,23 @@
   }
 
   function onReclick() {
-    if (state.tab === 'activities') loadActivities(true);
+    if (state.tab === 'servers') {
+      if (window.Pages.servers && window.Pages.servers.onReclick) window.Pages.servers.onReclick();
+    } else if (state.tab === 'activities') loadActivities(true);
     else loadWardrobe(true);
+  }
+
+  /** 供路由/外部入口切换内页标签；applyNow 时若页面已渲染则立即重绘当前页 */
+  function setTab(tab, applyNow = false) {
+    if (!['servers', 'activities', 'wardrobe'].includes(tab)) return;
+    state.tab = normalizeTab(tab);
+    try { localStorage.setItem(STORAGE_TAB_KEY, state.tab); } catch {}
+    if (!applyNow || !rootEl || !rootEl.isConnected || !currentDomain()) return;
+    paint();
+    if (state.tab === 'servers') {
+      if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
+    } else if (state.tab === 'wardrobe') loadWardrobe();
+    else loadActivities();
   }
 
   window.Pages = window.Pages || {};
@@ -1972,5 +2021,6 @@
     onEnter,
     onHide,
     onReclick,
+    setTab,
   };
 })();

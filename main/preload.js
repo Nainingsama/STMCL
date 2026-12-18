@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('smcl', {
   onVersionSize: (cb) => on('versions:size', cb),
   deleteVersion: (id, dir) => ipcRenderer.invoke('version:delete', { id, dir }),
   versionCommand: (id, dir) => ipcRenderer.invoke('version:command', { id, dir }),
+  exportCommand: (id, dir) => ipcRenderer.invoke('version:exportCommand', { id, dir }),
 
   // 安装 / 修复
   install: (id, url) => ipcRenderer.invoke('install:start', { id, url }),
@@ -174,6 +175,7 @@ contextBridge.exposeInMainWorld('smcl', {
   instanceLog: (dir, id, lines) => ipcRenderer.invoke('log:instance', { dir, id, lines }),
   instanceLogClear: (dir, id) => ipcRenderer.invoke('log:instance:clear', { dir, id }),
   instanceLogExport: (dir, id) => ipcRenderer.invoke('log:instance:export', { dir, id }),
+  exportCrashLog: (payload) => ipcRenderer.invoke('log:crash:export', payload || {}),
   instanceAssets: (dir, id, kind) => ipcRenderer.invoke('instance:assets', { dir, id, kind }),
   instanceAssetCount: (dir, id, kind) => ipcRenderer.invoke('instance:asset:count', { dir, id, kind }),
   instanceAssetTrash: (path) => ipcRenderer.invoke('instance:asset:trash', { path }),
@@ -184,12 +186,14 @@ contextBridge.exposeInMainWorld('smcl', {
   wallpaperRemove: (name) => ipcRenderer.invoke('wallpaper:remove', name),
   wallpaperClear: (slot) => ipcRenderer.invoke('wallpaper:clear', slot),
   wallpaperPalette: (image) => ipcRenderer.invoke('wallpaper:palette', { image }),
+  wallpaperFramePalette: (payload) => ipcRenderer.invoke('wallpaper:framePalette', payload || {}),
 
   // 显卡
   applyGpuAll: (mode) => ipcRenderer.invoke('gpu:applyAll', { mode }),
   gpuStatus: () => ipcRenderer.invoke('gpu:status'),
   releaseNotes: () => ipcRenderer.invoke('app:release-notes'),
   releaseNotesAll: () => ipcRenderer.invoke('app:release-notes-all'),
+  minecraftNews: () => ipcRenderer.invoke('minecraft:news'),
   cancelTask: (key) => ipcRenderer.invoke('task:cancel', { key }),
   onVersionsChanged: (cb) => on('versions:changed', cb),
 
@@ -208,6 +212,9 @@ contextBridge.exposeInMainWorld('smcl', {
   // 实例级管理
   instanceGetSettings: (dir, id) => ipcRenderer.invoke('instance:settings:get', { dir, id }),
   instanceSaveSettings: (dir, id, patch) => ipcRenderer.invoke('instance:settings:save', { dir, id, patch }),
+  instanceIconPick: (dir, id) => ipcRenderer.invoke('instance:icon:pick', { dir, id }),
+  instanceIconReset: (dir, id) => ipcRenderer.invoke('instance:icon:reset', { dir, id }),
+  instanceFolder: (dir, id, kind, isolated) => ipcRenderer.invoke('instance:folder', { dir, id, kind, isolated }),
   instanceRename: (dir, oldId, newId) => ipcRenderer.invoke('instance:rename', { dir, oldId, newId }),
   modsList: (dir, id) => ipcRenderer.invoke('mods:list', { dir, id }),
   modsToggle: (file, enabled) => ipcRenderer.invoke('mods:toggle', { file, enabled }),

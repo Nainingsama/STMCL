@@ -54,7 +54,7 @@ const DEFAULTS = {
   onboardingDone: false, // 首次安装引导是否已完成
   domainOnboardingDone: false, // 首次切换到站点域后的域内容引导是否已完成
   homeMode: 'info', // info = 信息主页 | minimal = 极简主页
-  homeMinimalStyle: 'floating', // 极简主页样式：floating = 右下悬浮 | classic = 经典居中
+  homeMinimalStyle: 'floating', // 极简主页样式：panel = 侧栏面板 | classic = 经典居中 | floating = 右下悬浮
   homeMinimalWallpaper: false, // 极简模式是否显示壁纸（默认关闭）
   downloadCacheDir: '', // 下载缓存目录，留空 = userData/stmcl-cache
   gpuFallback: false, // GPU 进程崩溃后的兼容模式标记

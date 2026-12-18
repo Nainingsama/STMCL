@@ -159,7 +159,9 @@
       body: (el) => {
         el.append(
           h('div.pack-preview-grid', null,
-            h('div.ver-icon', { style: { width: '56px', height: '56px', fontSize: '20px' } }, (info.loader || 'MC').slice(0, 2)),
+            info.icon
+              ? h('img.pack-preview-icon', { src: info.icon, alt: info.name || '整合包图标', draggable: false })
+              : h('div.ver-icon', { style: { width: '56px', height: '56px', fontSize: '20px' } }, (info.loader || 'MC').slice(0, 2)),
             h('div.col', { style: { gap: '6px' } },
               h('div', { style: { fontSize: '17px', fontWeight: '700' } }, info.name),
               info.author ? h('div.faint', null, `作者：${info.author}`) : null,
@@ -203,7 +205,7 @@
     const bar = document.getElementById('packBar');
     const msg = document.getElementById('packMsg');
     const pct = document.getElementById('packPct');
-    const wrap = bar.closest('div[style*="display: none"], div[style*="display:none"]');
+    const wrap = bar ? bar.closest('div[style*="display: none"], div[style*="display:none"]') : null;
     if (wrap) wrap.style.display = 'flex';
     if (window.Tasks) window.Tasks.begin('导入整合包 ' + (customName || inspecting.info.name), '本地');
     if (window.AppBusy) window.AppBusy.start('pack-import');
@@ -229,7 +231,7 @@
     } finally {
       if (window.AppBusy) window.AppBusy.end('pack-import');
       inspecting = null;
-      setTimeout(() => { if (wrap) wrap.style.display = 'none'; bar.style.width = '0%'; }, 1800);
+      setTimeout(() => { if (wrap) wrap.style.display = 'none'; if (bar) bar.style.width = '0%'; }, 1800);
     }
   }
 
@@ -283,6 +285,128 @@
     });
   }
 
+  function planCard(plan) {
+    return h('div.card.mt-12', null,
+      h('div.card-body', null,
+        h('div.row.row-wrap', null,
+          h('span.badge.badge-blue', null, `实例 ${plan.id}`),
+          h('span.badge', null, `名称 ${plan.packName || plan.id}`),
+          h('span.badge', null, `版本 ${plan.packVersion || '1.0.0'}`),
+          plan.mcVersion ? h('span.badge', null, `MC ${plan.mcVersion}`) : null,
+          plan.loader ? h('span.badge.badge-purple', null, `${plan.loader} ${plan.loaderVersion || ''}`) : null,
+          h('span.badge', null, `${plan.files.length} 个文件`),
+          h('span.badge.badge-green', null, fmtSize(plan.totalBytes)),
+          plan.questFiles > 0 ? h('span.badge.badge-orange', null, `任务书 ${plan.questFiles} 个文件`) : null,
+        ),
+        h('div.row.mt-12', { style: { flexWrap: 'wrap' } },
+          h('button.btn.btn-primary.pressable', { onclick: () => doExport(plan, 'pcl') }, '导出整合包 zip（含任务书）'),
+          h('button.btn.btn-ghost.pressable', { onclick: () => doExport(plan, 'mrpack') }, '导出 Modrinth (.mrpack)'),
+        ),
+      ),
+    );
+  }
+
+  /** 版本管理 → 实例详情「导出」页：固定当前实例的 PCL 风格导出面板 */
+  function buildExportPanel(instance) {
+    const host = h('div.export-panel');
+    const exportOpts = { ...exportPreset };
+    const instName = instance.displayName || instance.id;
+
+    const renderForm = () => {
+      window.Dom.clear(host);
+      const planBox = h('div.export-plan-box');
+      const exportName = h('input.input', {
+        value: instName,
+        placeholder: '默认使用实例名',
+      });
+      const exportVersion = h('input.input', {
+        value: exportPreset.packVersion || '1.0.0',
+      });
+
+      const runExport = async () => {
+        const options = {
+          ...exportOpts,
+          config: exportConfigPreset ? { meta: exportConfigPreset.meta, includes: exportConfigPreset.includes, excludes: exportConfigPreset.excludes } : null,
+          packName: String(exportName.value || '').trim() || instName,
+          packVersion: String(exportVersion.value || '').trim() || '1.0.0',
+        };
+        try {
+          exportPreset = {
+            ...EXPORT_DEFAULTS,
+            ...exportOpts,
+            packName: String(exportName.value || '').trim(),
+            packVersion: options.packVersion,
+          };
+          try { localStorage.setItem(EXPORT_PRESET_KEY, JSON.stringify(exportPreset)); } catch {}
+          const plan = await window.smcl.exportPlan(instance.id, instance.dir || '', options);
+          plan.gameRoot = instance.dir || '';
+          window.Dom.clear(planBox).append(planCard(plan));
+        } catch (err) {
+          window.Toast.error(errText(err));
+        }
+      };
+
+      host.append(
+        h('div.card', null,
+          h('div.card-body', null,
+            h('div.row.row-wrap', { style: { gap: '12px', alignItems: 'flex-end' } },
+              h('div.field.grow', { style: { minWidth: '200px' } },
+                h('span.field-label', null, '整合包名称'),
+                exportName,
+              ),
+              h('div.field', { style: { width: '120px', flex: 'none' } },
+                h('span.field-label', null, '整合包版本'),
+                exportVersion,
+              ),
+            ),
+            h('div.export-title', null, '导出内容列表',
+              exportConfigPreset
+                ? h('span.badge.badge-green', { style: { marginLeft: '8px' } }, `已加载配置 · ${exportConfigPreset.includes.length} 项 / 排除 ${exportConfigPreset.excludes.length}`)
+                : null,
+            ),
+            exportCheckRow('游戏本体', '正式版与加载器由启动器在导入时自动安装', true, () => {}, 0, true),
+            exportCheckRow('游戏本体设置', '键位、音量、视频设置等（options.txt）', exportOpts.bodySettings, (v) => { exportOpts.bodySettings = v; }, 1),
+            exportCheckRow('游戏本体个人信息', '命令历史、已保存的快捷栏等', exportOpts.personal, (v) => { exportOpts.personal = v; }, 1),
+            exportCheckRow('Mod 模组', 'mods 目录下的所有模组 jar', exportOpts.mods, (v) => { exportOpts.mods = v; }, 0),
+            exportCheckRow('Mod 设置与任务书', 'config / defaultconfigs / ftbquests / patchouli_books / kubejs / scripts', exportOpts.modConfig, (v) => { exportOpts.modConfig = v; }, 1),
+            exportCheckRow('已绘制的地图', 'Xaero / JourneyMap 等地图缓存', exportOpts.maps, (v) => { exportOpts.maps = v; }, 1),
+            exportCheckRow('截图', 'screenshots 目录', exportOpts.screenshots, (v) => { exportOpts.screenshots = v; }, 0),
+            exportCheckRow('多人游戏服务器列表', 'servers.dat', exportOpts.servers, (v) => { exportOpts.servers = v; }, 0),
+            exportCheckRow('资源包与光影', 'resourcepacks / shaderpacks', exportOpts.resources, (v) => { exportOpts.resources = v; }, 0),
+            h('div.row.mt-12', { style: { gap: '8px', flexWrap: 'wrap' } },
+              h('button.btn.btn-primary.pressable', { onclick: runExport }, '生成导出计划'),
+              h('button.btn.btn-ghost.btn-sm.pressable', {
+                onclick: async () => {
+                  try {
+                    const cfg = await window.smcl.pickExportConfig();
+                    if (!cfg) return;
+                    exportConfigPreset = cfg;
+                    try { localStorage.setItem('swustmcl.exportConfig', JSON.stringify(cfg)); } catch {}
+                    renderForm();
+                    window.Toast.success(`已加载配置：${cfg.includes.length} 项包含 / ${cfg.excludes.length} 项排除`);
+                  } catch (e) { window.Toast.error(e.message); }
+                },
+              }, exportConfigPreset ? '重新读取配置' : '读取 PCL 导出配置'),
+              exportConfigPreset
+                ? h('button.btn.btn-ghost.btn-sm.pressable', {
+                  onclick: () => {
+                    exportConfigPreset = null;
+                    try { localStorage.removeItem('swustmcl.exportConfig'); } catch {}
+                    renderForm();
+                  },
+                }, '清除配置')
+                : null,
+              h('button.btn.btn-ghost.btn-sm.pressable', { onclick: openExportGuide }, '整合包制作指南'),
+            ),
+            planBox,
+          ),
+        ),
+      );
+    };
+    renderForm();
+    return host;
+  }
+
   async function exportFlow(sel, nameInp, verInp, opts) {
     const [dir, id] = String(sel && sel.value || '').split('|');
     if (!id) return window.Toast.warn('没有可导出的实例');
@@ -296,27 +420,8 @@
       savePreset(nameInp, verInp, opts);
       const plan = await window.smcl.exportPlan(id, dir, options);
       plan.gameRoot = dir;
-      const box = rootEl.querySelector('#exportPlanBox');
-      window.Dom.clear(box).append(
-        h('div.card.mt-12', null,
-          h('div.card-body', null,
-            h('div.row.row-wrap', null,
-              h('span.badge.badge-blue', null, `实例 ${plan.id}`),
-              h('span.badge', null, `名称 ${plan.packName || plan.id}`),
-              h('span.badge', null, `版本 ${plan.packVersion || '1.0.0'}`),
-              plan.mcVersion ? h('span.badge', null, `MC ${plan.mcVersion}`) : null,
-              plan.loader ? h('span.badge.badge-purple', null, `${plan.loader} ${plan.loaderVersion || ''}`) : null,
-              h('span.badge', null, `${plan.files.length} 个文件`),
-              h('span.badge.badge-green', null, fmtSize(plan.totalBytes)),
-              plan.questFiles > 0 ? h('span.badge.badge-orange', null, `任务书 ${plan.questFiles} 个文件`) : null,
-            ),
-            h('div.row.mt-12', { style: { flexWrap: 'wrap' } },
-              h('button.btn.btn-primary.pressable', { onclick: () => doExport(plan, 'pcl') }, '导出整合包 zip（含任务书）'),
-              h('button.btn.btn-ghost.pressable', { onclick: () => doExport(plan, 'mrpack') }, '导出 Modrinth (.mrpack)'),
-            ),
-          ),
-        ),
-      );
+      const box = rootEl && rootEl.querySelector('#exportPlanBox');
+      if (box) window.Dom.clear(box).append(planCard(plan));
     } catch (err) {
       window.Toast.error(errText(err));
     }
@@ -345,8 +450,10 @@
   window.Pages.packs = {
     render,
     onShow() {},
-    // 供全局拖拽调用：直接进入预览流程
+    // 供全局拖拽/版本管理入口调用：直接进入预览流程
     importPath(file) { return pickPath(file); },
+    pickPackFlow() { return pickFile(); },
+    buildExportPanel,
     onProgress(p) {
       const bar = document.getElementById('packBar');
       if (!bar) return;

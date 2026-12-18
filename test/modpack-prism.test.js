@@ -37,6 +37,8 @@ const settingsLib = require('../main/core/settings');
 const mcDir = path.join(tmpRoot, '.minecraft');
 settingsLib.save({ mcDir });
 
+const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZR0sAAAAASUVORK5CYII=', 'base64');
+
 function smallJar() {
   const z = new AdmZip();
   z.addFile('META-INF/MANIFEST.MF', Buffer.from('Manifest-Version: 1.0\r\n'));
@@ -46,7 +48,8 @@ function smallJar() {
 const zipPath = path.join(tmpRoot, 'Test_Prism.zip');
 function buildFixture() {
   const z = new AdmZip();
-  z.addFile('Test Prism/instance.cfg', Buffer.from('InstanceType=OneSix\nname=Test GTNH\n'));
+  z.addFile('Test Prism/instance.cfg', Buffer.from('InstanceType=OneSix\nname=Test GTNH\niconKey=packicon\n'));
+  z.addFile('Test Prism/icons/packicon.png', PNG_1X1);
   z.addFile('Test Prism/mmc-pack.json', Buffer.from(JSON.stringify({
     formatVersion: 1,
     components: [
@@ -96,6 +99,20 @@ async function run() {
     assert.equal(info.loader, 'Forge');
     assert.equal(info.loaderVersion, '10.13.4.1614');
     assert.equal(info.modCount, 1);
+    assert.ok(String(info.icon || '').startsWith('data:image/png;base64,'), '应读取 Prism iconKey 自定义图标');
+  });
+
+  await test('Modrinth 整合包读取自定义图标', () => {
+    const z = new AdmZip();
+    z.addFile('modrinth.index.json', Buffer.from(JSON.stringify({
+      formatVersion: 1, name: 'Icon Pack', versionId: '1.0', dependencies: { minecraft: '1.20.1' }, files: [],
+    })));
+    z.addFile('icon.png', PNG_1X1);
+    const p = path.join(tmpRoot, 'icon-pack.mrpack');
+    z.writeZip(p);
+    const info = modpack.inspect(p);
+    assert.equal(info.format, 'modrinth');
+    assert.ok(String(info.icon || '').startsWith('data:image/png;base64,'), '应读取根目录 icon.png');
   });
 
   await test('按 patches 合成自定义版本 JSON', () => {
@@ -184,6 +201,13 @@ async function run() {
     assert.ok(fs.existsSync(path.join(inst, 'config', 'a.cfg')), 'config 应解包');
     assert.ok(!fs.existsSync(path.join(inst, 'logs', 'skip.log')), 'logs 应跳过');
     assert.ok(!fs.existsSync(path.join(mcDir, 'versions', '1.7.10')), '临时原版底座应清理');
+    const instMeta = JSON.parse(fs.readFileSync(path.join(inst, 'swustmcl-instance.json'), 'utf8'));
+    assert.equal(instMeta.packIcon, 'swustmcl-pack-icon.png', '应记录整合包图标文件');
+    assert.ok(fs.existsSync(path.join(inst, 'swustmcl-pack-icon.png')), '应落盘整合包图标');
+    const versions = require('../main/core/versions');
+    const listed = versions.listInstalled([{ path: mcDir, name: '主目录', kind: 'primary' }]);
+    const foundInst = listed.find((v) => v.id === 'Test GTNH');
+    assert.ok(foundInst && String(foundInst.icon || '').startsWith('data:image/png;base64,'), '实例列表应返回自定义图标');
     const repair = require('../main/core/repair');
     const pre = repair.check(mcDir, 'Test GTNH');
     assert.ok(pre.ok, '导入后依赖体检应通过：' + pre.missing.map((x) => x.name).join(','));

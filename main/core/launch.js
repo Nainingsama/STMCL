@@ -396,7 +396,7 @@ function launch(id, options, handlers = {}) {
   pipe(child.stderr, true);
 
   child.on('error', (err) => handlers.onError && handlers.onError(err));
-  child.on('close', (code) => handlers.onExit && handlers.onExit(code));
+  child.on('close', (code, signal) => handlers.onExit && handlers.onExit(code, signal));
 
   return { child, pid: child.pid, command: built.command, gameDir: built.gameDir, isolated: built.isolated };
 }

@@ -174,6 +174,7 @@ function detect(zip, entries) {
       entryCount: entries.length,
       prismRoot: prefix,
       gameDirPrefix: gameDirPrefix || '.minecraft/',
+      iconKey: String(cfg.iconKey || ''),
     };
     const pkg = {
       rootPrefix: prefix,

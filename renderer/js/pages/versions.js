@@ -36,6 +36,7 @@
       share: '<circle cx="5.8" cy="10" r="2"/><circle cx="14.2" cy="5" r="2"/><circle cx="14.2" cy="15" r="2"/><path d="M7.6 9.1l4.6-3.2M7.6 10.9l4.6 3.2"/>',
       expand: '<path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4"/>',
       download: '<path d="M10 3.5v9m0 0L6.5 9M10 12.5L13.5 9M4 16h12"/>',
+      dots: '<circle cx="5" cy="10" r="1.25" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1.25" fill="currentColor" stroke="none"/>',
     };
     const el = h('span.icon-svg', { style: { display: 'inline-flex', width: size + 'px', height: size + 'px', flex: 'none', alignItems: 'center' } });
     el.innerHTML = '<svg viewBox="0 0 20 20" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + (P[name] || '') + '</svg>';
@@ -475,7 +476,9 @@
           onclick: () => selectInstanceById(v.id, v.dir),
           oncontextmenu: (ev) => { ev.preventDefault(); openInstanceMenu(v, pointAnchor(ev)); },
         },
-          h('span.loader-mini', { innerHTML: window.LoaderIcon.svg(v.loader, 16) }),
+          v.icon
+            ? h('img.ver-side-icon', { src: v.icon, alt: '', draggable: false })
+            : h('span.loader-mini', { innerHTML: window.LoaderIcon.svg(v.loader, 16) }),
           h('span.ellipsis.grow', null, v.displayName || v.id),
           hid ? h('span.faint', { title: '已隐藏', style: { display: 'inline-flex', flex: 'none' } }, svgIcon('eyeOff', 13)) : null,
           h('span.faint', { style: { fontSize: '11px', flex: 'none' } }, v.mcVersion || ''),
@@ -516,7 +519,7 @@
       const dv = all.find((x) => x.id === selectedId && (!selectedDir || x.dir === selectedDir));
       if (dv) {
         // 8 秒内复用同一个详情节点：来回切换实例不再重建概览（体感明显更跟手）
-        const key = dv.dir + '|' + dv.id;
+        const key = dv.dir + '|' + dv.id + '|' + detailTab;
         const hit = detailNodeCache.get(key);
         if (hit && Date.now() - hit.t < 8000) { mainEl.append(hit.node); return; }
         const node = detailView(dv);
@@ -525,13 +528,6 @@
         return;
       }
     }
-    const allInstalled = window.Store.get('installed') || [];
-    const launchTargetId = window.Store.get('homeVersionId') || (all[0] && all[0].id) || (allInstalled[0] && allInstalled[0].id);
-    const launchTargetDir = window.Store.get('homeVersionDir') || '';
-    const sel = all.find((v) => v.id === launchTargetId && (!launchTargetDir || v.dir === launchTargetDir)) ||
-      all.find((v) => v.id === launchTargetId) ||
-      allInstalled.find((v) => v.id === launchTargetId && (!launchTargetDir || v.dir === launchTargetDir)) ||
-      allInstalled.find((v) => v.id === launchTargetId);
     const baseCount = (window.Store.get('installed') || []).filter(isBaseVersion).length;
     const showBases = localStorage.getItem('swustmcl.showBases') === '1';
     const viewSeg = h('div.seg', null,
@@ -556,12 +552,6 @@
         if (next) { next.focus(); try { next.setSelectionRange(caret, caret); } catch {} }
       }, 180),
     });
-    const launchSel = h('button.btn.btn-primary.btn-sm.pressable', {
-      title: sel ? '启动 ' + sel.id : '没有可启动的实例',
-      disabled: !sel,
-      onclick: () => sel && launchOne(sel),
-    }, svgIcon('play', 14), '启动游戏');
-
     mainEl.append(
       h('div.ver-topbar', null,
         h('div.ver-title-lg', null, hiddenOnly ? '已隐藏版本' : '全部实例'),
@@ -586,7 +576,6 @@
         sortSel,
         viewSeg,
         h('button.btn.btn-sm.pressable', { onclick: () => addDirFlow() }, svgIcon('plus', 14), '添加与导入'),
-        launchSel,
       ),
     );
 
@@ -598,7 +587,7 @@
       content.append(h('div.empty', null, h('div.empty-icon', null, svgIcon('cubes', 34)),
         all.length
           ? (hiddenOnly ? '没有匹配的已隐藏版本' : '没有匹配的实例')
-          : (hiddenOnly ? '还没有隐藏任何版本' : '未发现任何实例 —— 试试「下载游戏」或通过快捷方式自动发现 PCL/HMCL 目录')));
+          : (hiddenOnly ? '还没有隐藏任何版本' : '未发现任何实例 —— 试试「下载」或通过快捷方式自动发现 PCL/HMCL 目录')));
       return;
     }
     // 按当前分类方式分组（文件夹 / 游戏版本 / 类型），组内沿用当前排序方式
@@ -672,8 +661,12 @@
       ondblclick: (e) => { if (e.target.closest('button, a, input, select')) return; launchOne(v); },
     },
       h('span.inst-radio' + (isSel ? '.on' : ''), { style: { position: 'absolute', left: '12px', top: '12px' } }),
-      h('button.iconbtn', { title: '更多操作', style: { position: 'absolute', right: '8px', top: '8px' }, onclick: (e) => { e.stopPropagation(); openInstanceMenu(v, e.currentTarget); } }, '…'),
-      h('div.ver-tile-icon', { innerHTML: window.LoaderIcon.svg(v.loader, 42) }),
+      h('span.ver-tile-actions', { style: { position: 'absolute', right: '8px', top: '8px', display: 'flex', alignItems: 'center', gap: '2px' } },
+        h('button.iconbtn', { title: '更多操作', onclick: (e) => { e.stopPropagation(); openInstanceMenu(v, e.currentTarget); } }, svgIcon('dots', 15)),
+      ),
+      v.icon
+        ? h('div.ver-tile-icon', null, h('img.ver-pack-icon', { src: v.icon, alt: '', draggable: false }))
+        : h('div.ver-tile-icon', { innerHTML: window.LoaderIcon.svg(v.loader, 42) }),
       h('div.ver-tile-name.ellipsis', { title: v.id }, v.displayName || v.id),
       h('div.ver-tile-sub', null, (v.mcVersion || v.type) + (v.loader && v.loader !== '原版' ? ', ' + v.loader : '')),
       h('div.ver-tile-badges', null,
@@ -697,7 +690,9 @@
       ondblclick: (e) => { if (e.target.closest('button, a, input, select')) return; launchOne(v); },
     },
       h('span.inst-radio' + (isSel ? '.on' : '')),
-      h('span.loader-mini', { style: { width: '24px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 22) }),
+      v.icon
+        ? h('img.ver-row-icon', { src: v.icon, alt: '', draggable: false })
+        : h('span.loader-mini', { style: { width: '24px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 22) }),
       h('div.grow', { style: { minWidth: 0 } },
         h('div.ver-row-name.ellipsis', { title: v.id }, v.displayName || v.id),
         h('div.faint.ver-row-meta', null, (v.mcVersion || v.type) + (v.loader && v.loader !== '原版' ? ', ' + v.loader : '') + (v.dirName ? ' · ' + v.dirName : '')),
@@ -711,16 +706,8 @@
       ),
       h('span.ver-row-actions', null,
         h('button.iconbtn', { title: '打开文件夹', onclick: (e) => { e.stopPropagation(); openFolderOf(v); } }, svgIcon('folder', 15)),
-        h('button.iconbtn', { title: '模组管理', onclick: (e) => { e.stopPropagation(); openDetail(v, '模组'); } }, svgIcon('list', 15)),
         h('button.iconbtn', { title: '实例详情', onclick: (e) => { e.stopPropagation(); openDetail(v); } }, svgIcon('gear', 15)),
-        h('button.iconbtn', { title: '体检补全', onclick: (e) => { e.stopPropagation(); repairOne(v); } }, svgIcon('refresh', 15)),
-        (() => {
-          const d = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
-          if (!d || d.personal || !v.isolated || !window.PublishPack) return null;
-          return h('button.iconbtn', { title: '发布到社团域', onclick: (e) => { e.stopPropagation(); window.PublishPack.open(v); } }, svgIcon('export', 15));
-        })(),
-        h('button.iconbtn', { title: hid ? '取消隐藏' : '隐藏此版本', onclick: (e) => { e.stopPropagation(); toggleHidden(v); } }, svgIcon(hid ? 'eye' : 'eyeOff', 15)),
-        h('button.iconbtn', { title: '删除实例', style: { color: '#ff6369' }, onclick: (e) => { e.stopPropagation(); deleteOne(v); } }, svgIcon('trash', 15)),
+        h('button.iconbtn', { title: '更多操作', onclick: (e) => { e.stopPropagation(); openInstanceMenu(v, e.currentTarget, { extrasOnly: true }); } }, svgIcon('dots', 15)),
       ),
     );
   }
@@ -730,18 +717,17 @@
     return { getBoundingClientRect: () => ({ left: ev.clientX, right: ev.clientX, top: ev.clientY, bottom: ev.clientY }) };
   }
 
-  /** 网格卡「…」菜单：打开文件夹 / 模组 / 详情 / 体检 / 导出 / 隐藏 / 删除 */
-  function openInstanceMenu(v, anchor) {
+  /** 实例「…」菜单：打开文件夹 / 实例详情 / 体检 / 发布 / 隐藏 / 删除；extrasOnly 仅显示后几项 */
+  function openInstanceMenu(v, anchor, opts = {}) {
     const panel = h('div.menu-panel.float-panel');
     const close = () => { panel.remove(); document.removeEventListener('mousedown', onDoc, true); };
     const onDoc = (ev) => { if (!panel.contains(ev.target)) close(); };
-    const items = [
-      ['打开文件夹', () => openFolderOf(v), false, 'folder'],
-      ['模组管理', () => openDetail(v, '模组'), false, 'list'],
-      ['实例详情', () => openDetail(v), false, 'gear'],
-      ['体检补全', () => repairOne(v), false, 'refresh'],
-      ['导出整合包', () => window.app.goto('packs'), false, 'export'],
-    ];
+    const items = [];
+    if (!opts.extrasOnly) {
+      items.push(['打开文件夹', () => openFolderOf(v), false, 'folder']);
+      items.push(['实例详情', () => openDetail(v), false, 'gear']);
+    }
+    items.push(['体检补全', () => repairOne(v), false, 'refresh']);
     const domain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
     if (domain && !domain.personal && v.isolated && window.PublishPack) {
       items.push(['发布到社团域', () => window.PublishPack.open(v), false, 'export']);
@@ -776,36 +762,139 @@
 
   function buildOverviewPane(v) {
     const pane = h('div.ov-cards');
-    const infoCard = h('div.ov-card', null,
-      h('div.ov-card-title', null, '基本信息'),
-      h('div.ov-row', null, svgIcon('cubes', 18), h('div', null,
-        h('div.faint', null, '游戏版本'), h('div.ov-val', null, v.mcVersion || v.type))),
-      h('div.ov-row', null, svgIcon('clock', 18), h('div', null,
-        h('div.faint', null, '游戏时长'), h('div.ov-val#ovPlaytime', null, '统计中…'))),
+
+    // ---------- 基本信息（含游戏时长 / 上次游玩 / 模组 / 截图）----------
+    const infoItem = (label, value) => h('div.ov-info-item', null,
+      h('div.ov-info-label', null, label),
+      h('div.ov-info-val', null, value),
     );
-    const lastCard = h('div.ov-card', null,
-      h('div.ov-card-title', null, '上次游玩'),
-      h('div.ov-empty#ovLast', null, '统计中…'),
-    );
-    const modCard = h('div.ov-card', null,
-      h('div.ov-card-title', null, '模组'),
-      h('div.ov-empty', null, v.mods > 0 ? v.mods + ' 个模组' : '无数据'),
-      h('button.btn.btn-ghost.btn-xs', { style: { marginTop: '8px' }, onclick: () => openDetail(v, '模组') }, '→ 前往管理'),
-    );
-    const shotCard = h('div.ov-card', null,
-      h('div.ov-card-title', null, '截图'),
-      h('div.ov-empty#ovShots', null, '统计中…'),
-    );
-    const moreCard = h('div.ov-card', null,
-      h('div.ov-card-title', null, '更多'),
-      h('div.ov-more', null,
-        h('button.ov-more-item', { onclick: () => window.Pages.versions.openDetail(v, '世界') }, svgIcon('world', 18), '世界'),
-        h('button.ov-more-item', { onclick: () => window.Pages.versions.openDetail(v, '资源包') }, svgIcon('box', 18), '资源包'),
-        h('button.ov-more-item', { onclick: () => window.Pages.versions.openDetail(v, '光影') }, svgIcon('sun', 18), '光影'),
-        h('button.ov-more-item', { onclick: () => window.Pages.versions.openDetail(v, '设置') }, svgIcon('gear', 18), '设置'),
+    const infoCard = h('div.ov-card.ov-card-wide', null,
+      h('div.ov-card-title', null, '版本信息'),
+      h('div.ov-info-grid', null,
+        infoItem('游戏版本', v.mcVersion || v.type || '未知'),
+        infoItem('加载器', v.loader || '原版'),
+        infoItem('游戏时长', h('span#ovPlaytime', null, '统计中…')),
+        infoItem('上次游玩', h('span#ovLast', null, '统计中…')),
+        infoItem('模组', v.mods > 0 ? v.mods + ' 个' : '无'),
+        infoItem('截图', h('span#ovShots', null, '统计中…')),
       ),
     );
-    pane.append(infoCard, lastCard, modCard, shotCard, moreCard);
+
+    // ---------- 个性化：图标 / 分类 ----------
+    const iconPreview = h('div.ov-icon-preview', null,
+      v.icon
+        ? h('img', { src: v.icon, alt: '', draggable: false })
+        : h('span.loader-mini', { style: { width: '30px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 30) }),
+    );
+    const refreshOverview = async () => {
+      try {
+        detailNodeCache.clear();
+        await window.app.refreshInstalled(true);
+        const fresh = (window.Store.get('installed') || []).find((x) => x.id === v.id && (!v.dir || x.dir === v.dir));
+        if (fresh) {
+          Object.assign(v, fresh);
+          if (iconNameEl) iconNameEl.textContent = fresh.icon ? '当前图标' : '默认图标';
+          if (iconPreview) {
+            window.Dom.clear(iconPreview);
+            if (fresh.icon) iconPreview.append(h('img', { src: fresh.icon, alt: '', draggable: false }));
+            else iconPreview.append(h('span.loader-mini', { style: { width: '30px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(fresh.loader, 30) }));
+          }
+        }
+        drawAll();
+      } catch {}
+    };
+    const iconNameEl = h('div.ov-val', null, v.icon ? '当前图标' : '默认图标');
+    const pickIconBtn = h('button.btn.btn-sm.pressable', {
+      type: 'button',
+      onclick: async () => {
+        try {
+          const r = await window.smcl.instanceIconPick(v.dir, v.id);
+          if (!r || !r.ok) return;
+          window.Toast.success('图标已更新');
+          await refreshOverview();
+        } catch (e) {
+          window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+        }
+      },
+    }, '更换图标');
+    const resetIconBtn = h('button.btn.btn-ghost.btn-sm.pressable', {
+      type: 'button',
+      title: '移除 STMCL 自定义图标；若 PCL 有自定义图标则继续显示 PCL 图标',
+      onclick: async () => {
+        try {
+          const r = await window.smcl.instanceIconReset(v.dir, v.id);
+          if (!r || !r.ok) return;
+          window.Toast.success(r.removed ? '已恢复默认图标' : '当前没有 STMCL 自定义图标');
+          await refreshOverview();
+        } catch (e) {
+          window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+        }
+      },
+    }, '恢复默认');
+
+    const personalCard = h('div.ov-card', null,
+      h('div.ov-card-title', null, '个性化'),
+      h('div.ov-row', { style: { alignItems: 'flex-start', marginTop: 0 } },
+        iconPreview,
+        h('div.grow', { style: { minWidth: 0 } },
+          h('div.faint', null, '图标'),
+          iconNameEl,
+          h('div.row', { style: { gap: '6px', marginTop: '8px', flexWrap: 'wrap' } }, pickIconBtn, resetIconBtn),
+        ),
+      ),
+    );
+
+    // ---------- 快捷方式 ----------
+    const openInstanceFolder = async (kind) => {
+      try {
+        await window.smcl.instanceFolder(v.dir, v.id, kind, v.isolated !== false);
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+      }
+    };
+    const folderBtn = (kind, label, iconName) => h('button.ov-more-item', {
+      type: 'button', onclick: () => openInstanceFolder(kind),
+    }, svgIcon(iconName, 18), label);
+    const quickCard = h('div.ov-card', null,
+      h('div.ov-card-title', null, '快捷方式'),
+      h('div.ov-more.ov-quick-grid', null,
+        folderBtn('version', '版本文件夹', 'folder'),
+        folderBtn('saves', '存档文件夹', 'world'),
+        folderBtn('mods', 'Mod 文件夹', 'box'),
+        folderBtn('screenshots', '截图文件夹', 'shot'),
+      ),
+    );
+
+    // ---------- 高级管理 ----------
+    const advCard = h('div.ov-card', null,
+      h('div.ov-card-title', null, '高级管理'),
+      h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } },
+        h('button.btn.btn-sm.pressable', {
+          type: 'button',
+          onclick: async () => {
+            try {
+              const r = await window.smcl.exportCommand(v.id, v.dir);
+              if (r && r.ok) window.Toast.success('启动脚本已导出：' + r.file, 6500);
+              else if (r && r.canceled) { /* 用户取消 */ }
+              else throw new Error((r && r.error) || '导出未完成');
+            } catch (e) {
+              window.Toast.error('导出失败：' + String((e && e.message) || e).replace(/^Error: /, ''));
+            }
+          },
+        }, svgIcon('export', 14), '导出启动脚本'),
+        h('button.btn.btn-sm.pressable', {
+          type: 'button', onclick: () => repairOne(v),
+        }, svgIcon('refresh', 14), '补全文件'),
+        h('button.btn.btn-sm.pressable', {
+          type: 'button', onclick: () => toggleHidden(v),
+        }, svgIcon(isHiddenInst(v) ? 'eye' : 'eyeOff', 14), isHiddenInst(v) ? '取消隐藏' : '隐藏版本'),
+        h('button.btn.btn-sm.btn-danger.pressable', {
+          type: 'button', onclick: () => deleteOne(v),
+        }, svgIcon('trash', 14), '删除版本'),
+      ),
+    );
+
+    pane.append(infoCard, personalCard, quickCard, advCard);
 
     (async () => {
       const hist = (await loadHistoryCached()).filter((x) => x.id === v.id);
@@ -827,7 +916,7 @@
       try {
         const r = await window.smcl.instanceAssetCount(v.dir, v.id, 'screenshots');
         const sh = pane.querySelector('#ovShots');
-        if (sh) sh.textContent = r.count ? r.count + ' 张截图' : '无数据';
+        if (sh) sh.textContent = r.count ? r.count + ' 张' : '无';
       } catch {}
     })();
     return pane;
@@ -924,9 +1013,12 @@
     }
     function assetCard(it) {
       const canPreview = isShot && !it.dir;
+      const packKind = kind === 'resourcepacks' || kind === 'shaderpacks';
       const thumb = isShot && it.thumb
         ? h('img', { src: it.thumb, style: { width: '100%', borderRadius: '8px', display: 'block' }, draggable: false })
-        : h('div', { style: { height: '76px', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', display: 'grid', placeItems: 'center' } }, svgIcon(isShot ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 26));
+        : (packKind && it.thumb)
+          ? h('div.asset-pack-thumb', null, h('img', { src: it.thumb, alt: '', draggable: false }))
+          : h('div', { style: { height: '76px', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', display: 'grid', placeItems: 'center' } }, svgIcon(isShot ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 26));
       return h('div.card.hoverable', {
         style: { padding: '8px', position: 'relative', cursor: canPreview ? 'zoom-in' : (isShot ? 'default' : 'pointer') },
         title: canPreview ? it.name + '（双击查看大图）' : it.name,
@@ -946,6 +1038,7 @@
     }
     function assetRow(it) {
       const canPreview = isShot && !it.dir;
+      const packKind = kind === 'resourcepacks' || kind === 'shaderpacks';
       return h('div.dl-row', {
         style: { cursor: canPreview ? 'zoom-in' : (isShot ? 'default' : 'pointer') },
         title: canPreview ? it.name + '（双击查看大图）' : it.name,
@@ -957,7 +1050,9 @@
           openShot(it);
         },
       },
-        h('span', { style: { display: 'inline-flex', flex: 'none' } }, svgIcon(isShot ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 18)),
+        packKind && it.thumb
+          ? h('img.asset-row-thumb', { src: it.thumb, alt: '', draggable: false })
+          : h('span', { style: { display: 'inline-flex', flex: 'none' } }, svgIcon(isShot ? 'shot' : kind === 'shaderpacks' ? 'sun' : 'box', 18)),
         h('div.grow', { style: { minWidth: 0 } },
           h('div', { style: { fontWeight: '600', fontSize: '13px', wordBreak: 'break-all' } }, it.name),
           h('div.faint', null, (it.dir ? '文件夹' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)),
@@ -1203,23 +1298,10 @@
     async function load(silent) {
       if (loading) return;
       loading = true;
+      let r;
       try {
         const limit = source === 'full' ? 5000 : 1200;
-        const r = await window.smcl.instanceLog(v.dir, v.id, limit);
-        const lines = Array.isArray(r && r.lines) ? r.lines : [];
-        const total = Number(r && r.total) || lines.length;
-        const start = Number(r && r.start) || 1;
-        meta = { file: (r && r.file) || '', exists: Boolean(r && r.exists), total, start };
-        const sig = [source, lines.length, total, start, lines[0] || '', lines[lines.length - 1] || ''].join('|');
-        if (firstLoad || sig !== lastSig) {
-          const nearBottom = firstLoad || (logPanel.scrollHeight - logPanel.scrollTop - logPanel.clientHeight < 90);
-          firstLoad = false;
-          lastSig = sig;
-          allLines = lines;
-          draw({ scrollBottom: !silent || nearBottom });
-        } else if (!pane.isConnected) {
-          draw();
-        }
+        r = await window.smcl.instanceLog(v.dir, v.id, limit);
       } catch (e) {
         loading = false;
         if (pane.isConnected && !allLines.length) {
@@ -1230,6 +1312,20 @@
         return;
       }
       loading = false;
+      const lines = Array.isArray(r && r.lines) ? r.lines : [];
+      const total = Number(r && r.total) || lines.length;
+      const start = Number(r && r.start) || 1;
+      meta = { file: (r && r.file) || '', exists: Boolean(r && r.exists), total, start };
+      const sig = [source, meta.exists, lines.length, total, start, lines[0] || '', lines[lines.length - 1] || ''].join('|');
+      if (firstLoad || sig !== lastSig) {
+        const nearBottom = firstLoad || (logPanel.scrollHeight - logPanel.scrollTop - logPanel.clientHeight < 90);
+        firstLoad = false;
+        lastSig = sig;
+        allLines = lines;
+        draw({ scrollBottom: !silent || nearBottom });
+      } else if (!pane.isConnected || !allLines.length) {
+        draw();
+      }
     }
     async function doClear() {
       if (!allLines.length) { window.Toast.info('暂无日志可清除'); return; }
@@ -1365,7 +1461,7 @@
 
   // ---------------------------------------------------------- 实例详情页（右侧）
   let detailTab = '概览';
-  const DETAIL_TABS = ['概览', '世界', '模组', '资源包', '原理图', '光影', '截图', '日志', '设置'];
+  const DETAIL_TABS = ['概览', '世界', '模组', '资源包', '原理图', '光影', '截图', '日志', '设置', '导出'];
 
   function openDetail(v, tab) {
     selectedId = v.id;
@@ -1381,15 +1477,13 @@
     const el = h('div.ver-detail');
     el.append(h('div.ver-detail-head', null,
       h('div.ver-detail-title', null,
-        h('span.loader-mini', { style: { width: '26px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 26) }),
+        v.icon
+          ? h('img.ver-detail-icon', { src: v.icon, alt: '', draggable: false })
+          : h('span.loader-mini', { style: { width: '26px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 26) }),
         h('span.ellipsis', { title: v.id }, v.displayName || v.id),
         hid ? h('span.badge', null, '已隐藏') : null,
       ),
       h('span.spacer'),
-      h('button.iconbtn', { title: '打开文件夹', onclick: () => openFolderOf(v) }, svgIcon('folder', 15)),
-      h('button.iconbtn', { title: '导出整合包', onclick: () => window.app.goto('packs') }, svgIcon('export', 15)),
-      h('button.iconbtn', { title: hid ? '取消隐藏' : '隐藏此版本', onclick: () => toggleHidden(v) }, svgIcon(hid ? 'eye' : 'eyeOff', 15)),
-      h('button.iconbtn', { title: '移入回收站', style: { color: '#ff6369' }, onclick: () => deleteOne(v) }, svgIcon('trash', 15)),
       h('button.btn.btn-sm.pressable', {
         title: '把该实例设为首页启动实例',
         onclick: () => { window.setLaunchTarget(v.id, v.dir); window.Toast.success('已设为启动实例：' + (v.displayName || v.id)); },
@@ -1409,7 +1503,10 @@
       else if (detailTab === '截图') bodyEl.append(buildAssetsPane(v, 'screenshots'));
       else if (detailTab === '日志') bodyEl.append(buildLogsPane(v));
       else if (detailTab === '原理图') bodyEl.append(h('div.empty', null, h('div.empty-icon', null, svgIcon('grid', 34)), '原理图目录暂未发现内容'));
-      else bodyEl.append(buildSettingsPane(v, () => drawAll()));
+      else if (detailTab === '导出') {
+        if (window.Pages.packs && window.Pages.packs.buildExportPanel) bodyEl.append(window.Pages.packs.buildExportPanel(v));
+        else bodyEl.append(h('div.empty', null, '导出模块尚未加载'));
+      } else bodyEl.append(buildSettingsPane(v, () => drawAll()));
     }
     for (const t of DETAIL_TABS) {
       seg.append(h('button.seg-item' + (detailTab === t ? '.active' : ''), { dataset: { tab: t }, onclick: () => { detailTab = t; show(); } }, t));
@@ -1546,7 +1643,7 @@
     try {
       await window.LaunchFeedback.run(
         () => window.smcl.launch(v.id, v.dir),
-        { title: '正在启动游戏…', success: '游戏启动成功' }
+        { title: '正在启动游戏…', success: '游戏启动成功', id: v.id, dir: v.dir }
       );
       // 首页启动卡跟随刚启动的实例（并持久化，重启后仍保持）
       window.setLaunchTarget(v.id, v.dir);
@@ -1592,7 +1689,8 @@
   }
 
   async function importPackFlow() {
-    window.app.goto('packs');
+    if (window.Pages.packs && window.Pages.packs.pickPackFlow) return window.Pages.packs.pickPackFlow();
+    window.Toast.warn('整合包模块尚未加载');
   }
 
   async function addDirFlow() {

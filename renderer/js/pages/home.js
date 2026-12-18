@@ -72,22 +72,27 @@
     const want = parseInstKey(select && select.value);
     const cur = list.find((v) => v.id === want.id && (!want.dir || v.dir === want.dir))
       || list.find((v) => v.id === want.id);
-    if (!cur) return { label: '（暂无实例）', meta: '', full: '（暂无实例）', loader: '' };
+    if (!cur) return { label: '（暂无实例）', meta: '', panelMeta: '', full: '（暂无实例）', loader: '', icon: '' };
     const label = cur.displayName || cur.id;
     const metaBits = [];
     if (cur.mcVersion && !label.includes(cur.mcVersion)) metaBits.push(cur.mcVersion);
     if (cur.loader && cur.loader !== '原版' && !label.includes(cur.loader)) metaBits.push(cur.loader);
     if (cur.dirName && cur.dirName !== '主目录' && !label.includes(cur.dirName)) metaBits.push(cur.dirName);
     const meta = metaBits.join(' · ');
+    const panelBits = [];
+    if (cur.mcVersion) panelBits.push('Minecraft ' + cur.mcVersion);
+    if (cur.loader && cur.loader !== '原版') panelBits.push(cur.loader);
+    const panelMeta = panelBits.join(' · ');
     const full = label + (meta ? ' · ' + meta : '');
-    return { label, meta, full, loader: cur.loader || '原版' };
+    return { label, meta, panelMeta, full, loader: cur.loader || '原版', icon: cur.icon || '' };
   }
 
-  function paintVersionIcon(el, loader) {
+  function paintVersionIcon(el, loader, iconUrl, size = 30) {
     if (!el) return;
     window.Dom.clear(el);
-    if (loader && window.LoaderIcon) el.innerHTML = window.LoaderIcon.svg(loader, 30);
-    else el.append(icon('cubes', 23));
+    if (iconUrl) el.append(h('img.home-pack-icon-img', { src: iconUrl, alt: '', draggable: false }));
+    else if (loader && window.LoaderIcon) el.innerHTML = window.LoaderIcon.svg(loader, size);
+    else el.append(icon('cubes', Math.max(16, size - 6)));
   }
 
   /** 只更新文字，不重建按钮，避免版本名过长时换行或把宽度撑开。 */
@@ -101,7 +106,7 @@
     if (label) label.textContent = info.label;
     else trigger.textContent = info.label;
     if (meta) meta.textContent = info.meta || '当前选择的实例';
-    paintVersionIcon(iconEl, info.loader);
+    paintVersionIcon(iconEl, info.loader, info.icon);
     trigger.title = info.full;
   }
 
@@ -116,18 +121,60 @@
     return { domain, managed, root, account, allowed };
   }
 
-  /** 实例选择浮层：搜索列表 + 启动游戏大按钮（形态参考 SJMC） */
+  /** 实例右键菜单：打开实例管理页 / 打开实例文件夹 */
+  function openInstanceContextMenu(ev, v) {
+    if (!v) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const panel = h('div.menu-panel.float-panel');
+    let close = () => {};
+    const item = (label, iconName, fn) => h('button.menu-item', {
+      type: 'button',
+      onclick: (e) => { e.stopPropagation(); close(); fn(); },
+    }, icon(iconName, 15), label);
+    const openFolder = async () => {
+      try {
+        if (window.smcl.instanceFolder) await window.smcl.instanceFolder(v.dir, v.id, 'version', v.isolated !== false);
+        else await window.smcl.openPath(instPathOf(v));
+      } catch (e) {
+        window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+      }
+    };
+    panel.append(
+      item('实例管理', 'apps', () => {
+        if (window.Pages.versions && window.Pages.versions.openDetail) window.Pages.versions.openDetail(v);
+        else window.app.goto('versions');
+      }),
+      item('打开文件夹', 'folder', openFolder),
+    );
+    const anchor = {
+      getBoundingClientRect: () => ({ left: ev.clientX, right: ev.clientX, top: ev.clientY, bottom: ev.clientY, width: 0, height: 0 }),
+      contains: () => false,
+    };
+    close = openFloatPanel(anchor, panel);
+  }
+
+  /** 实例选择浮层：搜索实例并点击切换（选中后立即关闭） */
   function openInstancePicker(anchor, select, opts = {}) {
     const list = window.Store.state.installed || [];
-    if (!list.length) { window.Toast.warn('还没有可启动的实例，先去「下载游戏」装一个吧'); return; }
+    if (!list.length) { window.Toast.warn('还没有可启动的实例，先去「下载」装一个吧'); return; }
     let chosen = select.value || instKey(list[0]);
     const search = h('input.input', { placeholder: '搜索实例…', oninput: () => draw() });
     const rowsBox = h('div.inst-list');
     const panel = h('div.inst-picker');
+    let close = () => {};
     function draw() {
       window.Dom.clear(rowsBox);
       const q = search.value.trim().toLowerCase();
-      const rows = list.filter((v) => !q || v.id.toLowerCase().includes(q) || String(v.mcVersion || '').toLowerCase().includes(q));
+      const kindLabels = { Axolotl: '美西螈启动器 axolotl ymcl', PCL: 'PCL', HMCL: 'HMCL', official: '官方启动器' };
+      const rows = list.filter((v) => {
+        if (!q) return true;
+        const hay = [
+          v.id, v.displayName, v.mcVersion, v.loader, v.dirName, v.kind,
+          kindLabels[v.kind] || '',
+        ].map((x) => String(x || '').toLowerCase()).join(' ');
+        return hay.includes(q);
+      });
       for (const v of rows) {
         rowsBox.append(h('div.inst-row' + (instKey(v) === chosen ? '.chosen' : ''), {
           onclick: () => {
@@ -136,13 +183,23 @@
             window.setLaunchTarget(v.id, v.dir);
             if (opts.onPick) opts.onPick();
             else paintVersionTrigger(select);
-            draw();
+            close();
           },
         },
           h('span.inst-radio' + (instKey(v) === chosen ? '.on' : '')),
-          h('span.loader-mini', { style: { width: '20px', flex: 'none' }, innerHTML: window.LoaderIcon.svg(v.loader, 18) }),
+          (() => {
+            const iconWrap = h('span.loader-mini', {
+              style: { width: '26px', height: '26px', flex: 'none', display: 'grid', placeItems: 'center', overflow: 'hidden', borderRadius: '7px' },
+            });
+            if (v.icon) iconWrap.append(h('img', {
+              src: v.icon, alt: '', draggable: false,
+              style: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
+            }));
+            else iconWrap.innerHTML = window.LoaderIcon.svg(v.loader, 20);
+            return iconWrap;
+          })(),
           h('div.grow', { style: { minWidth: 0 } },
-            h('div.inst-id.ellipsis', null, v.id),
+            h('div.inst-id.ellipsis', { title: v.id }, v.displayName || v.id),
             h('div.faint', null, [v.mcVersion || v.type, v.loader && v.loader !== '原版' ? v.loader : '', v.dirName && v.dirName !== '主目录' ? v.dirName : ''].filter(Boolean).join(' · ')),
           ),
         ));
@@ -150,22 +207,19 @@
       if (!rows.length) rowsBox.append(h('div.faint', { style: { padding: '12px' } }, '没有匹配的实例'));
     }
     draw();
-    let close = () => {};
-    const launchBtn = h('button.btn.btn-primary.pressable', {
-      style: { flex: 1, height: '46px', fontSize: '15.5px', fontWeight: 700 },
-      onclick: async () => {
-        close();
-        select.value = chosen;
-        const pick = parseInstKey(chosen);
-        window.setLaunchTarget(pick.id, pick.dir);
-        if (opts.onPick) opts.onPick();
-        else paintVersionTrigger(select);
-        await doLaunch(opts.launchBtn || els.launchBtn);
-      },
-    }, '启动游戏');
-    const gear = h('button.btn.iconbtn', { title: '版本管理', style: { width: '46px', height: '46px' }, onclick: () => { close(); window.app.goto('versions'); } }, '⚙');
-    panel.append(search, rowsBox, h('div.row', { style: { gap: '8px', marginTop: '10px' } }, gear, launchBtn));
+    panel.append(search, rowsBox);
+    const hostCard = anchor.closest('.pl-card') || anchor.closest('.home-panel');
+    if (hostCard) {
+      const w = Math.round(hostCard.getBoundingClientRect().width);
+      if (w > 200) panel.style.width = w + 'px';
+      panel.style.boxSizing = 'border-box';
+    }
     close = openFloatPanel(anchor, panel);
+    if (hostCard) {
+      const r = hostCard.getBoundingClientRect();
+      const pw = panel.offsetWidth;
+      panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 12)) + 'px';
+    }
     setTimeout(() => search.focus(), 30);
   }
 
@@ -268,7 +322,7 @@
   const W_MAX = { w: 920, h: 820 };
   // 每类组件单独的最大尺寸：启动卡不需要拉太大，日历/服务器更能吃空间
   const W_MAX_MAP = {
-    launch: { w: 660, h: 520 },
+    launch: { w: 660, h: 980 },
     status: { w: 720, h: 520 },
     servers: { w: 920, h: 780 },
     calendar: { w: 860, h: 800 },
@@ -314,6 +368,7 @@
   function prepareWidgetCard(w) {
     const card = w.card;
     card.classList.add('widget-card');
+    if (w.bare) return card;
     let head = card.querySelector('.card-head');
     if (!head) {
       head = h('div.card-head');
@@ -324,7 +379,6 @@
       head.append(h('div.card-title', null, w.title));
     }
     head.classList.add('widget-head');
-    head.append(h('button.iconbtn', { title: '刷新', onclick: (e) => { e.stopPropagation(); if (w.refresh) w.refresh(); } }, '↻'));
     return card;
   }
 
@@ -333,12 +387,18 @@
     if (home._resizeBound) return;
     home._resizeBound = true;
     let rt = null;
+    const relayout = () => {
+      const c = document.querySelector('.home-canvas');
+      if (c && c.isConnected && c.clientWidth > 0) applyResponsiveLayout(c);
+    };
     window.addEventListener('resize', () => {
       if (rt) clearTimeout(rt);
-      rt = setTimeout(() => {
-        const c = document.querySelector('.home-canvas');
-        if (c) applyResponsiveLayout(c);
-      }, 160);
+      rt = setTimeout(relayout, 160);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      if (rt) clearTimeout(rt);
+      rt = setTimeout(relayout, 120);
     });
   }
 
@@ -361,7 +421,7 @@
   }
 
   /** 固定首页布局：不再支持拖动/缩放，窗口变化时按列宽重算 */
-  function fixedLayout(canvas) {
+  function fixedLayout(canvas, hasServers = true) {
     const width = Math.max(640, canvas.clientWidth || 900);
     const gap = 16;
     const c1 = Math.round((width - gap * 2) * 0.49);
@@ -370,6 +430,57 @@
     const x1 = 0;
     const x2 = c1 + gap;
     const x3 = x2 + c2 + gap;
+    if (!hasServers) {
+      // 个人域：启动卡与时钟压缩为紧凑卡片，最近项目在下方自适应铺开，日历占满右栏。
+      const vw = Math.max(640, window.innerWidth || 1280);
+      const vh = Math.max(520, window.innerHeight || 840);
+      const u = Math.min(0.94, Math.max(0.8, Math.min(vw * 0.00102, vh * 0.0013)));
+      const launchH = Math.round(340 * u);
+      const clockH = Math.max(176, Math.round(215 * u));
+      if (width < 860) {
+        const leftW = 260;
+        const rightX = leftW + gap;
+        const rightW = Math.max(260, width - rightX);
+        const pinnedH = 300;
+        const bottomY = launchH + gap;
+        const bottomEnd = bottomY + pinnedH;
+        const newsH = Math.max(260, bottomEnd - (clockH + gap));
+        return {
+          launch: { x: x1, y: 0, w: leftW, h: launchH },
+          clock: { x: rightX, y: 0, w: rightW, h: clockH },
+          pinned: { x: x1, y: bottomY, w: leftW, h: pinnedH },
+          news: { x: rightX, y: clockH + gap, w: rightW, h: newsH },
+          calendar: { x: x1, y: bottomEnd + gap, w: Math.max(260, width), h: 560 },
+        };
+      }
+      const leftW = Math.round(Math.max(260, Math.min(300, width * 0.25)));
+      const rightX = leftW + gap;
+      const rightW = width - rightX;
+      const calendarW = Math.max(280, Math.round((rightW - gap) * 0.52));
+      const middleW = Math.max(260, rightW - calendarW - gap);
+      let totalH = 656;
+      try {
+        const main = canvas.closest('.main');
+        const view = canvas.closest('.view');
+        if (main && view) {
+          const bottomPad = parseFloat(getComputedStyle(view).paddingBottom) || 30;
+          const mainTop = main.getBoundingClientRect().top;
+          const topInScroller = canvas.getBoundingClientRect().top - mainTop + (main.scrollTop || 0);
+          const avail = Math.round(main.clientHeight - topInScroller - bottomPad - 2);
+          if (avail > 520) totalH = Math.max(560, Math.min(920, avail));
+        }
+      } catch {}
+      const baseH = Math.max(560, totalH);
+      const pinnedH = Math.max(190, baseH - launchH - gap);
+      const newsH = Math.max(190, baseH - clockH - gap);
+      return {
+        launch: { x: x1, y: 0, w: leftW, h: launchH },
+        clock: { x: rightX, y: 0, w: middleW, h: clockH },
+        pinned: { x: x1, y: launchH + gap, w: leftW, h: pinnedH },
+        news: { x: rightX, y: clockH + gap, w: middleW, h: newsH },
+        calendar: { x: rightX + middleW + gap, y: 0, w: calendarW, h: baseH },
+      };
+    }
     return {
       launch: { x: x1, y: 0, w: c1, h: 320 },
       clock: { x: x2, y: 0, w: c2, h: 280 },
@@ -383,7 +494,7 @@
   function mountWidgets(canvas, widgets) {
     const domainLayout = domainHomeLayout();
     if (domainLayout) return mountDomainWidgets(canvas, widgets, domainLayout);
-    const def = fixedLayout(canvas);
+    const def = fixedLayout(canvas, widgets.some((w) => w.id === 'servers'));
     const holders = {};
     for (const w of widgets) {
       const d = def[w.id] || { x: 0, y: 0, w: 320, h: 240 };
@@ -562,12 +673,12 @@
 
   /** 窗口尺寸变化：横向按比例重排（拖动过的布局也不会跑偏/留大空白） */
   function applyResponsiveLayout(canvas) {
-    if (!canvas) return;
+    if (!canvas || !canvas.isConnected || !canvas.clientWidth) return;
     if (canvas.__domainLayout) {
       applyDomainLayout(canvas, canvas.__domainLayout);
       return;
     }
-    const def = fixedLayout(canvas);
+    const def = fixedLayout(canvas, Boolean(canvas.querySelector('.home-widget[data-widget="servers"]')));
     for (const el of canvas.querySelectorAll('.home-widget')) {
       const d = def[el.dataset.widget];
       if (!d) continue;
@@ -679,7 +790,6 @@
       body.append(h('div.empty', null, h('div.empty-icon', null, icon('server', 34)), managed ? '该域还没有配置服务器' : '还没有服务器 —— 点右上「＋ 添加」'));
       return;
     }
-    const installed = window.Store.get('installed') || [];
     const pingTasks = [];
     for (const srv of list) {
       const dot = h('span.srv-dot.loading');
@@ -692,9 +802,6 @@
       const boundLocal = canSwitchInstance && srv.domain && window.ServerBindings
         ? window.ServerBindings.remembered(srv)
         : null;
-      const boundText = boundLocal
-        ? ' · 手动实例「' + (boundLocal.displayName || boundLocal.id) + '」'
-        : '';
       const joinBtn = h('button.btn.btn-primary.btn-xs.pressable', {
         title: requiredPack ? '启动并进入服务器' : '进入服务器',
         onclick: () => joinServer(srv),
@@ -708,18 +815,9 @@
             srv.builtin ? h('span.badge.badge-blue', { style: { marginLeft: '6px' } }, '校服') : null,
             pack ? h('span.badge.badge-orange', { style: { marginLeft: '6px' } }, pack.policy === 'required' ? '必装整合包' : '可选整合包') : null,
             window.ServerActions.packUpdateBadge(srv),
-            srv.domain && !pack ? h('span.badge', { style: { marginLeft: '6px' }, title: '域管理员尚未给该服务器绑定整合包，进服时需要选择本地实例' }, '未绑定整合包') : null,
+            srv.domain && !pack ? h('span.badge', { style: { marginLeft: '6px' }, title: '域管理员尚未给该服务器绑定整合包' }, '未绑定整合包') : null,
           ),
           metaEl,
-          h('div.faint.srv-bind', null,
-            srv.domain
-              ? (pack
-                ? '来自域 · ' + (pack.policy === 'required' ? '必装整合包' : '可选增强包') + boundText
-                : '来自域 · 未绑定整合包' + (boundLocal ? boundText : ' · 进服时选择本地实例'))
-                + ((srv.altHosts || []).length ? ' · 次 IP ' + srv.altHosts.length + ' 个' : '')
-              : srv.instanceId
-                ? (installed.some((v) => v.id === srv.instanceId) ? '已安装「' + srv.instanceId + '」' : '绑定实例「' + srv.instanceId + '」（未安装）')
-                : '未绑定整合包'),
           window.ServerActions.packUpdateHint(srv),
         ),
         h('div.row', { style: { gap: '6px', flex: 'none' } },
@@ -787,7 +885,7 @@
     try {
       await window.LaunchFeedback.run(
         () => window.smcl.launch(inst.id, inst.dir, { server: { host: srv.host, port: srv.port } }),
-        { title: '正在进入服务器…', success: '游戏已启动，正在进入服务器' }
+        { title: '正在进入服务器…', success: '游戏已启动，正在进入服务器', id: inst.id, dir: inst.dir }
       );
       window.setLaunchTarget(inst.id, inst.dir);
       window.Store.set({ gameRunning: true });
@@ -861,7 +959,7 @@
       try {
         await window.LaunchFeedback.run(
           () => window.smcl.launch(v.id, v.dir),
-          { title: '正在启动游戏…', success: '游戏启动成功' }
+          { title: '正在启动游戏…', success: '游戏启动成功', id: v.id, dir: v.dir }
         );
         window.Store.set({ gameRunning: true });
       } catch {}
@@ -923,6 +1021,7 @@
         list.append(h('div.recent-row' + (v ? '' : '.missing'), {
           title: v ? name : name + '（实例已不存在）',
           onclick: () => launchRecent(v),
+          oncontextmenu: (e) => openInstanceContextMenu(e, v),
         },
           iconEl,
           h('div.grow', { style: { minWidth: 0 } },
@@ -937,6 +1036,268 @@
     }
 
     card.__refresh = draw;
+    draw();
+    return card;
+  }
+
+  // ------------------------------------------------------------ 固定实例（个人域信息页）
+  const PINNED_KEY = 'swustmcl.pinnedInstances';
+  function readPinnedKeys() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(PINNED_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+    } catch { return []; }
+  }
+  function writePinnedKeys(list) {
+    try { localStorage.setItem(PINNED_KEY, JSON.stringify([...new Set(list)])); } catch {}
+  }
+
+  function pinnedCard() {
+    const card = h('div.card.pinned-card');
+    const body = h('div.card-body.recent-body');
+    const addBtn = h('button.btn.btn-ghost.btn-xs.pressable', {
+      type: 'button', title: '选择要固定的实例',
+      onclick: () => openPinnedPicker(card),
+    }, icon('plus', 13), '固定实例');
+    card.append(
+      h('div.card-head', null, h('div.card-title', null, '固定实例'), addBtn),
+      body,
+    );
+
+    async function launchPinned(v) {
+      if (!v) return;
+      window.setLaunchTarget(v.id, v.dir);
+      try {
+        await window.LaunchFeedback.run(
+          () => window.smcl.launch(v.id, v.dir),
+          { title: '正在启动游戏…', success: '游戏启动成功', id: v.id, dir: v.dir }
+        );
+        window.Store.set({ gameRunning: true });
+      } catch {}
+    }
+
+    function removePin(v) {
+      const key = instKey(v);
+      writePinnedKeys(readPinnedKeys().filter((k) => k !== key));
+    }
+
+    function draw() {
+      const installed = window.Store.get('installed') || [];
+      const keys = readPinnedKeys();
+      const items = keys.map((k) => installed.find((v) => instKey(v) === k)).filter(Boolean);
+      if (items.length !== keys.length) writePinnedKeys(items.map(instKey));
+      window.Dom.clear(body);
+      if (!items.length) {
+        body.append(h('div.recent-empty', null, '还没有固定实例 —— 点击右上角「固定实例」选择'));
+        return;
+      }
+      const list = h('div.recent-list');
+      for (const v of items) {
+        const name = v.displayName || v.id;
+        const sub = [v.mcVersion || v.type, v.loader && v.loader !== '原版' ? v.loader : '', v.dirName && v.dirName !== '主目录' ? v.dirName : ''].filter(Boolean).join(' · ');
+        const iconEl = h('span.recent-icon');
+        if (v.icon) iconEl.append(h('img.recent-icon-img', { src: v.icon, alt: '', draggable: false }));
+        else if (window.LoaderIcon) iconEl.innerHTML = window.LoaderIcon.svg(v.loader, 26);
+        else iconEl.append(icon('cubes', 24));
+        const playBtn = h('button.recent-play.iconbtn', {
+          title: '启动 ' + name,
+          onclick: (e) => { e.stopPropagation(); launchPinned(v); },
+        }, icon('play', 16));
+        const unpinBtn = h('button.iconbtn.pin-unpin', {
+          title: '取消固定', 'aria-label': '取消固定',
+          onclick: (e) => {
+            e.stopPropagation();
+            removePin(v);
+            draw();
+            window.Toast.success('已取消固定：' + name);
+          },
+        }, miniSvg('<path d="M7.2 3.5h5.6l-.7 4 1.9 1.9v1.3H6v-1.3l1.9-1.9z"/><path d="M10 10.7v5"/>', 15));
+        list.append(h('div.recent-row.pinned-row', {
+          title: '启动 ' + name,
+          onclick: () => launchPinned(v),
+          oncontextmenu: (e) => openInstanceContextMenu(e, v),
+        },
+          iconEl,
+          h('div.grow', { style: { minWidth: 0 } },
+            h('div.recent-name.ellipsis', null, name),
+            h('div.recent-sub.ellipsis', null, sub),
+          ),
+          playBtn,
+          unpinBtn,
+        ));
+      }
+      body.append(list);
+    }
+
+    function openPinnedPicker(cardEl) {
+      const installed = window.Store.get('installed') || [];
+      if (!installed.length) {
+        window.Toast.warn('还没有可固定的实例');
+        return;
+      }
+      const search = h('input.input', { placeholder: '搜索实例…' });
+      const listEl = h('div.pin-pick-list');
+      const sync = () => { if (cardEl && cardEl.__refresh) cardEl.__refresh(); };
+      const drawPick = () => {
+        const q = String(search.value || '').trim().toLowerCase();
+        const pins = readPinnedKeys();
+        const rows = installed.filter((v) => {
+          if (!q) return true;
+          return [v.id, v.displayName, v.mcVersion, v.loader, v.dirName, v.kind]
+            .map((x) => String(x || '').toLowerCase()).join(' ').includes(q);
+        });
+        window.Dom.clear(listEl);
+        if (!rows.length) {
+          listEl.append(h('div.faint', { style: { padding: '12px 8px' } }, '没有匹配的实例'));
+          return;
+        }
+        for (const v of rows) {
+          const key = instKey(v);
+          const on = pins.includes(key);
+          const name = v.displayName || v.id;
+          const sub = [v.mcVersion || v.type, v.loader && v.loader !== '原版' ? v.loader : '', v.dirName && v.dirName !== '主目录' ? v.dirName : ''].filter(Boolean).join(' · ');
+          const iconEl = h('span.recent-icon');
+          if (v.icon) iconEl.append(h('img.recent-icon-img', { src: v.icon, alt: '', draggable: false }));
+          else if (window.LoaderIcon) iconEl.innerHTML = window.LoaderIcon.svg(v.loader, 26);
+          else iconEl.append(icon('cubes', 24));
+          listEl.append(h('button.pin-pick-row' + (on ? '.on' : ''), {
+            type: 'button',
+            title: on ? '点击取消固定' : '点击固定到首页',
+            onclick: () => {
+              const current = readPinnedKeys();
+              if (current.includes(key)) {
+                writePinnedKeys(current.filter((k) => k !== key));
+                window.Toast.success('已取消固定：' + name);
+              } else {
+                writePinnedKeys([...current, key]);
+                window.Toast.success('已固定：' + name);
+              }
+              draw();
+              sync();
+              drawPick();
+            },
+          },
+            h('span.pin-pick-check', null, on ? '✓' : ''),
+            iconEl,
+            h('div.grow', { style: { minWidth: 0, textAlign: 'left' } },
+              h('div.recent-name.ellipsis', null, name),
+              h('div.recent-sub.ellipsis', null, sub),
+            ),
+            h('span.pin-pick-state', null, on ? '已固定' : '固定'),
+          ));
+        }
+      };
+      search.addEventListener('input', drawPick);
+      let modal;
+      modal = window.Modal.open({
+        title: '选择固定实例',
+        body: (el) => {
+          el.append(
+            h('div.faint', { style: { marginBottom: '8px' } }, '点击实例即可固定或取消固定，可同时固定多个。'),
+            search,
+            listEl,
+          );
+          drawPick();
+        },
+        footer: [h('button.btn.btn-primary', { onclick: () => modal.close(true) }, '完成')],
+      });
+    }
+
+    card.__refresh = draw;
+    draw();
+    return card;
+  }
+
+  // ------------------------------------------------------------ Minecraft 新闻（个人域信息页）
+  function formatNewsDate(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const [y, m, d] = s.split('-');
+      return `${y}年${Number(m)}月${Number(d)}日`;
+    }
+    const t = Date.parse(s);
+    if (!Number.isFinite(t)) return s;
+    const d = new Date(t);
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  }
+
+  function newsCard() {
+    const card = h('div.card.news-card');
+    const body = h('div.card-body.news-body');
+    card.append(
+      h('div.card-head', null,
+        h('div.card-title.news-head-title', null,
+          miniSvg('<rect x="3" y="4.2" width="14" height="11.6" rx="1.6"/><path d="M6 7.5h5M6 10.2h5M13.2 7.5h1.6M13.2 10.2h1.6M6 12.8h6"/>', 15),
+          'Minecraft 新闻',
+        ),
+      ),
+      body,
+    );
+
+    async function draw(force = false) {
+      window.Dom.clear(body).append(h('div.recent-empty', null, '正在读取 Minecraft.net 新闻…'));
+      try {
+        if (!window.smcl || typeof window.smcl.minecraftNews !== 'function') throw new Error('当前环境不支持新闻接口');
+        const res = await window.smcl.minecraftNews();
+        if (!card.isConnected) return;
+        const items = Array.isArray(res) ? res : ((res && res.items) || []);
+        window.Dom.clear(body);
+        if (!items.length) {
+          body.append(h('div.recent-empty', null, '暂无 Minecraft 新闻'));
+          return;
+        }
+        const list = h('div.news-list');
+        for (const it of items) {
+          const title = String((it && it.title) || '').trim();
+          if (!title) continue;
+          const thumb = h('span.news-thumb');
+          const imageUrl = String((it && it.image) || '');
+          if (imageUrl) {
+            thumb.append(h('img', {
+              src: imageUrl, alt: '', loading: 'lazy', draggable: false, referrerpolicy: 'no-referrer',
+              onerror: (e) => { e.target.remove(); },
+            }));
+          } else thumb.append(icon('apps', 18));
+          const dateText = formatNewsDate(it.date);
+          const url = String((it && it.url) || '');
+          list.append(h('button.news-row', {
+            type: 'button',
+            title: url ? '打开新闻：' + title : title,
+            onclick: () => {
+              if (!url) return;
+              try {
+                const p = window.smcl.openUrl(url);
+                if (p && typeof p.catch === 'function') p.catch((e) => window.Toast.error(String((e && e.message) || e).replace(/^Error: /, '')));
+              } catch (e) {
+                window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+              }
+            },
+          },
+            thumb,
+            h('span.news-info', null,
+              h('span.news-title', null, title),
+              dateText ? h('span.news-date', null, dateText) : null,
+            ),
+          ));
+        }
+        if (!list.childElementCount) {
+          body.append(h('div.recent-empty', null, '暂无 Minecraft 新闻'));
+          return;
+        }
+        body.append(list);
+      } catch (e) {
+        if (!card.isConnected) return;
+        window.Dom.clear(body).append(
+          h('div.recent-empty', null, 'Minecraft 新闻加载失败：' + String((e && e.message) || e).replace(/^Error: /, '')),
+          h('div', { style: { padding: '4px 10px 8px' } },
+            h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => draw(true) }, '重试'),
+          ),
+        );
+      }
+    }
+
+    card.__refresh = () => draw(true);
     draw();
     return card;
   }
@@ -1068,6 +1429,32 @@
     return settings.homeMode === 'minimal' ? 'minimal' : 'info';
   }
 
+  function currentMinimalStyle() {
+    const style = (window.Store.get('settings') || {}).homeMinimalStyle;
+    return style === 'classic' ? 'classic' : style === 'panel' ? 'panel' : 'floating';
+  }
+
+  function miniPlaySvg(size = 14) {
+    return miniSvg('<path d="M7 4.8l7.6 5.2L7 15.2z"/>', size);
+  }
+
+  function setMiniBtnLabel(btn, text) {
+    if (!btn) return;
+    const span = btn.querySelector('.home-panel-btn-text');
+    if (span) { span.textContent = text; return; }
+    btn.textContent = text;
+  }
+
+  function paintMiniBtnIdle(btn, text) {
+    if (!btn) return;
+    if (btn.classList.contains('home-panel-launch')) {
+      window.Dom.clear(btn);
+      btn.append(miniPlaySvg(14), h('span.home-panel-btn-text', null, text));
+    } else {
+      btn.textContent = text;
+    }
+  }
+
   function greetingPhrase(now = new Date()) {
     const hh = now.getHours();
     if (hh >= 5 && hh < 8) return '早上好';
@@ -1148,6 +1535,7 @@
   function syncMinimalState() {
     if (!rootEl2 || home._renderedMode !== 'minimal') return;
     const view = rootEl2;
+    const panel = view.querySelector('.home-panel');
     const dom = domainAccount();
     const acc = dom.account || {};
     const blocked = dom.managed && !dom.allowed;
@@ -1164,7 +1552,7 @@
       accModeEl.title = modeText;
     }
     if (accActionEl) accActionEl.textContent = dom.managed ? '管理 ›' : '切换 ›';
-    const accAvatar = view.querySelector('.home-mini-avatar canvas');
+    const accAvatar = view.querySelector('.home-mini-avatar canvas, .home-panel-avatar canvas');
     if (accAvatar) drawAvatar(accAvatar).catch(() => {});
 
     const sel = view.querySelector('#homeVersion');
@@ -1178,20 +1566,27 @@
     if (has) {
       const info = versionDisplay(sel);
       nameEl.textContent = info.label;
-      metaEl.textContent = info.meta || '已选择实例';
-      paintVersionIcon(versionIconEl, info.loader);
+      metaEl.textContent = panel
+        ? (info.panelMeta || 'Minecraft')
+        : (info.meta || '已选择实例');
+      paintVersionIcon(versionIconEl, info.loader, info.icon, panel ? 64 : 30);
     } else {
       nameEl.textContent = '选择实例';
-      metaEl.textContent = installed.length ? '点击选择要启动的实例' : '还没有可启动的实例';
-      paintVersionIcon(versionIconEl, '');
+      metaEl.textContent = panel
+        ? 'Minecraft'
+        : (installed.length ? '点击选择要启动的实例' : '还没有可启动的实例');
+      paintVersionIcon(versionIconEl, '', '', panel ? 64 : 30);
     }
     if (btn && !btn.classList.contains('busy')) {
-      btn.textContent = has ? '启动游戏' : '选择实例';
+      setMiniBtnLabel(btn, has ? '启动游戏' : '选择实例');
     }
   }
 
   function renderMinimal(root) {
     home._renderedMode = 'minimal';
+    const styleMode = currentMinimalStyle();
+    home._renderedMinimalStyle = styleMode;
+    const panelMode = styleMode === 'panel';
     clearMiniTimer();
     window.Dom.clear(root);
     root.classList.add('home-minimal-view');
@@ -1208,62 +1603,110 @@
     });
     fillVersions(versionSelect);
 
-    const miniLaunchBtn = h('button.btn.btn-primary.pressable.home-mini-btn', {
-      type: 'button',
-      onclick: async (e) => {
-        e.stopPropagation();
-        const installed = window.Store.get('installed') || [];
-        if (!installed.length || !versionSelect.value) {
-          openInstancePicker(miniLaunchBtn, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState });
-          return;
-        }
-        await doLaunch(miniLaunchBtn);
-      },
-    }, '选择实例');
+    const runLaunch = async () => {
+      const installed = window.Store.get('installed') || [];
+      if (!installed.length || !versionSelect.value) {
+        openInstancePicker(miniLaunchBtn, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState });
+        return;
+      }
+      await doLaunch(miniLaunchBtn);
+    };
+
+    let miniLaunchBtn;
+    if (panelMode) {
+      miniLaunchBtn = h('button.btn.pressable.home-mini-btn.home-panel-launch', {
+        type: 'button',
+        onclick: async (e) => { e.stopPropagation(); await runLaunch(); },
+      }, miniPlaySvg(14), h('span.home-panel-btn-text', null, '选择实例'));
+    } else {
+      miniLaunchBtn = h('button.btn.btn-primary.pressable.home-mini-btn', {
+        type: 'button',
+        onclick: async (e) => { e.stopPropagation(); await runLaunch(); },
+      }, '选择实例');
+    }
 
     const instanceName = h('div.home-mini-instance-name', null, '选择实例');
     const instanceMeta = h('div.home-mini-instance-meta');
-    const versionIcon = h('div.home-mini-icon.home-mini-version-icon');
+    const versionIcon = h('div.home-mini-icon.home-mini-version-icon' + (panelMode ? '.home-panel-pack-icon' : ''));
     const greetingEl = h('div.home-mini-greeting-text');
-    const card = h('div.card.home-mini-card.home-mini-version-card', {
-      title: '点击选择实例',
-      onclick: () => openInstancePicker(card, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState }),
-    },
-      versionIcon,
-      h('div.home-mini-info', null, instanceName, instanceMeta),
-      miniLaunchBtn,
-    );
+
+    let versionTarget;
+    if (panelMode) {
+      versionTarget = h('div.home-mini-version-card.home-panel-target', {
+        title: '点击选择实例',
+        onclick: () => openInstancePicker(versionTarget, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState }),
+      },
+        versionIcon,
+        h('div.home-panel-target-info', null, instanceName, instanceMeta),
+      );
+    } else {
+      versionTarget = h('div.card.home-mini-card.home-mini-version-card', {
+        title: '点击选择实例',
+        onclick: () => openInstancePicker(versionTarget, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState }),
+      },
+        versionIcon,
+        h('div.home-mini-info', null, instanceName, instanceMeta),
+        miniLaunchBtn,
+      );
+    }
 
     const miniAvatar = h('canvas.avatar-canvas', { width: 8, height: 8 });
     const accountName = h('div.home-mini-instance-name.home-mini-account-name');
     const accountMode = h('div.home-mini-instance-meta.home-mini-account-mode');
-    const accountAction = h('span.home-mini-account-action');
-    const accountCard = h('div.card.home-mini-card.home-mini-account-card', {
-      title: '账户',
-      onclick: () => {
-        const dom = domainAccount();
-        // 账户切换仅限个人域；站点型域内只能去账户页管理/登录当前域账号
-        if (dom.managed) { window.app.goto('account'); return; }
-        openAccountPicker(accountCard);
+    let accountCard;
+    if (panelMode) {
+      accountCard = h('div.home-panel-account', {
+        title: '切换账户',
+        onclick: () => {
+          const dom = domainAccount();
+          if (dom.managed) { window.app.goto('account'); return; }
+          openAccountPicker(accountCard);
+        },
       },
-    },
-      h('div.home-mini-icon.home-mini-avatar', null, miniAvatar),
-      h('div.home-mini-info', null, accountName, accountMode),
-      accountAction,
-    );
+        h('div.home-panel-avatar', null, miniAvatar),
+        h('div.home-panel-account-info', null, accountName, accountMode),
+      );
+    } else {
+      const accountAction = h('span.home-mini-account-action');
+      accountCard = h('div.card.home-mini-card.home-mini-account-card', {
+        title: '账户',
+        onclick: () => {
+          const dom = domainAccount();
+          // 账户切换仅限个人域；站点型域内只能去账户页管理/登录当前域账号
+          if (dom.managed) { window.app.goto('account'); return; }
+          openAccountPicker(accountCard);
+        },
+      },
+        h('div.home-mini-icon.home-mini-avatar', null, miniAvatar),
+        h('div.home-mini-info', null, accountName, accountMode),
+        accountAction,
+      );
+    }
 
-    root.append(h('div.home-minimal', null,
-      h('div.home-minimal-inner', null,
-        h('div.home-mini-greeting', null, greetingEl),
-        h('div.home-mini-underline'),
-        h('div.home-mini-cards', null, accountCard, card),
+    if (panelMode) {
+      root.append(h('div.home-minimal', null,
+        h('div.home-panel', null,
+          h('div.home-panel-top', null, accountCard),
+          h('div.home-panel-main', null, versionTarget, miniLaunchBtn),
+          h('div.home-panel-hidden-greeting', null, greetingEl),
+        ),
         versionSelect,
-      ),
-    ));
+      ));
+    } else {
+      root.append(h('div.home-minimal', null,
+        h('div.home-minimal-inner', null,
+          h('div.home-mini-greeting', null, greetingEl),
+          h('div.home-mini-underline'),
+          h('div.home-mini-cards', null, accountCard, versionTarget),
+          versionSelect,
+        ),
+      ));
+    }
 
     els = { versionSelect, launchBtn: miniLaunchBtn, banners: null };
     home._refreshRunningRow = null;
     home._recentRefresh = null;
+    home._pinnedRefresh = null;
     home._refreshTiles = null;
     if (window.Store.state.gameRunning) setLaunching(miniLaunchBtn, false, '再启动一个');
     syncMinimalState();
@@ -1301,6 +1744,7 @@
       return;
     }
     home._renderedMode = 'info';
+    home._renderedMinimalStyle = '';
     root.classList.remove('home-minimal-view');
     clearMiniTimer();
     window.Dom.clear(root);
@@ -1319,7 +1763,7 @@
     fillVersions(versionSelect);
     const initialVersion = versionDisplay(versionSelect);
     const versionIcon = h('span.launch-tile-icon.version-icon');
-    paintVersionIcon(versionIcon, initialVersion.loader);
+    paintVersionIcon(versionIcon, initialVersion.loader, initialVersion.icon);
     const versionTrigger = h('button.launch-tile.launch-tile-version', {
       type: 'button',
       title: initialVersion.full,
@@ -1336,6 +1780,7 @@
 
     const avatar = h('canvas.avatar-canvas', { width: 8, height: 8 });
     const domainAcc = domainAccount();
+    const personalHomeLayout = !domainAcc.managed;
     const playerName = domainAcc.managed && !domainAcc.allowed
       ? '未登录域账号'
       : (domainAcc.account ? domainAcc.account.name : (s.settings ? s.settings.playerName : 'Steve'));
@@ -1390,9 +1835,9 @@
     if (!home._accSub) { home._accSub = true; window.Store.on('account', () => syncPlayerChip()); }
     syncPlayerChip();
 
-    const launchBtn = h('button.btn.btn-primary.btn-lg.launch-btn', {
+    const launchBtn = h('button.btn.btn-primary.btn-lg.launch-btn' + (personalHomeLayout ? '.home-panel-launch' : ''), {
       onclick: () => doLaunch(launchBtn),
-    }, '启 动');
+    }, personalHomeLayout ? [miniPlaySvg(14), h('span.home-panel-btn-text', null, '启动游戏')] : '启 动');
     if (s.gameRunning) setLaunching(launchBtn, false, '再启动一个');
 
     const runningNameEl = h('span.launch-running-name.ellipsis');
@@ -1422,13 +1867,20 @@
       runningNameEl.title = names.join('、');
     }
 
-    const launchCard = h('div.card.launch-card', null,
-      h('div.launch-inner', null,
-        h('div.launch-content', null, playerChip, versionTrigger),
-        runningRow,
-        h('div.launch-btn-row', null, launchBtn),
-      ),
-    );
+    const launchCard = personalHomeLayout
+      ? h('div.card.launch-card.pl-card', null,
+          h('div.pl-inner', null,
+            playerChip,
+            h('div.pl-center', null, versionTrigger, runningRow, launchBtn),
+          ),
+        )
+      : h('div.card.launch-card', null,
+          h('div.launch-inner', null,
+            h('div.launch-content', null, playerChip, versionTrigger),
+            runningRow,
+            h('div.launch-btn-row', null, launchBtn),
+          ),
+        );
 
     // ---------- 公告 ----------
     const activeDomain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
@@ -1498,28 +1950,35 @@
     }
 
     // ---- 组件化首页：卡片可拖拽 / 缩放 / 刷新，互不重叠，页面可滚动 ----
-    const srvCard = serverCard();
+    // 个人域不再显示服务器卡片；站点型域首页仍保留域服务器卡。
+    const managedHome = domainManaged;
+    const srvCard = managedHome ? serverCard() : null;
     const calCard = calendarCard();
-    const recent = recentCard();
+    const pinned = personalHomeLayout ? pinnedCard() : null;
+    const news = personalHomeLayout ? newsCard() : null;
+    const recent = personalHomeLayout ? null : recentCard();
     const widgets = [
-      { id: 'launch', title: '启动', card: launchCard, refresh: () => paintVersionTrigger(els.versionSelect) },
-      { id: 'recent', title: '从最近的项目开始', card: recent, refresh: () => recent.__refresh && recent.__refresh() },
-      { id: 'servers', title: '服务器', card: srvCard, refresh: () => srvCard.__refresh && srvCard.__refresh() },
+      { id: 'launch', title: '启动', card: launchCard, bare: personalHomeLayout, refresh: () => paintVersionTrigger(els.versionSelect) },
+      ...(pinned ? [{ id: 'pinned', title: '固定实例', card: pinned, refresh: () => pinned.__refresh && pinned.__refresh() }] : []),
+      ...(news ? [{ id: 'news', title: 'Minecraft 新闻', card: news, refresh: () => news.__refresh && news.__refresh() }] : []),
+      ...(recent ? [{ id: 'recent', title: '从最近的项目开始', card: recent, refresh: () => home._recentRefresh && home._recentRefresh() }] : []),
+      ...(srvCard ? [{ id: 'servers', title: '服务器', card: srvCard, refresh: () => srvCard.__refresh && srvCard.__refresh() }] : []),
       { id: 'calendar', title: '日历', card: calCard, refresh: () => calCard.__refresh && calCard.__refresh() },
-      { id: 'announce', title: '公告', card: announceCard, refresh: () => fillAnnounce() },
+      ...(domainManaged ? [{ id: 'announce', title: '公告', card: announceCard, refresh: () => fillAnnounce() }] : []),
       { id: 'clock', title: '时钟', card: clockCard(), refresh: () => {} },
     ];
-    const canvas = h('div.home-canvas.mt-12');
+    const canvas = h('div.home-canvas.mt-12' + (personalHomeLayout ? '.personal-home-canvas' : ''));
     root.append(banners, canvas);
     const holderMap = mountWidgets(canvas, widgets);
-    fillAnnounce();
+    if (domainManaged) fillAnnounce();
     els.canvas = canvas;
     void holderMap;
 
     setTimeout(() => drawAvatar(avatar), 800);
     els = { banners, versionSelect, versionTrigger, launchBtn };
     home._refreshRunningRow = refreshRunningRow;
-    home._recentRefresh = () => recent.__refresh && recent.__refresh();
+    home._recentRefresh = recent ? () => recent.__refresh && recent.__refresh() : null;
+    home._pinnedRefresh = pinned ? () => pinned.__refresh && pinned.__refresh() : null;
     refreshRunningRow();
     setTimeout(refreshStatus, 800);
 
@@ -1528,6 +1987,7 @@
       home._subscribed = true;
       window.Store.on('installed', () => {
         if (home._recentRefresh) home._recentRefresh();
+        if (home._pinnedRefresh) home._pinnedRefresh();
         if (window.Store.state.view === 'home') refreshServerCard(false);
       });
       // 游戏运行状态变化（含游戏自行退出）→ 同步启动按钮、运行行与最近项目
@@ -1664,7 +2124,7 @@
     const pick = parseInstKey(els.versionSelect.value);
     const id = pick.id;
     if (!id) {
-      window.Toast.warn('还没有可启动的实例，先去「下载游戏」装一个吧');
+      window.Toast.warn('还没有可启动的实例，先去「下载」装一个吧');
       return;
     }
     const dom = domainAccount();
@@ -1681,7 +2141,7 @@
       // 启动前自动补全缺失依赖（jar 损坏检测在主进程 repair.check 里）
       await window.LaunchFeedback.run(
         () => window.smcl.launch(id, inst ? inst.dir : undefined),
-        { title: '正在启动游戏…', success: '游戏启动成功' }
+        { title: '正在启动游戏…', success: '游戏启动成功', id, dir: inst ? inst.dir : undefined }
       );
       setLaunching(btn, false, '再启动一个');
       window.Store.set({ gameRunning: true });
@@ -1706,7 +2166,7 @@
     } else {
       btn.classList.remove('busy');
       btn.disabled = false;
-      btn.textContent = text || (btn.classList.contains('home-mini-btn') ? '启动游戏' : '启 动');
+      paintMiniBtnIdle(btn, text || (btn.classList.contains('home-mini-btn') ? '启动游戏' : '启 动'));
     }
   }
 
@@ -1733,7 +2193,8 @@
     render,
     onShow() {
       const want = currentHomeMode();
-      if (want !== home._renderedMode) {
+      const styleNow = currentMinimalStyle();
+      if (want !== home._renderedMode || (want === 'minimal' && styleNow !== home._renderedMinimalStyle)) {
         render(rootEl2 || document.querySelector('.view[data-view="home"]'));
         return;
       }

@@ -28,26 +28,37 @@
   }
 
   let subscribed = false;
+  let embedded = false;
+  /** 作为独立页面或嵌入「域内容」时，仅在所属视图可见时响应数据刷新 */
+  function pageActive() {
+    if (!rootEl || !rootEl.isConnected) return false;
+    if (embedded) {
+      const view = rootEl.closest('.view[data-view]');
+      return Boolean(view && view.classList.contains('active'));
+    }
+    return window.Store.state.view === 'servers';
+  }
   /** 实例列表晚于页面加载时，绑定状态起初会显示「未安装」；订阅后自动重绘 */
   function ensureSub() {
     if (subscribed) return;
     subscribed = true;
     window.Store.on('installed', () => {
-      if (rootEl && window.Store.state.view === 'servers') draw();
+      if (pageActive()) draw();
     });
     window.Store.on('domain', () => {
-      if (rootEl && window.Store.state.view === 'servers') draw();
+      if (pageActive()) draw();
     });
     window.addEventListener('swustmcl:servers-changed', () => {
-      if (rootEl && window.Store.state.view === 'servers') draw();
+      if (pageActive()) draw();
     });
   }
 
-  function render(root) {
+  function render(root, opts) {
+    embedded = Boolean(opts && opts.embedded);
     rootEl = root;
     ensureSub();
     window.Dom.clear(root);
-    draw();
+    draw(Boolean(opts && opts.forcePing));
   }
 
   async function draw(forcePing = false) {
@@ -175,16 +186,7 @@
     const dot = statusDot();
     const pb = playersBar(srv);
     const meta = metaLine(srv);
-    const installed = window.Store.get('installed') || [];
-    const boundOk = srv.instanceId && installed.some((v) => v.id === srv.instanceId);
     const pack = srv.pack || null;
-    const canSwitchInstance = !pack || pack.policy !== 'required';
-    const boundLocal = canSwitchInstance && srv.domain && window.ServerBindings
-      ? window.ServerBindings.remembered(srv)
-      : null;
-    const boundText = boundLocal
-      ? ' · 手动实例「' + (boundLocal.displayName || boundLocal.id) + '」'
-      : '';
     const joinBtn = h('button.btn.btn-primary.btn-sm.srv-join.pressable', { style: { flex: '1' }, onclick: () => joinFlow(srv) }, ic('play', 14), '进服');
     window.ServerActions.syncJoinButton(srv, joinBtn);
     const avatarEl = h('div.srv-avatar', null, (srv.name || '?').slice(0, 1));
@@ -199,13 +201,6 @@
             window.ServerActions.packUpdateBadge(srv),
             srv.domain && !pack ? h('span.badge', { title: '域管理员尚未给该服务器绑定整合包' }, '未绑定整合包') : null,
           ),
-          h('div.faint', null,
-            srv.domain
-              ? (pack
-                ? '来自域 · ' + (pack.policy === 'required' ? '必装整合包' : '可选增强包') + boundText
-                : '来自域 · 未绑定整合包' + (boundLocal ? boundText : ' · 进服时选择本地实例'))
-                + ((srv.altHosts || []).length ? ' · 次 IP ' + srv.altHosts.length + ' 个' : '')
-              : srv.instanceId ? (boundOk ? '绑定实例：' + srv.instanceId : '绑定实例未安装：' + srv.instanceId) : '未绑定整合包'),
           window.ServerActions.packUpdateHint(srv),
         ),
         dot,
@@ -370,7 +365,7 @@
     try {
       await window.LaunchFeedback.run(
         () => window.smcl.launch(inst.id, inst.dir, { server: { host: srv.host, port: srv.port } }),
-        { title: '正在进入服务器…', success: '游戏已启动，正在进入服务器' }
+        { title: '正在进入服务器…', success: '游戏已启动，正在进入服务器', id: inst.id, dir: inst.dir }
       );
       window.setLaunchTarget(inst.id, inst.dir);
       window.Store.set({ gameRunning: true });
@@ -383,11 +378,11 @@
     // 只有真正进入服务器页/再次点击导航时探测；焦点切换、程序化 onShow 不触发。
     onShow() { ensureSub(); },
     onEnter() {
-      if (rootEl) { lastPing = {}; draw(true); }
+      if (rootEl && rootEl.isConnected) { lastPing = {}; draw(true); }
       if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
     },
     onReclick() {
-      if (rootEl) { lastPing = {}; draw(true); }
+      if (rootEl && rootEl.isConnected) { lastPing = {}; draw(true); }
       if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
     },
   };

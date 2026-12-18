@@ -11,6 +11,7 @@
   let justRendered = false;
   let renderedRev = null;
   let activeSection = 'appearance';
+  let requestedSection = '';
   let searchQuery = '';
   let logFilter = 'all';
 
@@ -87,7 +88,8 @@
     {
       id: 'game', label: '游戏', icon: ICONS.game,
       items: [
-        { id: 'launch', label: '启动默认值', icon: ICONS.game, desc: '启动行为与下载网络', keywords: '启动 默认 全屏 关闭 托盘 隐藏 版本隔离 下载 网络 源 线程 DoH DNS CurseForge API Key' },
+        { id: 'launch', label: '启动默认值', icon: ICONS.game, desc: '启动行为与默认实例隔离', keywords: '启动 默认 全屏 关闭 托盘 隐藏 版本隔离 自动隐藏' },
+        { id: 'download-res', label: '下载资源', icon: ICONS.download, desc: '下载记录、下载源、并发与限速', keywords: '下载 记录 任务 历史 下载记录 下载任务 下载源 并发 线程 限速 速度 DoH DNS CurseForge API Key 网络' },
         { id: 'java', label: 'Java 与性能', icon: ICONS.cpu, desc: 'Java 运行时、内存、JVM 与显卡', keywords: 'Java JDK 路径 内存 分配 自动优化 优化 JVM 参数 GPU 显卡 高性能 兼容 搜狗 输入法 性能' },
       ],
     },
@@ -252,7 +254,10 @@
         nodes = homeNavPage(s);
         break;
       case 'launch':
-        nodes = [launchDefaultsCard(s), networkCard(s)];
+        nodes = [launchDefaultsCard(s)];
+        break;
+      case 'download-res':
+        nodes = [downloadTasksLinkCard(), networkCard(s)];
         break;
       case 'java':
         nodes = [javaCard(s), memoryCard(s), perfCard(s)];
@@ -301,11 +306,7 @@
     const START_OPTIONS = [
       ['home', '首页'],
       ['versions', '版本管理'],
-      ['servers', '服务器'],
-      ['download', '下载游戏'],
-      ['content', '资源'],
-      ['packs', '整合包'],
-      ['downloads', '记录'],
+      ['download', '下载'],
       ['account', '账户'],
     ];
     const startView = START_OPTIONS.some(([v]) => v === s.startView) ? s.startView : 'home';
@@ -314,16 +315,13 @@
       onchange: (e) => set({ startView: e.target.value }),
     }, ...START_OPTIONS.map(([value, label]) => h('option', { value, selected: value === startView }, label)));
 
-    const hidden = new Set(Array.isArray(s.hiddenNavViews) ? s.hiddenNavViews : []);
     const NAV_TOGGLES = [
       { view: 'account', label: '账户', icon: ICONS.about, desc: '账户与角色管理' },
       { view: 'versions', label: '版本管理', icon: ICONS.game, desc: '已安装实例、MOD 与实例设置' },
-      { view: 'servers', label: '服务器', icon: ICONS.storage, desc: '服务器列表与在线状态' },
-      { view: 'download', label: '下载游戏', icon: ICONS.download, desc: 'Minecraft 与加载器安装' },
-      { view: 'content', label: '资源', icon: ICONS.spark, desc: '模组 / 光影 / 材质包' },
-      { view: 'packs', label: '整合包', icon: ICONS.repo, desc: '导入与导出整合包' },
-      { view: 'downloads', label: '记录', icon: ICONS.update, desc: '下载任务与历史记录' },
+      { view: 'download', label: '下载', icon: ICONS.download, desc: '原版游戏、Mod、整合包与各类资源下载' },
     ];
+    const hidden = new Set((Array.isArray(s.hiddenNavViews) ? s.hiddenNavViews : [])
+      .filter((v) => NAV_TOGGLES.some((item) => item.view === v)));
 
     const navRows = NAV_TOGGLES.map((item) => {
       const sw = h('button.switch' + (!hidden.has(item.view) ? '.on' : ''), {
@@ -353,6 +351,12 @@
 
     const HM_STYLES = [
       {
+        id: 'panel',
+        label: '侧栏面板',
+        desc: '左侧玻璃面板，账户、整合包与启动入口',
+        icon: '<rect x="3" y="4" width="14" height="12" rx="2"/><rect x="4.5" y="5.5" width="4" height="9" rx="1.2"/><rect x="10" y="6" width="5" height="1.8" rx="0.7"/><rect x="10" y="9" width="5" height="1.8" rx="0.7"/>',
+      },
+      {
         id: 'classic',
         label: '经典居中',
         desc: '居中问候，账户与实例卡片上下排列',
@@ -365,7 +369,7 @@
         icon: '<rect x="3" y="4" width="14" height="12" rx="2"/><rect x="10" y="11" width="3" height="2" rx="0.6"/><rect x="13.4" y="11" width="3" height="2" rx="0.6"/>',
       },
     ];
-    let currentMinimalStyle = s.homeMinimalStyle === 'classic' ? 'classic' : 'floating';
+    let currentMinimalStyle = ['classic', 'floating', 'panel'].includes(s.homeMinimalStyle) ? s.homeMinimalStyle : 'floating';
     const hmCardEls = new Map();
     const syncHmCards = () => {
       hmCardEls.forEach((card, id) => card.classList.toggle('active', id === currentMinimalStyle));
@@ -411,7 +415,7 @@
     return [
       h('div.card', null,
         h('div.card-body', null,
-          row('主页布局', '在信息主页和专注的实例启动页之间选择。', homeModeSeg, true),
+          row('主页布局', '在信息主页和极简启动页之间切换。', homeModeSeg, true),
         ),
       ),
       h('div.card', null,
@@ -1558,31 +1562,67 @@
     const mode = wp.mode === 'slideshow' ? 'slideshow' : 'daynight';
 
     const wpPreviewImg = h('div.wp-preview-img');
+    const wpPreviewVideo = h('video.wp-preview-video', { preload: 'metadata', hidden: true });
+    wpPreviewVideo.muted = true;
+    wpPreviewVideo.loop = true;
+    wpPreviewVideo.playsInline = true;
+    wpPreviewVideo.crossOrigin = 'anonymous';
     const wpPreviewMask = h('div.wp-preview-mask');
     const wpPreviewLabel = h('span.wp-preview-label', null, '实时预览');
     const wpPreview = h('div.wp-preview', null,
       wpPreviewImg,
+      wpPreviewVideo,
       wpPreviewMask,
       wpPreviewLabel,
     );
     const updatePreview = () => {
       const info = window.Theme && window.Theme.previewInfo ? window.Theme.previewInfo(window.Store.get('settings') || {}) : null;
       if (!info) return;
+      const isVideo = Boolean(info.isVideo);
       wpPreview.classList.toggle('is-light', info.isLight);
       wpPreview.classList.toggle('is-oled', info.isOled);
       wpPreview.classList.toggle('is-disabled', !info.enabled);
-      wpPreviewImg.style.backgroundImage = info.src ? `url("${String(info.src).replace(/"/g, '\\"')}")` : 'none';
-      wpPreviewImg.style.opacity = info.enabled ? String(info.opacity) : '0';
-      wpPreviewImg.style.filter = `blur(${info.blur}px)`;
-      wpPreviewImg.style.transform = `scale(${info.blur > 0 ? 1 + (info.blur / 40) * 0.18 : 1.03})`;
-      wpPreviewImg.style.backgroundSize = info.fit === 'stretch' ? '100% 100%' : info.fit === 'contain' ? 'contain' : 'cover';
-      wpPreviewImg.style.backgroundRepeat = 'no-repeat';
-      wpPreviewImg.style.backgroundPosition = 'center';
+      if (isVideo) {
+        wpPreviewImg.style.backgroundImage = 'none';
+        wpPreviewVideo.hidden = false;
+        if (wpPreviewVideo.dataset.src !== info.src) {
+          wpPreviewVideo.dataset.src = info.src;
+          wpPreviewVideo.src = info.src;
+          try { wpPreviewVideo.load(); } catch {}
+        }
+        wpPreviewVideo.style.opacity = info.enabled ? String(info.opacity) : '0';
+        wpPreviewVideo.style.filter = `blur(${info.blur}px)`;
+        wpPreviewVideo.style.transform = `scale(${info.blur > 0 ? 1 + (info.blur / 40) * 0.18 : 1})`;
+        wpPreviewVideo.style.objectFit = info.fit === 'stretch' ? 'fill' : info.fit === 'contain' ? 'contain' : 'cover';
+        if (info.enabled && !document.hidden) {
+          try {
+            const p = wpPreviewVideo.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        } else {
+          try { wpPreviewVideo.pause(); } catch {}
+        }
+      } else {
+        wpPreviewVideo.hidden = true;
+        try { wpPreviewVideo.pause(); } catch {}
+        if (wpPreviewVideo.dataset.src) {
+          wpPreviewVideo.dataset.src = '';
+          try { wpPreviewVideo.removeAttribute('src'); wpPreviewVideo.load(); } catch {}
+        }
+        wpPreviewImg.style.backgroundImage = info.src ? `url("${String(info.src).replace(/"/g, '\\"')}")` : 'none';
+        wpPreviewImg.style.opacity = info.enabled ? String(info.opacity) : '0';
+        wpPreviewImg.style.filter = `blur(${info.blur}px)`;
+        wpPreviewImg.style.transform = `scale(${info.blur > 0 ? 1 + (info.blur / 40) * 0.18 : 1.03})`;
+        wpPreviewImg.style.backgroundSize = info.fit === 'stretch' ? '100% 100%' : info.fit === 'contain' ? 'contain' : 'cover';
+        wpPreviewImg.style.backgroundRepeat = 'no-repeat';
+        wpPreviewImg.style.backgroundPosition = 'center';
+      }
       wpPreviewMask.className = 'wp-preview-mask wp-mask-' + info.mask;
       wpPreviewMask.style.opacity = String(info.enabled ? info.dim : 0);
       wpPreviewLabel.textContent = !info.enabled
         ? (info.isOled ? 'OLED 纯黑 · 壁纸已关闭' : '背景壁纸已关闭')
-        : (!info.src ? '尚未设置壁纸，显示主题底色' : (info.mode === 'slideshow' ? '实时预览 · 壁纸轮换' : '实时预览 · 昼夜切换'));
+        : (!info.src ? '尚未设置壁纸，显示主题底色'
+          : (info.isVideo ? '实时预览 · 动态壁纸' : (info.mode === 'slideshow' ? '实时预览 · 壁纸轮换' : '实时预览 · 昼夜切换')));
     };
     updatePreview();
 
@@ -1647,7 +1687,7 @@
         }, window.Dom.icon('trash', 14)),
       ));
     }
-    if (!images.length) listBox.append(h('div.faint', { style: { padding: '6px 0' } }, '还没有壁纸 —— 导入一张或多张，过一段时间自动平滑切换'));
+    if (!images.length) listBox.append(h('div.faint', { style: { padding: '6px 0' } }, '还没有壁纸 —— 导入图片或视频，过一段时间自动平滑切换'));
 
     const interval = slider(wp.intervalMin ?? 10, 1, 120, 1, (v) => saveWp({ intervalMin: v }), (v) => v + ' 分钟');
 
@@ -1672,7 +1712,21 @@
       return ACCENT_OPTIONS.some((o) => o.id === v) ? v : 'brand';
     };
     const sampledHint = h('div.faint.mt-8', null);
+    const paletteRow = h('div.wp-palette-row', { hidden: true });
     const updateSampledHint = () => {
+      window.Dom.clear(paletteRow);
+      paletteRow.hidden = true;
+      const palette = sampled && Array.isArray(sampled.palette) ? sampled.palette.filter(Boolean) : [];
+      if (palette.length && currentAccent() === 'wallpaper') {
+        paletteRow.hidden = false;
+        paletteRow.append(h('span.wp-palette-label', null, '壁纸取色'));
+        palette.slice(0, 6).forEach((hex, i) => {
+          paletteRow.append(h('span.wp-palette-swatch' + (i === 0 ? '.primary' : ''), {
+            style: { background: hex },
+            title: i === 0 ? `壁纸主色 ${hex}` : `壁纸配色 ${hex}`,
+          }));
+        });
+      }
       if (currentAccent() !== 'wallpaper') {
         sampledHint.textContent = '当前使用固定强调色；选择「跟随壁纸取色」后将从当前壁纸提取配色';
         return;
@@ -1682,7 +1736,10 @@
         return;
       }
       if (sampled && sampled.sampled) {
-        sampledHint.textContent = `已从壁纸提取${sampled.theme_source === 'main_tone' ? '整图主色' : '主体色'}：色相 ${sampled.hue}°`;
+        const mainHex = palette[0] ? ` · 主色 ${palette[0]}` : '';
+        sampledHint.textContent = sampled.video
+          ? `已从动态壁纸画面提取配色${mainHex}（随画面自动更新）`
+          : `已从壁纸提取 ${palette.length || 1} 个配色${mainHex}`;
       } else if (sampled) {
         sampledHint.textContent = '壁纸接近纯灰，已自动回落到校徽蓝';
       } else if (wp.enabled) {
@@ -1775,15 +1832,15 @@
 
     const modeRows = mode === 'daynight'
       ? [
-          slotRow('day', '白天壁纸（深色主题）', Boolean(wp.dayImage), '08:00 - 19:00 使用；未设置时用内置白天图'),
-          slotRow('night', '夜间壁纸（深色主题）', Boolean(wp.nightImage || wp.image), '19:00 - 08:00 使用；未设置时用内置夜间图'),
-          slotRow('light', '浅色主题壁纸', Boolean(wp.imageLight), '浅色主题始终使用这张；未设置时用内置浅色图'),
+          slotRow('day', '白天壁纸（深色主题）', Boolean(wp.dayImage), '08:00 - 19:00 使用；支持图片或视频，未设置时用内置白天图'),
+          slotRow('night', '夜间壁纸（深色主题）', Boolean(wp.nightImage || wp.image), '19:00 - 08:00 使用；支持图片或视频，未设置时用内置夜间图'),
+          slotRow('light', '浅色主题壁纸', Boolean(wp.imageLight), '浅色主题始终使用这张；支持图片或视频，未设置时用内置浅色图'),
         ]
       : [
           h('div.field.mt-8', null,
             h('div.row', null,
               h('span.field-label.grow', null, '轮换壁纸（' + images.length + ' 张）'),
-              h('button.btn.btn-primary.btn-sm.pressable', { onclick: () => importTo('list', '壁纸') }, '＋ 导入壁纸'),
+              h('button.btn.btn-primary.btn-sm.pressable', { onclick: () => importTo('list', '壁纸') }, '＋ 导入壁纸/视频'),
             ),
             listBox,
           ),
@@ -1807,9 +1864,7 @@
         h('div.field.mt-8', { style: { marginTop: '0' } },
           h('div.row', null, h('span.field-label.grow', null, '壁纸模式'), modeSeg),
           h('div.field-hint', { style: { marginTop: '4px' } },
-            mode === 'daynight'
-              ? '白天 / 夜间按时间自动切换，切换时平滑淡入淡出'
-              : '多张壁纸按间隔自动轮换，切换时平滑淡入淡出'),
+            '支持图片与 MP4 / WebM / GIF 动态壁纸；多张会按间隔平滑轮换'),
         ),
         ...modeRows,
         h('hr.divider'),
@@ -1823,10 +1878,11 @@
         h('div.appearance-color-section', null,
           h('div.appearance-color-head', null,
             h('div.set-row-label', null, '强调色'),
-            h('div.set-row-desc', null, '选择用于按钮、选中状态和高亮元素的颜色；也可以跟随当前壁纸取色。'),
+            h('div.set-row-desc', null, '选择用于按钮、选中状态和高亮元素的颜色；也可以跟随当前壁纸自动取色。'),
           ),
           h('div.ac-grid', null, ...accentTiles),
           sampledHint,
+          paletteRow,
         ),
       ),
     );
@@ -1889,6 +1945,23 @@
           h('div.set-row-desc', null, '个人域需要填写自己的 CurseForge API Key 才能搜索 CurseForge；不填仍可使用 Modrinth。Key 只保存在本机配置，不会上传。'),
         ),
         h('div.set-row-ctl', { style: { maxWidth: '100%' } }, box),
+      ),
+    );
+  }
+
+  function downloadTasksLinkCard() {
+    return h('div.card.settings-link-card', null,
+      h('button.settings-link-row', {
+        type: 'button',
+        title: '查看下载任务与历史记录',
+        onclick: () => window.app.goto('downloads'),
+      },
+        h('span.settings-link-icon', null, svg(ICONS.download, 18)),
+        h('span.settings-link-main', null,
+          h('span.settings-link-title', null, '下载记录'),
+          h('span.settings-link-desc', null, '查看正在进行的下载任务与历史记录'),
+        ),
+        h('span.settings-link-arrow', null, '→'),
       ),
     );
   }
@@ -2132,7 +2205,7 @@
           h('li', null, '站点型域与域内容：公告、服务器、活动报名与玩家衣柜'),
           h('li', null, '多启动器目录识别：PCL / HMCL / 美西螈实例自动发现'),
           h('li', null, '整合包增量发布、更新合并与旧版本文件管理'),
-          h('li', null, '深浅双主题、自定义壁纸与壁纸取色'),
+          h('li', null, '深浅双主题、动态壁纸与壁纸取色'),
           h('li', null, '皮肤站签名清单更新，体积 / SHA-256 / zip 结构三重校验'),
         ),
         h('div.gh-readme-section-title', null, '快速开始'),
@@ -2285,10 +2358,21 @@
   window.Pages = window.Pages || {};
   window.Pages.settings = {
     render,
-    /** 资源页跳转：切换至启动默认值页的下载与网络卡片，滚动到 CurseForge Key 并聚焦 */
+    /** 供其它页面跳转：切到指定设置分区（保留下一次进入的目标） */
+    openSection(id) {
+      if (!NAV_MAP[id]) return;
+      requestedSection = id;
+      activeSection = id;
+      if (!rootEl) return;
+      rootEl.querySelectorAll('.settings-nav-item').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.section === id);
+      });
+      paintPage();
+    },
+    /** 资源页跳转：切换至「下载资源」页的下载与网络卡片，滚动到 CurseForge Key 并聚焦 */
     focusCfKey() {
       if (!rootEl) return;
-      if (activeSection !== 'launch') selectSection('launch');
+      if (activeSection !== 'download-res') selectSection('download-res');
       setTimeout(() => {
         const el = rootEl && rootEl.querySelector('#cfKeyField');
         if (!el) return;
@@ -2307,6 +2391,21 @@
       const rev = Number.isFinite(s.rev) ? s.rev : null;
       if (rev != null && rev === renderedRev) return;
       renderAll();
+    },
+    /** 每次从其它页面进入设置默认回到首项；仅明确指定（如下载设置）时保留目标分区 */
+    onEnter() {
+      if (!rootEl) return;
+      const target = requestedSection || 'appearance';
+      requestedSection = '';
+      if (activeSection !== target) {
+        activeSection = target;
+        rootEl.querySelectorAll('.settings-nav-item').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.section === target);
+        });
+        paintPage();
+      }
+      const mainEl = document.getElementById('main');
+      if (mainEl) mainEl.scrollTop = 0;
     },
     onSettingsChanged() { if (rootEl && window.Store.get('view') === 'settings') renderAll(); },
   };

@@ -413,16 +413,32 @@ body.theme-light .log-line .log-time { color: rgba(28, 35, 48, 0.4); }
 body.theme-light .topbar { background: rgba(255, 255, 255, 0.72); border-bottom-color: rgba(20, 30, 50, 0.08); }
 body.theme-light .winbtn:hover { background: rgba(20, 30, 50, 0.08); color: #1c2330; }
 
-/* ------------------------------------------------------------ 顶栏运行状态 */
+/* ------------------------------------------------------------ 顶栏运行状态（跟随主题色与壁纸背景） */
 .topbar-status {
   display: flex; align-items: center; gap: 8px;
   margin-right: 10px; padding: 4px 12px;
-  border-radius: 999px; border: 1px solid var(--card-border);
-  background: rgba(0, 0, 0, 0.25);
-  font-size: 12px; color: var(--text-dim);
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--card-border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--chrome-bg, rgba(10, 14, 22, 0.42)));
+  color: var(--chrome-text, var(--text));
+  font-size: 12px; font-weight: 550;
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   -webkit-app-region: no-drag;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
-.topbar-status .pulse-dot { flex: none; }
+.topbar-status .pulse-dot {
+  flex: none;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: none;
+}
+.topbar-status .pulse-dot.running {
+  background: #3dd68c;
+  box-shadow: 0 0 0 3px rgba(61, 214, 140, 0.18);
+  animation: pulse 1.6s infinite;
+}
 .topbar-stopbtn {
   padding: 2px 10px; border-radius: 6px; border: 1px solid rgba(229, 72, 77, 0.4);
   background: rgba(229, 72, 77, 0.15); color: #ff8d92;

@@ -288,6 +288,54 @@ function pclMcVersion(instDir) {
   }
 }
 
+const PACK_ICON_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon' };
+const packIconCache = new Map();
+
+/** PCL 自定义图标：版本目录/PCL/Setup.ini 的 Logo 字段（通常是 PCL\Logo.png） */
+function pclLogoRel(instDir) {
+  try {
+    const ini = fs.readFileSync(path.join(instDir, 'PCL', 'Setup.ini'), 'utf8');
+    const custom = (ini.match(/^LogoCustom\s*:\s*(.+)$/mi) || [])[1];
+    if (custom && /^false$/i.test(custom.trim())) return '';
+    const raw = (ini.match(/^Logo\s*:\s*(.+)$/mi) || [])[1];
+    if (!raw) return '';
+    const root = path.resolve(instDir);
+    const resolved = path.resolve(root, raw.trim().replace(/\\/g, '/'));
+    const rootPrefix = (root.endsWith(path.sep) ? root : root + path.sep).toLowerCase();
+    if (resolved.toLowerCase() !== root.toLowerCase() && !resolved.toLowerCase().startsWith(rootPrefix)) return '';
+    return path.relative(root, resolved);
+  } catch {
+    return '';
+  }
+}
+
+/** 读取实例自带的整合包图标（dataURL）；文件缺失或失效时返回 '' */
+function packIconDataUrl(instDir, meta) {
+  const names = [];
+  if (meta && meta.packIcon) names.push(path.basename(String(meta.packIcon)));
+  const pclLogo = pclLogoRel(instDir);
+  if (pclLogo) names.push(pclLogo);
+  for (const n of ['swustmcl-pack-icon.png', 'swustmcl-pack-icon.jpg', 'swustmcl-pack-icon.jpeg', 'swustmcl-pack-icon.webp', 'icon.png', 'icon.ico', 'pack.png']) {
+    if (!names.includes(n)) names.push(n);
+  }
+  for (const rel of names) {
+    const file = path.join(instDir, rel);
+    const mime = PACK_ICON_MIME[path.extname(file).toLowerCase()];
+    if (!mime) continue;
+    try {
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > 2 * 1024 * 1024) continue;
+      const key = `${file}|${st.size}|${st.mtimeMs}`;
+      if (packIconCache.has(key)) return packIconCache.get(key);
+      const url = `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
+      if (packIconCache.size > 120) packIconCache.clear();
+      packIconCache.set(key, url);
+      return url;
+    } catch {}
+  }
+  return '';
+}
+
 /**
  * 扫描多个游戏目录下的实例（跨目录汇总）
  * @param {Array<{path:string,name:string,kind:string}>} gameDirs
@@ -370,6 +418,8 @@ function listInstalled(gameDirs) {
         hasJar: fs.existsSync(clientJarPath(d.path, id, json)),
         isolated: layout ? true : dirsLib.isIsolatedInstance(instDir),
         displayName: meta.displayName || (layout && String(ymcl.cfg.name || '')) || '',
+        icon: packIconDataUrl(instDir, meta),
+        category: String(meta.category || 'auto'),
         mergedFrom: meta.mergedFrom || '',
         versionId: layout ? ymcl.versionId : '',
         mods: countEntries(path.join(instDir, 'mods')),

@@ -216,7 +216,7 @@ input[type="range"].slider::-webkit-slider-thumb:hover { transform: scale(1.15);
   transition: transform var(--dur-fast) var(--ease);
 }
 .switch.on { background: var(--accent); border-color: transparent; }
-.switch.on::after { transform: translateX(18px); }
+.switch.on::after { transform: translateX(18px); background: var(--accent-contrast, #fff); }
 
 /* 分段选择 */
 .seg {

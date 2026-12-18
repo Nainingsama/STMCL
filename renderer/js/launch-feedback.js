@@ -101,8 +101,24 @@
       }
       closeModal(false);
       const msg = cleanError(error);
-      if (/取消/.test(msg)) window.Toast.info('已取消启动');
-      else window.Toast.error(msg);
+      if (/取消/.test(msg)) {
+        window.Toast.info('已取消启动');
+      } else if (window.CrashReport && typeof window.CrashReport.showError === 'function') {
+        let target = {};
+        try { target = JSON.parse(localStorage.getItem('swustmcl.launchTarget') || 'null') || {}; } catch {}
+        try {
+          window.CrashReport.showError(error, {
+            id: (options && options.id) || target.id || '',
+            dir: (options && options.dir) || target.dir || '',
+            kind: 'launch',
+            dialogTitle: '游戏启动失败',
+          });
+        } catch {
+          window.Toast.error(msg);
+        }
+      } else {
+        window.Toast.error(msg);
+      }
       // 域账号令牌失效时，进服失败后自动弹一次该域的皮肤站登录。
       try {
         const managed = window.DomainContext && window.DomainContext.managed && window.DomainContext.managed();

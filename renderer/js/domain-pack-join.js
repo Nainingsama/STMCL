@@ -205,7 +205,7 @@
         ),
         footer: [
           h('button.btn', { onclick: () => { modal.close(false); resolve(false); } }, '取消'),
-          h('button.btn.btn-primary', { onclick: () => { modal.close(true); resolve(true); } }, update ? '更新并启动' : '安装并启动'),
+          h('button.btn.btn-primary', { onclick: () => { modal.close(true); resolve(true); } }, update ? '更新并进服' : '安装并进服'),
         ],
       });
       modal.then((ok) => { if (!ok) resolve(false); });
@@ -219,7 +219,7 @@
       const choose = (value) => { modal.close(value); };
       const buttons = [];
       if (local) {
-        buttons.push(h('button.btn.btn-primary', { onclick: () => choose({ type: 'local', instance: local }) }, '本地实例启动'));
+        buttons.push(h('button.btn.btn-primary', { onclick: () => choose({ type: 'local', instance: local }) }, '本地实例进服'));
       }
       buttons.push(h('button.btn' + (local ? '.btn-ghost' : '.btn-primary'), {
         onclick: () => choose({ type: 'pack' }),
@@ -332,7 +332,7 @@
     if (!srv) return null;
     const installed = installedList();
     if (!installed.length) {
-      window.Toast.warn('还没有安装实例，请先到「下载游戏」安装');
+      window.Toast.warn('还没有安装实例，请先到「下载」安装');
       return null;
     }
     const pack = srv.pack && srv.pack.id ? srv.pack : null;
@@ -587,7 +587,7 @@
     if (bound) {
       await window.LaunchFeedback.run(
         () => window.smcl.launch(bound.id, bound.dir),
-        { title: '正在启动游戏…', success: '游戏启动成功' }
+        { title: '正在启动游戏…', success: '游戏启动成功', id: bound.id, dir: bound.dir }
       );
       window.setLaunchTarget(bound.id, bound.dir);
       return true;
@@ -601,7 +601,7 @@
     }
     await window.LaunchFeedback.run(
       () => window.smcl.launch(inst.id, inst.dir),
-      { title: '正在启动游戏…', success: '游戏启动成功' }
+      { title: '正在启动游戏…', success: '游戏启动成功', id: inst.id, dir: inst.dir }
     );
     window.setLaunchTarget(inst.id, inst.dir);
     return true;
@@ -615,7 +615,7 @@
     if (!inst || !inst.id) return false;
     await window.LaunchFeedback.run(
       () => window.smcl.launch(inst.id, inst.dir, { server: { host: srv.host, port: srv.port } }),
-      { title: '正在进入服务器…', success: '游戏已启动，正在进入服务器' }
+      { title: '正在进入服务器…', success: '游戏已启动，正在进入服务器', id: inst.id, dir: inst.dir }
     );
     window.setLaunchTarget(inst.id, inst.dir);
     return true;

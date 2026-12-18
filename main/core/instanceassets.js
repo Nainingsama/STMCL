@@ -8,6 +8,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { nativeImage } = require('electron');
+const AdmZip = require('adm-zip');
 
 const safe = require('./safe');
 const dirs = require('./dirs');
@@ -32,7 +33,65 @@ function gameDirOf(dir, id) {
  * @param {boolean} withThumbs 是否生成截图缩略图
  */
 const thumbCache = new Map(); // key -> dataURL
+const packThumbCache = new Map(); // 资源包 / 光影包内置图标
 const countCache = new Map(); // folder|kind -> {t,count}
+const PACK_ICONS = {
+  resourcepacks: ['pack.png', 'icon.png', 'logo.png', 'pack.jpg', 'icon.jpg'],
+  shaderpacks: ['shaders/pack.png', 'pack.png', 'icon.png', 'logo.png', 'shaders/icon.png'],
+};
+
+function imageThumb(buf, maxW = 160) {
+  if (!buf || !buf.length || buf.length > 2 * 1024 * 1024) return '';
+  try {
+    const img = nativeImage.createFromBuffer(buf);
+    if (!img || img.isEmpty()) return '';
+    const s0 = img.getSize();
+    if (!s0.width || !s0.height) return '';
+    const w = Math.min(maxW, s0.width);
+    const h = Math.max(1, Math.round(s0.height * (w / s0.width)));
+    return img.resize({ width: w, height: h, quality: 'good' }).toDataURL();
+  } catch {
+    return '';
+  }
+}
+
+function packThumbOf(fp, st, kind, isDir) {
+  const candidates = PACK_ICONS[kind];
+  if (!candidates) return '';
+  const key = `${fp}|${st.size}|${st.mtimeMs}`;
+  if (packThumbCache.has(key)) return packThumbCache.get(key);
+  let out = '';
+  try {
+    if (isDir) {
+      for (const rel of candidates) {
+        const file = path.join(fp, ...rel.split('/'));
+        try {
+          const s = fs.statSync(file);
+          if (!s.isFile() || s.size > 2 * 1024 * 1024) continue;
+          out = imageThumb(fs.readFileSync(file));
+          if (out) break;
+        } catch {}
+      }
+    } else if (/\.zip$/i.test(fp) && st.size <= 100 * 1024 * 1024) {
+      const zip = new AdmZip(fp);
+      const entries = zip.getEntries();
+      for (const rel of candidates) {
+        const ent = entries.find((e) => String(e.entryName || '').replace(/\\/g, '/').toLowerCase() === rel);
+        if (!ent) continue;
+        const size = Number((ent.header && ent.header.size) || 0);
+        if (size > 2 * 1024 * 1024) continue;
+        const buf = ent.getData();
+        if (buf && buf.length <= 2 * 1024 * 1024) out = imageThumb(buf);
+        if (out) break;
+      }
+    }
+  } catch {
+    out = '';
+  }
+  if (packThumbCache.size > 300) packThumbCache.clear();
+  packThumbCache.set(key, out);
+  return out;
+}
 
 async function list(dir, id, kind, withThumbs = true) {
   const spec = KINDS[kind];
@@ -51,12 +110,21 @@ async function list(dir, id, kind, withThumbs = true) {
     processed += 1;
     if (processed % 8 === 0) await new Promise((r) => setImmediate(r)); // 让出主进程，避免大截图目录卡死
     if (st.isDirectory()) {
-      items.push({ name: n, path: fp, size: 0, mtime: st.mtimeMs, dir: true });
+      const item = { name: n, path: fp, size: 0, mtime: st.mtimeMs, dir: true };
+      if (PACK_ICONS[kind]) {
+        const t = packThumbOf(fp, st, kind, true);
+        if (t) item.thumb = t;
+      }
+      items.push(item);
       continue;
     }
     const ext = path.extname(n).toLowerCase();
     if (spec.exts.length && !spec.exts.includes(ext)) continue;
     const it = { name: n, path: fp, size: st.size, mtime: st.mtimeMs, dir: false };
+    if (PACK_ICONS[kind]) {
+      const t = packThumbOf(fp, st, kind, false);
+      if (t) it.thumb = t;
+    }
     if (kind === 'screenshots' && withThumbs) {
       const key = `${fp}|${st.size}|${st.mtimeMs}`;
       if (thumbCache.has(key)) {

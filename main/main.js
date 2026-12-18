@@ -177,6 +177,7 @@ const core = {
   account: require('./core/account'),
   modpack: require('./core/modpack'),
   content: require('./core/content'),
+  mcnews: require('./core/mcnews'),
   updater: require('./core/updater'),
   wallpaper: require('./core/wallpaper'),
   gpu: require('./core/gpu'),
@@ -1247,7 +1248,7 @@ ipcMain.handle('settings:save', (_e, patch) => {
         out.updateChannel = value === 'beta' ? 'beta' : 'stable';
         break;
       case 'startView':
-        out.startView = ['home', 'versions', 'servers', 'download', 'content', 'packs', 'downloads', 'account'].includes(value)
+        out.startView = ['home', 'versions', 'download', 'account'].includes(value)
           ? value
           : 'home';
         break;
@@ -1255,7 +1256,7 @@ ipcMain.handle('settings:save', (_e, patch) => {
         out.homeMode = value === 'minimal' ? 'minimal' : 'info';
         break;
       case 'homeMinimalStyle':
-        out.homeMinimalStyle = value === 'classic' ? 'classic' : 'floating';
+        out.homeMinimalStyle = ['classic', 'floating', 'panel'].includes(value) ? value : 'floating';
         break;
       case 'homeMinimalWallpaper':
         out.homeMinimalWallpaper = Boolean(value);
@@ -1271,7 +1272,7 @@ ipcMain.handle('settings:save', (_e, patch) => {
         break;
       }
       case 'hiddenNavViews': {
-        const allowedNav = new Set(['account', 'versions', 'servers', 'download', 'content', 'packs', 'downloads']);
+        const allowedNav = new Set(['account', 'versions', 'download']);
         out.hiddenNavViews = Array.isArray(value)
           ? Array.from(new Set(value.map(String).filter((v) => allowedNav.has(v))))
           : [];
@@ -1441,6 +1442,48 @@ ipcMain.handle('version:command', (_e, payload) => {
   const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
   const built = core.launch.build(id, { sourceDir: dir });
   return built.command;
+});
+
+ipcMain.handle('version:exportCommand', async (_e, payload) => {
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
+  let built;
+  try {
+    built = core.launch.build(id, { sourceDir: dir });
+  } catch (e) {
+    throw new Error('生成启动命令失败：' + String((e && e.message) || e));
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const safeId = String(id).replace(/[<>:"/\\|?*]/g, '_').slice(0, 60) || 'instance';
+  const save = await dialog.showSaveDialog(win, {
+    title: '导出启动脚本',
+    defaultPath: path.join(app.getPath('desktop'), `${safeId}-启动脚本-${stamp}.bat`),
+    filters: [{ name: 'Windows 批处理脚本', extensions: ['bat', 'cmd'] }],
+  });
+  if (save.canceled || !save.filePath) return { ok: false, canceled: true };
+  const quote = (v) => {
+    const s = String(v === null || v === undefined ? '' : v).replace(/[\r\n]/g, ' ');
+    if (!s) return '""';
+    if (!/[\s"&|<>^()%!]/.test(s)) return s;
+    return '"' + s.replace(/"/g, '\\"') + '"';
+  };
+  const line = [quote(built.java), ...(built.args || []).map(quote)].join(' ');
+  const content = [
+    '@echo off',
+    'chcp 65001 >nul',
+    'cd /d ' + quote(built.cwd || dir),
+    line,
+    'echo.',
+    'pause',
+    '',
+  ].join('\r\n');
+  try {
+    fs.writeFileSync(save.filePath, content, 'utf8');
+    log.info(`启动脚本已导出：${id} → ${save.filePath}`);
+    return { ok: true, file: save.filePath };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
 });
 
 ipcMain.handle('version:delete', async (_e, payload) => {
@@ -1813,31 +1856,45 @@ async function launchGame(payload, signal) {
   // 日志按「实际启动实例目录」分文件，不同目录同名实例也不会共用
   const logInstanceDir = core.versions.instanceDir(dir || settingsLib.ensureGameDir(), id);
   core.instancelog.append(logInstanceDir, `[启动器] 启动游戏：${id}（内存 ${memoryMB}M${s.autoMemory ? ' · 自动分配' : ''}）`);
+  let processErrorNotified = false;
+  let sessionRec = null;
   const proc = core.launch.launch(id, options, {
     onLog: (line, isErr) => {
       log.game(line, isErr);
       core.instancelog.append(logInstanceDir, line);
     },
-    onExit: (code) => {
-      log.info(`游戏进程退出：${id}，退出码 ${code}`);
-      core.instancelog.append(logInstanceDir, `[启动器] 游戏进程退出，退出码 ${code}`);
+    onExit: (code, exitSignal) => {
+      log.info(`游戏进程退出：${id}，退出码 ${code}${exitSignal ? '，信号 ' + exitSignal : ''}`);
+      core.instancelog.append(logInstanceDir, `[启动器] 游戏进程退出，退出码 ${code}${exitSignal ? '，信号 ' + exitSignal : ''}`);
       core.history.record({ id, dir, start: sessionStart, end: Date.now() });
       gameProcs.delete(sessionId);
-      send('game:exit', { id, pid: proc.pid || 0, code, running: gameProcs.size });
+      send('game:exit', {
+        id, pid: proc.pid || 0, code, signal: exitSignal || '', dir,
+        manual: Boolean(sessionRec && sessionRec.killed),
+        errorNotified: processErrorNotified,
+        running: gameProcs.size,
+      });
       if (autoHiddenForGame && gameProcs.size === 0) showMainWindow();
     },
     onError: (err) => {
+      processErrorNotified = true;
       log.error(`游戏进程错误（${id}）：${err.message}`);
       core.instancelog.append(logInstanceDir, `[启动器] 游戏进程错误：${err.message}`);
       gameProcs.delete(sessionId);
-      send('game:error', { message: err.message, id, pid: proc.pid || 0, running: gameProcs.size });
+      send('game:error', {
+        message: err.message, id, pid: proc.pid || 0, dir,
+        manual: Boolean(sessionRec && sessionRec.killed),
+        running: gameProcs.size,
+      });
       if (autoHiddenForGame && gameProcs.size === 0) showMainWindow();
     },
   });
-  gameProcs.set(sessionId, { id, dir, start: sessionStart, proc });
+  sessionRec = { id, dir, start: sessionStart, proc, killed: false };
+  gameProcs.set(sessionId, sessionRec);
 
   // 取消可能发生在下载/补全/Java 检测阶段；进程刚创建后也要立即撤销。
   if (signal && signal.aborted) {
+    sessionRec.killed = true;
     try { proc.child.kill(); } catch {}
     gameProcs.delete(sessionId);
     throw abortedError();
@@ -1857,7 +1914,7 @@ ipcMain.handle('game:kill', async (_e, payload) => {
   let killed = 0;
   for (const [sid, rec] of gameProcs.entries()) {
     if (wantPid && rec.proc.pid !== wantPid) continue;
-    try { rec.proc.child.kill(); killed += 1; gameProcs.delete(sid); } catch {}
+    try { rec.killed = true; rec.proc.child.kill(); killed += 1; gameProcs.delete(sid); } catch {}
   }
   if (autoHiddenForGame && gameProcs.size === 0) showMainWindow();
   return { ok: killed > 0, killed };
@@ -2727,10 +2784,41 @@ ipcMain.handle('log:instance:export', async (_e, payload) => {
     return { ok: false, error: String((e && e.message) || e) };
   }
 });
+ipcMain.handle('log:crash:export', async (_e, payload = {}) => {
+  let report = String(payload.report || '').slice(0, 3 * 1024 * 1024);
+  const lines = Array.isArray(payload.lines) ? payload.lines.map(String) : [];
+  if (!report) {
+    const rows = ['星启 STMCL 错误报告', '时间：' + new Date().toLocaleString('zh-CN', { hour12: false })];
+    if (payload.id) rows.push('实例：' + payload.id);
+    if (payload.dir) rows.push('实例目录：' + payload.dir);
+    if (payload.exitCode !== null && payload.exitCode !== undefined) rows.push('退出码：' + payload.exitCode);
+    if (payload.title) rows.push('类型：' + payload.title);
+    if (payload.reason) rows.push('原因：' + payload.reason);
+    rows.push('', '── 最近日志 ──');
+    rows.push(...(lines.length ? lines.slice(-150) : ['（没有可用的日志内容）']));
+    report = rows.join('\n');
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const safeId = String(payload.id || 'game').replace(/[<>:"/\\|?*]/g, '_').slice(0, 60) || 'game';
+  const save = await dialog.showSaveDialog(win, {
+    title: '导出失败日志',
+    defaultPath: path.join(app.getPath('desktop'), `${safeId}-crash-${stamp}.log`),
+    filters: [{ name: '日志文件', extensions: ['log', 'txt'] }],
+  });
+  if (save.canceled || !save.filePath) return { ok: false, canceled: true };
+  try {
+    fs.writeFileSync(save.filePath, report, 'utf8');
+    log.info(`失败日志已导出：${payload.id || ''} → ${save.filePath}`);
+    return { ok: true, file: save.filePath };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+});
 
 // ---------- 更新日志（公告卡片）----------
 ipcMain.handle('app:release-notes', () => core.releasenotes.latest());
 ipcMain.handle('app:release-notes-all', () => core.releasenotes.all());
+ipcMain.handle('minecraft:news', () => core.mcnews.list());
 
 // ---------- 关闭确认（渲染层主题化弹窗）
 const mwState = { allowClose: false, promptAt: 0 };
@@ -2828,6 +2916,7 @@ ipcMain.handle('wallpaper:palette', (_e, payload) => {
   const source = String((payload && (payload.source || payload.image)) || '');
   return wall.theme(source);
 });
+ipcMain.handle('wallpaper:framePalette', (_e, payload) => wall.themeForFrame(payload || {}));
 
 // ---------- 显卡偏好 ----------
 // ---------- 实例级管理 ----------
@@ -2843,6 +2932,87 @@ ipcMain.handle('instance:settings:save', (_e, payload) => {
   const patch = (payload && payload.patch) || {};
   const instDir = core.versions.instanceDir(dir, id);
   return core.instances.saveSettings(instDir, patch);
+});
+
+/** 用图片文件替换实例图标（写到实例目录的 swustmcl-pack-icon.*，优先于 PCL 图标） */
+ipcMain.handle('instance:icon:pick', async (_e, payload) => {
+  const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const instDir = core.versions.instanceDir(dir, id);
+  if (!fs.existsSync(instDir)) throw new Error('实例目录不存在');
+  const picked = await dialog.showOpenDialog(win, {
+    title: '选择实例图标',
+    properties: ['openFile'],
+    filters: [{ name: '图片文件', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico', 'gif'] }],
+  });
+  if (picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
+  const src = picked.filePaths[0];
+  const ext = path.extname(src).toLowerCase();
+  const normalized = ext === '.jpeg' ? '.jpg' : ext;
+  if (!['.png', '.jpg', '.webp', '.ico', '.gif'].includes(normalized)) {
+    throw new Error('仅支持 PNG / JPG / WebP / ICO / GIF 图片');
+  }
+  let st;
+  try { st = fs.statSync(src); } catch { throw new Error('图标文件不存在'); }
+  if (!st.isFile()) throw new Error('请选择图片文件');
+  if (st.size > 2 * 1024 * 1024) throw new Error('图标图片不能超过 2MB');
+  const buf = fs.readFileSync(src);
+  const head = (n) => buf.subarray(0, n);
+  let magicOk = false;
+  if (normalized === '.png') magicOk = buf.length >= 8 && head(8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  else if (normalized === '.jpg') magicOk = buf.length >= 3 && head(3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+  else if (normalized === '.gif') magicOk = buf.length >= 4 && ['GIF8'].includes(head(4).toString('ascii'));
+  else if (normalized === '.webp') magicOk = buf.length >= 12 && head(4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  else if (normalized === '.ico') magicOk = buf.length >= 4 && head(4).equals(Buffer.from([0x00, 0x00, 0x01, 0x00]));
+  if (!magicOk) throw new Error('图标文件内容不是有效的图片');
+  try {
+    for (const ent of fs.readdirSync(instDir, { withFileTypes: true })) {
+      if (ent.isFile() && /^swustmcl-pack-icon\./i.test(ent.name)) {
+        try { fs.unlinkSync(path.join(instDir, ent.name)); } catch {}
+      }
+    }
+    const dest = path.join(instDir, 'swustmcl-pack-icon' + normalized);
+    fs.writeFileSync(dest, buf);
+    log.info(`实例图标已更新：${id}（${normalized}）`);
+    return { ok: true, file: dest };
+  } catch (e) {
+    throw new Error('保存图标失败：' + String((e && e.message) || e));
+  }
+});
+
+ipcMain.handle('instance:icon:reset', (_e, payload) => {
+  const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const instDir = core.versions.instanceDir(dir, id);
+  let removed = 0;
+  try {
+    for (const ent of fs.readdirSync(instDir, { withFileTypes: true })) {
+      if (ent.isFile() && /^swustmcl-pack-icon\./i.test(ent.name)) {
+        try { fs.unlinkSync(path.join(instDir, ent.name)); removed += 1; } catch {}
+      }
+    }
+  } catch {}
+  return { ok: true, removed };
+});
+
+/** 快捷打开实例目录（版本 / 存档 / Mod / 截图等），不存在时自动创建 */
+const INSTANCE_FOLDER_MAP = { version: '', saves: 'saves', mods: 'mods', screenshots: 'screenshots', resourcepacks: 'resourcepacks', shaderpacks: 'shaderpacks' };
+ipcMain.handle('instance:folder', async (_e, payload) => {
+  const dir = String((payload && payload.dir) || settingsLib.all().mcDir);
+  const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
+  const kind = String((payload && payload.kind) || '');
+  if (!Object.prototype.hasOwnProperty.call(INSTANCE_FOLDER_MAP, kind)) throw new Error('不支持的目录类型');
+  const instDir = core.versions.instanceDir(dir, id);
+  if (!fs.existsSync(instDir)) throw new Error('实例目录不存在');
+  const base = kind === 'version' ? instDir : ((payload && payload.isolated === false) ? dir : instDir);
+  const target = kind === 'version' ? base : path.join(base, INSTANCE_FOLDER_MAP[kind]);
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    await shell.openPath(target);
+    return true;
+  } catch (e) {
+    throw new Error('打开目录失败：' + String((e && e.message) || e));
+  }
 });
 
 ipcMain.handle('instance:rename', async (_e, payload) => {

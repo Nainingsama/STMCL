@@ -13,7 +13,7 @@
     let latestState = window.DomainPackJoin.cachedState(srv);
     let busy = false;
     const btn = h('button.btn.btn-ghost.' + size, {
-      title: '下载/启动整合包（不自动进服）',
+      title: '下载/更新整合包（进服时使用）',
       onclick: async () => {
         if (busy) return;
         busy = true;
@@ -47,6 +47,7 @@
       const upToDate = Boolean(st.upToDate);
       btn.dataset.upToDate = upToDate ? '1' : '0';
       btn.dataset.outdated = outdated ? '1' : '0';
+      btn.style.display = '';
       btn.classList.toggle('btn-primary', outdated);
       btn.classList.toggle('btn-ghost', !outdated);
       if (!current) {
@@ -57,8 +58,10 @@
         btn.title = `更新整合包 v${st.currentVersion || 0} → v${st.latest || 0}`
           + (st.pack && st.pack.policy === 'required' ? '（必装包，更新后才能进服）' : '（可选更新）');
       } else if (upToDate) {
-        btn.textContent = '启动';
-        btn.title = '启动游戏（不自动进服）';
+        // 已是最新整合包时不单独显示「启动」按钮，统一由「进服」进入服务器
+        btn.style.display = 'none';
+        btn.textContent = '进服';
+        btn.title = '进入服务器';
       } else {
         btn.textContent = '下载整合包';
         btn.title = '下载并安装整合包（不自动进服）';
@@ -131,7 +134,7 @@
       btn.disabled = outdated;
       btn.title = outdated
         ? `必装整合包需先更新到 v${st.latest || 0}（当前 v${st.currentVersion || 0}）`
-        : '启动并进入服务器';
+        : '进入服务器';
     };
     const cached = window.DomainPackJoin.cachedState(srv);
     if (cached) apply(cached);
@@ -143,7 +146,7 @@
   function pickInstance(srv, installed, options = {}) {
     return new Promise((resolve) => {
       if (!installed.length) {
-        window.Toast.warn('还没有安装实例，请先到「下载游戏」安装');
+        window.Toast.warn('还没有安装实例，请先到「下载」安装');
         return resolve(null);
       }
       const serverVer = String(srv.mcVersion || srv.version || '');
@@ -195,7 +198,7 @@
               }
               m.close(picked || null);
             },
-          }, '启动并记住'),
+          }, '进服并记住'),
         ],
       });
       m.then((r) => resolve(r || null));

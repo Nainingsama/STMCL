@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data: smcl-wall: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; font-src 'self' data:" />
+        content="default-src 'self'; img-src 'self' data: smcl-wall: https:; media-src 'self' smcl-wall:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; font-src 'self' data:" />
   <title>STMCL</title>
   <style>
 html, body { background: #0b0e14; color: #e9edf5; }
@@ -16,6 +16,10 @@ html, body { background: #0b0e14; color: #e9edf5; }
   <link rel="stylesheet" href="css/components.css" />
   <link rel="stylesheet" href="css/pages.css" />
   <link rel="stylesheet" href="css/domain-content.css" />
+  <link rel="stylesheet" href="css/download-center.css" />
+  <link rel="stylesheet" href="css/download-history.css" />
+  <link rel="stylesheet" href="css/sidebar.css" />
+  <link rel="stylesheet" href="css/wallpaper.css" />
 </head>
 <body>
   <div id="bootSplash"><div class="boot-logo">星启 STMCL</div><div class="boot-spinner"></div></div>
@@ -23,6 +27,7 @@ html, body { background: #0b0e14; color: #e9edf5; }
   <div id="wallpaper" class="wallpaper" hidden>
     <div class="wallpaper-img" id="wallpaperImg"></div>
     <div class="wallpaper-img" id="wallpaperImg2"></div>
+    <video id="wallpaperVideo" class="wallpaper-video" muted loop playsinline preload="auto" crossorigin="anonymous" hidden></video>
     <div class="wallpaper-mask" id="wallpaperMask"></div>
   </div>
   <script>
@@ -91,46 +96,30 @@ html, body { background: #0b0e14; color: #e9edf5; }
         </div>
 
         <nav class="nav" id="nav">
-          <button class="nav-item active" data-view="home">
+          <button class="nav-item active" data-view="home" data-tip="首页" aria-label="首页">
             <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M3 9.5L10 3l7 6.5V17a1 1 0 01-1 1h-4v-5H8v5H4a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
             <span>首页</span>
           </button>
-          <button class="nav-item" data-view="account">
+          <button class="nav-item" data-view="account" data-tip="账户" aria-label="账户">
             <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 17c1-3.4 3.6-5 6.5-5s5.5 1.6 6.5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
             <span>账户</span>
           </button>
-          <button class="nav-item" data-view="versions">
+          <button class="nav-item" data-view="versions" data-tip="版本管理" aria-label="版本管理">
             <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><rect x="3" y="3" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="3" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="11" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="11" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
             <span>版本管理</span>
           </button>
-          <button class="nav-item" data-view="servers">
-            <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><rect x="3" y="4" width="14" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="11" width="14" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 6.5h.1M6 13.5h.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <span>服务器</span>
-          </button>
-          <button class="nav-item" data-view="download">
+          <button class="nav-item" data-view="download" data-tip="下载" aria-label="下载">
             <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M10 3v9m0 0l-3.5-3.5M10 12l3.5-3.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span>下载游戏</span>
+            <span>下载</span>
           </button>
-          <button class="nav-item" data-view="content">
-            <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6.5a3.5 3.5 0 100 7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
-            <span>资源</span>
-          </button>
-          <button class="nav-item" data-view="packs">
-            <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M3.5 7.5L10 4l6.5 3.5v5L10 16l-6.5-3.5zM3.5 7.5L10 11l6.5-3.5M10 11v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
-            <span>整合包</span>
-          </button>
-          <button class="nav-item" data-view="downloads">
-            <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.8 1.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-            <span>记录</span>
-          </button>
-          <button class="nav-item" data-view="settings">
+          <button class="nav-item" data-view="settings" data-tip="设置" aria-label="设置">
             <span class="nav-icon"><svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M19.1 14.6a1.6 1.6 0 00.3 1.8l.1.1a1.9 1.9 0 11-2.7 2.7l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5v.2a1.9 1.9 0 11-3.8 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a1.9 1.9 0 11-2.7-2.7l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3.2a1.9 1.9 0 010-3.8h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a1.9 1.9 0 112.7-2.7l.1.1a1.6 1.6 0 001.8.3h.1a1.6 1.6 0 001-1.5V3.2a1.9 1.9 0 013.8 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a1.9 1.9 0 112.7 2.7l-.1.1a1.6 1.6 0 00-.3 1.8v.1a1.6 1.6 0 001.5 1h.2a1.9 1.9 0 010 3.8h-.1a1.6 1.6 0 00-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
             <span>设置</span>
           </button>
         </nav>
 
         <!-- 当前域 -->
-        <button class="domain-card" id="domainCard" title="切换域">
+        <button class="domain-card" id="domainCard" data-tip="切换域" aria-label="切换域">
           <span class="domain-card-icon" id="domainCardIcon">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 9.5 10 4l6.5 5.5V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg>
           </span>
@@ -140,13 +129,13 @@ html, body { background: #0b0e14; color: #e9edf5; }
           </span>
           <span class="domain-card-arrow">›</span>
         </button>
-        <button class="nav-item domain-content-btn" id="domainContentBtn" data-view="domaincontent" title="域内容" hidden>
+        <button class="nav-item domain-content-btn" id="domainContentBtn" data-view="domaincontent" data-tip="域内容" aria-label="域内容" hidden>
           <span class="nav-icon"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.2l1.9 4 4.4.5-3.3 2.9.9 4.3-3.9-2.2-3.9 2.2.9-4.3L3.7 7.7l4.4-.5z"/></svg></span>
           <span>域内容</span>
         </button>
 
         <!-- 底部账号卡片 -->
-        <button class="account-card" id="accountCard" title="账号">
+        <button class="account-card" id="accountCard" data-tip="账号" aria-label="账号">
           <span class="avatar-wrap"><canvas id="sidebarAvatar" width="8" height="8" class="avatar-canvas"></canvas></span>
           <span class="account-meta">
             <span class="account-name" id="accountName">Steve</span>
@@ -161,11 +150,8 @@ html, body { background: #0b0e14; color: #e9edf5; }
         <div class="views" id="views">
           <section class="view active" data-view="home"></section>
           <section class="view" data-view="versions"></section>
-          <section class="view" data-view="servers"></section>
           <section class="view" data-view="download"></section>
           <section class="view" data-view="downloads"></section>
-          <section class="view" data-view="packs"></section>
-          <section class="view" data-view="content"></section>
           <section class="view" data-view="domaincontent"></section>
           <section class="view" data-view="saves"></section>
           <section class="view" data-view="account"></section>
@@ -200,12 +186,14 @@ html, body { background: #0b0e14; color: #e9edf5; }
   <script src="js/domain-pack-join.js"></script>
   <script src="js/server-actions.js"></script>
   <script src="js/launch-feedback.js"></script>
+  <script src="js/crash-report.js"></script>
   <script src="js/pages/versions.js"></script>
   <script src="js/pages/servers.js"></script>
   <script src="js/pages/download.js"></script>
   <script src="js/pages/downloads.js"></script>
   <script src="js/pages/packs.js"></script>
   <script src="js/pages/content.js"></script>
+  <script src="js/pages/download-center.js"></script>
   <script src="js/pages/saves.js"></script>
   <script src="js/pages/settings.js"></script>
   <script src="js/pages/account.js"></script>

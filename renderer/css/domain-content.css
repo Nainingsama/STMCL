@@ -2,22 +2,8 @@
    域内容：活动列表 / 活动详情 / 玩家衣柜
    ============================================================ */
 
-/* 侧栏域内容按钮（紧贴当前域切换按钮下方） */
-.domain-content-btn {
-  width: calc(100% - 8px);
-  margin: 0 4px 7px;
-  padding: 8px 10px;
-  flex: none;
-  font-size: 12.5px;
-  border-radius: 10px;
-}
+/* 侧栏域内容按钮由 sidebar.css 统一为固定窄栏方形按钮 */
 .domain-content-btn[hidden] { display: none !important; }
-.domain-content-btn .nav-icon { width: 18px; }
-.sidebar.collapsed .domain-content-btn { justify-content: center; padding: 10px 0; width: 100%; margin: 0 0 6px; }
-.sidebar.collapsed .domain-content-btn > span:not(.nav-icon) { display: none; }
-@media (max-width: 1100px) {
-  .domain-content-btn { justify-content: center; padding: 10px 0; width: 100%; margin: 0 0 6px; }
-}
 
 .domain-content-page { padding-bottom: 26px; }
 .dc-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; }

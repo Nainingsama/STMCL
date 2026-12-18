@@ -98,9 +98,8 @@
   }
 
   const VIEW_TITLES = {
-    home: '首页', versions: '版本管理', download: '下载游戏',
-    account: '账户', downloads: '记录', servers: '服务器',
-    packs: '整合包', content: '资源', domaincontent: '域内容', saves: '存档', settings: '设置',
+    home: '首页', versions: '版本管理', download: '下载',
+    account: '账户', downloads: '下载任务', domaincontent: '域内容', saves: '存档', settings: '设置',
   };
 
   // 页面切换动画期间快速连点会排队多个 switchNow，导致两个 view 同时 active
@@ -115,17 +114,41 @@
     current: 'home',
 
     async goto(view, opts) {
+      opts = opts || {};
+      // 兼容旧入口：资源/整合包统一进入下载页对应分类；服务器入口归入当前域内容。
+      if (view === 'content') {
+        view = 'download';
+        if (!opts.category) opts = { ...opts, category: 'mod' };
+      } else if (view === 'packs') {
+        view = 'download';
+        if (!opts.category) opts = { ...opts, category: 'packs' };
+      } else if (view === 'servers') {
+        const domain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
+        if (domain && !domain.personal) {
+          if (window.Pages.domaincontent && window.Pages.domaincontent.setTab) {
+            window.Pages.domaincontent.setTab('servers', true);
+          }
+          view = 'domaincontent';
+        } else {
+          view = 'home';
+        }
+      }
       if (!VIEW_TITLES[view]) return;
+      const targetCategory = view === 'download' && opts.category ? String(opts.category) : '';
       if (view === pendingView) return;
       if (view === this.current && !pendingView) {
+        if (targetCategory && window.Pages.download && window.Pages.download.openCategory) {
+          window.Pages.download.openCategory(targetCategory);
+          return;
+        }
         // 重复点击当前导航：不重新切页，但允许页面做一次受控刷新（如首页重新探测服务器）。
-        if (opts && opts.reclick) {
+        if (opts.reclick) {
           const page = Pages[view];
           if (page && page.onReclick) page.onReclick();
         }
         return;
       }
-      const fromHistory = Boolean(opts && opts.fromHistory);
+      const fromHistory = Boolean(opts.fromHistory);
 
       // 取消上一次尚未完成的切换，最后一次点击优先
       navSeq++;
@@ -184,6 +207,7 @@
         if (mainEl) mainEl.scrollTop = 0;
       };
 
+      if (targetCategory) window.__pendingDownloadCategory = targetCategory;
       // 立即切页：旧版会等 140ms 退出动画，快速连点会明显发顿。
       // 页面本身已有 viewIn 淡入动画，不需要再等待退出定时器。
       switchNow();
@@ -242,11 +266,18 @@
         const ctx = av.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, av.width, av.height);
       };
+      const setAccountTip = (text) => {
+        const card = document.getElementById('accountCard');
+        if (!card) return;
+        card.dataset.tip = text;
+        card.setAttribute('aria-label', text);
+      };
       if (domain && !domain.personal) {
         if (!acc || acc.mode !== 'authlib' || normalizeRoot(acc.root) !== domainRoot) {
           document.getElementById('accountName').textContent = '未登录域账号';
           document.getElementById('accountMode').textContent = domain.name;
           document.getElementById('accountMode').title = domain.name;
+          setAccountTip('未登录域账号');
           clearSidebarAvatar();
           return;
         }
@@ -255,10 +286,12 @@
         document.getElementById('accountName').textContent = '未登录';
         document.getElementById('accountMode').textContent = domain && !domain.personal ? domain.name : '点击登录';
         document.getElementById('accountMode').title = '';
+        setAccountTip('未登录');
         clearSidebarAvatar();
         return;
       }
       document.getElementById('accountName').textContent = acc.name;
+      setAccountTip(acc.name || '账户');
       const modeLabel = acc.mode === 'msa' ? '正版' : acc.mode === 'authlib' ? ((window.Store.get('settings') || {}).authlibNames || {})[acc.root] || acc.serverName || '皮肤站' : '离线';
       document.getElementById('accountMode').textContent = domain && !domain.personal ? domain.name : modeLabel;
       document.getElementById('accountMode').title = domain && !domain.personal ? domain.name : '';
@@ -558,9 +591,11 @@
     const applyMinimalModeClasses = (settings) => {
       const st = settings || window.Store.get('settings') || {};
       const minimal = st.homeMode === 'minimal';
+      const minimalStyle = st.homeMinimalStyle === 'classic' ? 'classic' : st.homeMinimalStyle === 'panel' ? 'panel' : 'floating';
       document.body.classList.toggle('home-minimal-active', minimal);
-      document.body.classList.toggle('home-minimal-style-classic', minimal && st.homeMinimalStyle === 'classic');
-      document.body.classList.toggle('home-minimal-style-floating', minimal && st.homeMinimalStyle !== 'classic');
+      document.body.classList.toggle('home-minimal-style-classic', minimal && minimalStyle === 'classic');
+      document.body.classList.toggle('home-minimal-style-floating', minimal && minimalStyle === 'floating');
+      document.body.classList.toggle('home-minimal-style-panel', minimal && minimalStyle === 'panel');
       document.body.classList.toggle('home-minimal-wallpaper', minimal && st.homeMinimalWallpaper === true);
     };
     applyMinimalModeClasses(state.settings);
@@ -846,7 +881,11 @@
       const wrap = document.getElementById('topbarStatus');
       if (!wrap) return;
       wrap.hidden = false;
-      document.getElementById('topbarDot').style.background = n ? '#3dd68c' : 'rgba(150,160,180,0.6)';
+      const dot = document.getElementById('topbarDot');
+      if (dot) {
+        dot.style.background = '';
+        dot.classList.toggle('running', n > 0);
+      }
       const installed = window.Store.state.installed || [];
       const names = runningGames.map((g) => {
         const v = installed.find((x) => x.id === g.id && (!g.dir || x.dir === g.dir));
@@ -866,10 +905,18 @@
       runningGames.push({ id: (p && p.id) || '?', pid: (p && p.pid) || 0 });
       syncTopbarStatus();
     });
-    window.smcl.onGameExit(({ pid, code }) => {
+    window.smcl.onGameExit((payload = {}) => {
+      const { pid, code, manual, errorNotified } = payload;
       dropRunning(pid);
       syncTopbarStatus();
-      if (code) window.Toast.warn(`游戏已退出（代码 ${code}）—— 可在「版本管理 → 实例 → 日志」查看原因`, 6000);
+      const failed = !manual && !errorNotified && (code === null || code === undefined || Number(code) !== 0);
+      if (failed && window.CrashReport && typeof window.CrashReport.handleExit === 'function') {
+        Promise.resolve(window.CrashReport.handleExit(payload)).catch(() => {});
+        return;
+      }
+      if (errorNotified) return;
+      if (code && !manual) window.Toast.warn(`游戏已退出（代码 ${code}）—— 可在「版本管理 → 实例 → 日志」查看原因`, 6000);
+      else if (manual) window.Toast.info('游戏已退出');
       else window.Toast.info(`游戏已退出（代码 ${code ?? '-'}）`);
     });
     // 关闭启动器询问（主题化弹窗）
@@ -904,10 +951,16 @@
         window.smcl.closeChoice({ action, remember: r }).catch(() => {});
       }
     });
-    window.smcl.onGameError(({ message, pid }) => {
+    window.smcl.onGameError((payload = {}) => {
+      const { message, pid, manual } = payload;
       dropRunning(pid);
       syncTopbarStatus();
-      window.Toast.error(`游戏进程错误：${message}`);
+      if (manual) return;
+      if (window.CrashReport && typeof window.CrashReport.handleGameError === 'function') {
+        Promise.resolve(window.CrashReport.handleGameError(payload)).catch(() => {});
+      } else {
+        window.Toast.error(`游戏进程错误：${message}`);
+      }
     });
     document.getElementById('topbarStopBtn').addEventListener('click', async (e) => {
       if (runningGames.length <= 1) {
@@ -1073,10 +1126,8 @@
           okText: '去导入',
         });
         if (!ok) return;
-        if (window.app.current !== 'packs') window.app.goto('packs');
-        setTimeout(() => {
-          if (window.Pages.packs && window.Pages.packs.importPath) window.Pages.packs.importPath(p);
-        }, 360);
+        if (window.Pages.packs && window.Pages.packs.importPath) window.Pages.packs.importPath(p);
+        else window.Toast.warn('整合包模块尚未加载');
         return;
       }
       const dt = e.dataTransfer || {};

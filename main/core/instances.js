@@ -68,6 +68,13 @@ function saveSettings(instanceDir, patch = {}) {
         out.isolate = v === 'auto' ? 'auto' : Boolean(v);
         break;
       }
+      case 'category': {
+        const allowed = new Set(['auto', 'normal', 'modded', 'rare', 'fool']);
+        const c = String(v || 'auto');
+        if (!allowed.has(c)) throw new Error('不支持的版本分类');
+        out.category = c;
+        break;
+      }
       case 'jvmArgs': {
         const s = String(v || '');
         if (s.length > 2000) throw new Error('JVM 参数过长');

@@ -31,6 +31,176 @@ function readZip(file) {
   return { zip, entries: zip.getEntries() };
 }
 
+// ---------------------------------------------------------------- 整合包自定义图标
+const PACK_ICON_FILE = 'swustmcl-pack-icon';
+const MAX_PACK_ICON_BYTES = 2 * 1024 * 1024;
+const ICON_MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon' };
+const ICON_EXT_BY_MIME = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/x-icon': 'ico' };
+const ICON_SKIP_DIRS = new Set([
+  'mods', 'config', 'defaultconfigs', 'libraries', 'assets', 'resourcepacks', 'shaderpacks',
+  'saves', 'screenshots', 'kubejs', 'scripts', 'ftbquests', 'quests', 'patchouli_books',
+  'replays', 'logs', 'crash-reports', 'backups', 'downloads', 'natives',
+]);
+
+function normalizeEntryPath(name) {
+  return String(name || '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+}
+
+function sniffImageMime(buf) {
+  if (!buf || !buf.length) return '';
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (buf.length >= 6 && /^GIF8[79]a$/.test(buf.subarray(0, 6).toString('ascii'))) return 'image/gif';
+  if (buf.length >= 4 && buf[0] === 0 && buf[1] === 0 && (buf[2] === 1 || buf[2] === 2) && buf[3] === 0) return 'image/x-icon';
+  return '';
+}
+
+function readIconEntry(zip, entry) {
+  if (!entry || entry.isDirectory) return null;
+  try {
+    const declared = Number(entry.header && entry.header.size) || 0;
+    if (declared > MAX_PACK_ICON_BYTES) return null;
+    const buf = entry.getData();
+    if (!buf || !buf.length || buf.length > MAX_PACK_ICON_BYTES) return null;
+    const mime = sniffImageMime(buf);
+    if (!mime) return null;
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 从整合包条目中寻找自定义图标。
+ * 支持清单显式字段（icon/logo/packIcon）、Prism iconKey，以及常见的 icon/pack/logo 图片命名。
+ */
+function findPackIcon(zip, entries, hints = {}) {
+  const map = new Map();
+  for (const e of entries) {
+    if (e.isDirectory) continue;
+    const n = normalizeEntryPath(e.entryName);
+    if (!n) continue;
+    map.set(n.toLowerCase(), { e, n });
+  }
+  const roots = [...new Set((hints.roots || ['']).map((r) => normalizeEntryPath(r).replace(/\/+$/, '')))];
+  const tryEntry = (hit) => {
+    if (!hit) return null;
+    const dataUrl = readIconEntry(zip, hit.e);
+    return dataUrl ? { dataUrl, path: hit.n } : null;
+  };
+
+  for (const raw of (hints.explicit || [])) {
+    const value = String(raw || '').trim();
+    if (!value) continue;
+    if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)) {
+      const m = value.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+      if (!m) continue;
+      const buf = Buffer.from(m[2], 'base64');
+      const mime = sniffImageMime(buf);
+      if (mime && buf.length <= MAX_PACK_ICON_BYTES) return { dataUrl: `data:${mime};base64,${buf.toString('base64')}`, path: '' };
+      continue;
+    }
+    if (/^https?:\/\//i.test(value)) continue;
+    const clean = normalizeEntryPath(value.split(/[?#]/)[0]);
+    if (!clean) continue;
+    const refs = [clean.toLowerCase()];
+    if (!/\.[a-z0-9]+$/i.test(clean)) refs.push((clean + '.png').toLowerCase());
+    for (const ref of refs) {
+      for (const root of roots) {
+        const hit = map.get(root ? `${root.toLowerCase()}/${ref}` : ref);
+        const found = tryEntry(hit);
+        if (found) return found;
+      }
+    }
+  }
+
+  const iconKey = normalizeEntryPath(hints.iconKey || '').replace(/^icons?\//i, '');
+  if (iconKey && !/^default$/i.test(iconKey) && !iconKey.split('/').includes('..')) {
+    const stem = iconKey.replace(/\.[a-z0-9]+$/i, '');
+    for (const root of roots) {
+      for (const ext of Object.keys(ICON_MIME_BY_EXT)) {
+        for (const rel of [`icons/${stem}.${ext}`, `${stem}.${ext}`, `icon.${ext}`]) {
+          const hit = map.get((root ? `${root.toLowerCase()}/${rel}` : rel).toLowerCase());
+          const found = tryEntry(hit);
+          if (found) return found;
+        }
+      }
+    }
+  }
+
+  let best = null;
+  for (const hit of map.values()) {
+    const parts = hit.n.toLowerCase().split('/');
+    const base = parts[parts.length - 1];
+    const ext = (base.match(/\.([a-z0-9]+)$/) || [])[1] || '';
+    if (!ICON_MIME_BY_EXT[ext]) continue;
+    const stem = base.slice(0, -(ext.length + 1));
+    const known = ['icon', 'pack', 'logo', 'modpack', 'pack_icon', 'pack-icon', 'packicon'].includes(stem)
+      || /^(icon|pack|logo|modpack)[-_]/.test(stem)
+      || stem.endsWith('-icon') || stem.endsWith('_icon');
+    if (!known) continue;
+    if (parts.length > 5) continue;
+    const dirs = parts.slice(0, -1);
+    if (dirs.some((seg) => ICON_SKIP_DIRS.has(seg))) continue;
+    const parent = dirs.join('/');
+    let score = -dirs.length * 8;
+    if (roots.some((r) => parent === (r ? r.toLowerCase() : ''))) score += 60;
+    if (parent === '' || parent === 'overrides' || parent === '.minecraft' || parent === 'minecraft') score += 90;
+    else if (parts.length <= 3) score += 30;
+    if (stem === 'icon' || stem === 'pack') score += 40;
+    if (stem === 'icon' && ext === 'png') score += 25;
+    if (stem === 'pack' && ext === 'png') score += 20;
+    if (!best || score > best.score) best = { hit, score };
+  }
+  return best ? tryEntry(best.hit) : null;
+}
+
+function attachPackIcon(info, zip, entries, hints) {
+  try {
+    const icon = findPackIcon(zip, entries, hints || {});
+    if (icon) info.icon = icon.dataUrl;
+  } catch {}
+  return info;
+}
+
+function decodePackIcon(dataUrl) {
+  const m = String(dataUrl || '').match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+  if (!m) return null;
+  let buf;
+  try { buf = Buffer.from(m[2], 'base64'); } catch { return null; }
+  if (!buf || !buf.length || buf.length > MAX_PACK_ICON_BYTES) return null;
+  const mime = sniffImageMime(buf);
+  if (!mime) return null;
+  const ext = ICON_EXT_BY_MIME[mime] || ICON_MIME_BY_EXT[(m[1].split('/')[1] || '').replace('jpeg', 'jpg')];
+  if (!ext) return null;
+  return { buf, ext };
+}
+
+/** 保存整合包图标与实例元数据（保留已有字段） */
+async function persistInstancePackMeta(instanceDir, info) {
+  const metaFile = path.join(instanceDir, 'swustmcl-instance.json');
+  let meta = {};
+  try { meta = JSON.parse(await fsp.readFile(metaFile, 'utf8')) || {}; } catch {}
+  let changed = false;
+  const decoded = decodePackIcon(info && info.icon);
+  if (decoded) {
+    const filename = `${PACK_ICON_FILE}.${decoded.ext}`;
+    await fsp.writeFile(path.join(instanceDir, filename), decoded.buf);
+    for (const ext of new Set(Object.values(ICON_EXT_BY_MIME))) {
+      if (ext === decoded.ext) continue;
+      try { await fsp.unlink(path.join(instanceDir, `${PACK_ICON_FILE}.${ext}`)); } catch {}
+    }
+    meta.packIcon = filename;
+    changed = true;
+  }
+  if (changed) {
+    try { await fsp.writeFile(metaFile, JSON.stringify(meta, null, 2), 'utf8'); } catch {}
+  }
+  return meta;
+}
+
+
 /**
  * 解析整合包结构，返回预览信息（不动磁盘）。
  * @returns {null | {format, name, mcVersion, loader, loaderVersion, modCount, files:[{path,size,downloads,hashes,projectID,fileID}], overridesDir}}
@@ -65,7 +235,13 @@ function inspect(file) {
 
   if (!manifest) {
     const prism = prismpack.detect(zip, entries);
-    if (prism) return prism.info;
+    if (prism) {
+      const prefix = String(prism.info.prismRoot || '');
+      return attachPackIcon(prism.info, zip, entries, {
+        roots: [prefix, prefix + String(prism.info.gameDirPrefix || '.minecraft/'), ''],
+        iconKey: prism.info.iconKey || '',
+      });
+    }
     // PCL / HMCL 导出的裸目录包：根目录直接是 mods/ config/ 等
     const hasOverrides = entries.some((e) => {
       const n = e.entryName.replace(/\\/g, '/');
@@ -75,17 +251,22 @@ function inspect(file) {
     format = 'raw';
     const modCount = entries.filter((e) => /^mods\/[^/]+\.jar$/i.test(e.entryName.replace(/\\/g, '/'))).length;
     let mcVersion = '', loader = '', loaderVersion = '', packName = '';
+    let packMeta = {};
     try {
       const metaEntry = findEntry('stmcl-pack.json');
       if (metaEntry) {
-        const meta = JSON.parse(zip.readAsText(metaEntry)) || {};
-        mcVersion = meta.minecraft || '';
-        loader = meta.loader || '';
-        loaderVersion = meta.loaderVersion || '';
-        packName = meta.name || '';
+        packMeta = JSON.parse(zip.readAsText(metaEntry)) || {};
+        mcVersion = packMeta.minecraft || '';
+        loader = packMeta.loader || '';
+        loaderVersion = packMeta.loaderVersion || '';
+        packName = packMeta.name || '';
       }
     } catch {}
-    return { format, name: packName || path.basename(file).replace(/\.(zip|mrpack)$/i, ''), mcVersion, loader, loaderVersion, modCount, files: [], overridesDir: '' };
+    const rawInfo = { format, name: packName || path.basename(file).replace(/\.(zip|mrpack)$/i, ''), mcVersion, loader, loaderVersion, modCount, files: [], overridesDir: '' };
+    return attachPackIcon(rawInfo, zip, entries, {
+      roots: ['', '.minecraft', 'minecraft', 'PCL'],
+      explicit: [packMeta.icon, packMeta.logo, packMeta.packIcon],
+    });
   }
 
   let mcVersion = '', loader = '', loaderVersion = '';
@@ -148,12 +329,12 @@ function inspect(file) {
       return n.startsWith(`${ovPrefix}mods/`) && /\.jar$/i.test(n);
     }).length;
 
-  return {
+  const result = {
     format,
     name: manifest.name || path.basename(file).replace(/\.(zip|mrpack)$/i, ''),
     version: manifest.version || '',
     author: manifest.author || (manifest.authors || []).map((a) => a.name).join(', '),
-    description: manifest.summary || '',
+    description: manifest.summary || manifest.description || '',
     mcVersion,
     loader,
     loaderVersion,
@@ -162,6 +343,13 @@ function inspect(file) {
     overridesDir,
     entryCount: entries.length,
   };
+  return attachPackIcon(result, zip, entries, {
+    roots: ['', overridesDir, '.minecraft', 'minecraft'],
+    explicit: [
+      manifest.icon, manifest.logo, manifest.packIcon,
+      manifest.launcherMeta && manifest.launcherMeta.icon,
+    ],
+  });
 }
 
 /**
@@ -265,6 +453,7 @@ async function importPack(file, info, hooks = {}) {
         if (!usedByOthers) fs.rmSync(baseDir, { recursive: true, force: true });
       } catch {}
     }
+    await persistInstancePackMeta(instanceDir, info);
     try { fs.unlinkSync(importingMarker); } catch {}
     report({ stage: 'done', message: '导入完成', percent: 100 });
     log.info(`Prism/MultiMC 实例导入完成：${instanceId}${warnings.length ? `（${warnings.length} 个警告）` : ''}`);
@@ -475,6 +664,7 @@ async function importPack(file, info, hooks = {}) {
 
   try { fs.unlinkSync(importingMarker); } catch {}
   report({ stage: 'done', message: '导入完成', percent: 100 });
+  await persistInstancePackMeta(instanceDir, info);
   log.info(`整合包导入完成：${instanceId}${warnings.length ? `（${warnings.length} 个警告）` : ''}`);
   return { id: instanceId, dir: instanceDir, warnings };
 }

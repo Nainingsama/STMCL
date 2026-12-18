@@ -10,16 +10,26 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { app, dialog, protocol, net, nativeImage } = require('electron');
-const { pathToFileURL } = require('url');
+const { Readable } = require('stream');
+const { app, dialog, protocol, nativeImage } = require('electron');
 const palette = require('./palette');
 
 const SCHEME = 'smcl-wall';
 const HOST = 'local';
-const MAX_BYTES = 32 * 1024 * 1024;
-const NAME_RE = /^wall-[0-9]{10,16}\.(png|jpg|webp|gif|bmp|avif)$/;
+const MAX_BYTES = 512 * 1024 * 1024;
+const NAME_RE = /^wall-[0-9]{10,16}\.(png|jpe?g|webp|gif|bmp|avif|mp4|webm|mov|m4v|ogv)$/;
+const VIDEO_RE = /\.(mp4|webm|mov|m4v|ogv)$/i;
+const MIME_BY_EXT = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+  gif: 'image/gif', bmp: 'image/bmp', avif: 'image/avif',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg',
+};
 // 内置预设壁纸：渲染层用 assets/... 路径引用，主进程只认这几个文件名
 const PRESET_RE = /^assets\/(default-wallpaper(?:-day|-light)?\.png)$/;
+
+function isVideoName(name) {
+  return typeof name === 'string' && VIDEO_RE.test(name);
+}
 
 function root() {
   return path.join(app.getPath('userData'), 'wallpapers');
@@ -49,8 +59,8 @@ function urlFor(name) {
   return isManaged(name) ? `${SCHEME}://${HOST}/${name}` : '';
 }
 
-/** 读前 16 字节判真实类型，防止改扩展名的非图片文件混入 */
-function sniff(file) {
+/** 读前 16 字节判真实类型，防止改扩展名的非图片/视频文件混入 */
+function sniff(file, extHint = '') {
   let head;
   try {
     const fd = fs.openSync(file, 'r');
@@ -60,12 +70,21 @@ function sniff(file) {
   } catch {
     return '';
   }
+  const ext = String(extHint || path.extname(file) || '').toLowerCase().replace(/^\./, '');
+  const ascii = head.toString('ascii', 0, 16);
+  if (ext === 'webm') {
+    return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3 ? 'webm' : '';
+  }
+  if (ext === 'ogv') return ascii.slice(0, 4) === 'OggS' ? 'ogv' : '';
+  if (ext === 'mp4' || ext === 'mov' || ext === 'm4v') {
+    return ascii.slice(4, 8) === 'ftyp' ? 'mp4' : '';
+  }
   if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return 'png';
   if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'jpg';
-  if (head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP') return 'webp';
-  if (head.toString('ascii', 0, 3) === 'GIF') return 'gif';
+  if (ascii.slice(0, 4) === 'RIFF' && ascii.slice(8, 12) === 'WEBP') return 'webp';
+  if (ascii.slice(0, 3) === 'GIF') return 'gif';
   if (head[0] === 0x42 && head[1] === 0x4d) return 'bmp';
-  if (head.toString('ascii', 4, 8) === 'ftyp') return 'avif';
+  if (ascii.slice(4, 8) === 'ftyp') return 'avif';
   return '';
 }
 
@@ -96,14 +115,15 @@ function importFile(src, keepList) {
   try {
     stat = fs.statSync(file);
   } catch {
-    throw new Error('图片不存在或无法读取');
+    throw new Error('文件不存在或无法读取');
   }
-  if (!stat.isFile()) throw new Error('请选择一张图片');
-  if (stat.size > MAX_BYTES) throw new Error(`图片过大（${(stat.size / 1024 / 1024).toFixed(1)} MB），上限 32 MB`);
-  if (stat.size < 128) throw new Error('文件内容异常，可能不是图片');
+  if (!stat.isFile()) throw new Error('请选择图片或视频文件');
+  if (stat.size > MAX_BYTES) throw new Error(`文件过大（${(stat.size / 1024 / 1024).toFixed(1)} MB），上限 512 MB`);
+  if (stat.size < 128) throw new Error('文件内容异常，可能不是有效的图片或视频');
 
-  const kind = sniff(file);
-  if (!kind) throw new Error('无法识别的图片格式，请使用 PNG / JPG / WebP / GIF / BMP');
+  const ext = path.extname(file);
+  const kind = sniff(file, ext);
+  if (!kind) throw new Error('无法识别的文件格式，请使用 PNG / JPG / WebP / GIF / BMP / MP4 / WebM / MOV');
 
   const dir = ensureDir();
   const name = `wall-${Date.now()}.${kind}`;
@@ -114,17 +134,17 @@ function importFile(src, keepList) {
     fs.renameSync(tmp, dest);
   } catch (e) {
     try { fs.rmSync(tmp, { force: true }); } catch {}
-    throw new Error(`复制图片失败：${e.message}`);
+    throw new Error(`复制壁纸失败：${e.message}`);
   }
   const removed = prune([name].concat(keepList || []));
-  return { name, url: urlFor(name), size: stat.size, removed };
+  return { name, url: urlFor(name), size: stat.size, removed, isVideo: isVideoName(name) };
 }
 
 async function pick(parent, keepList) {
   const r = await dialog.showOpenDialog(parent, {
-    title: '选择背景图片',
+    title: '选择背景图片或视频',
     properties: ['openFile'],
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'] }],
+    filters: [{ name: '图片或视频', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'mp4', 'webm', 'mov', 'm4v', 'ogv'] }],
   });
   if (r.canceled || !r.filePaths.length) return null;
   return importFile(r.filePaths[0], keepList);
@@ -163,6 +183,7 @@ function resolveFile(source) {
 }
 
 function sample(name) {
+  if (isVideoName(name)) return null;
   const file = resolveFile(name);
   if (!file) return null;
   let img;
@@ -192,8 +213,8 @@ function sample(name) {
   }
 }
 
-// 主题取色磁盘缓存：启动时直接读结果，避免每次解码 2.5MB 预设图并重跑聚类。
-const THEME_CACHE_VERSION = 2;
+// 主题取色磁盘缓存：启动时直接读结果，避免每次解码壁纸并重跑聚类。
+const THEME_CACHE_VERSION = 3;
 let themeDiskCache = null;
 let themeWriteTimer = null;
 
@@ -241,10 +262,54 @@ function scheduleThemeCacheWrite() {
 }
 
 /**
- * 生成整套主题色。深色界面用更高明度保证对比度。
+ * 把 palette.analyzeBGRA 的结果整理成整套主题：
+ * - 用整图多色相色板的主色决定强调色色相，避免前景分析只得到一块暗色；
+ * - 自动调节饱和度与明度，浅色主题保证与白底对比，深色主题保持通透；
+ * - 返回 palette 供设置页展示壁纸配色。
+ */
+function buildTheme(analysis, name, extra = {}) {
+  const sampled = Boolean(analysis && analysis.sampled && analysis.hue != null);
+  const swatches = analysis && Array.isArray(analysis.palette) ? analysis.palette : [];
+  const sw = swatches.length ? swatches[0] : null;
+  const base = sw || (sampled ? { hsv: [analysis.hue, analysis.sat || 0.5, 0.7] } : null);
+  const h = base && Number.isFinite(Number(base.hsv[0])) ? Number(base.hsv[0]) : 214;
+  const rawSat = base && Number.isFinite(Number(base.hsv[1])) ? Number(base.hsv[1]) : 0;
+  // 柔和壁纸（低饱和）适当提纯，但不过度艳丽；高饱和壁纸收敛到耐看范围。
+  const s = base ? Math.min(0.7, Math.max(0.44, 0.34 + rawSat * 0.95)) : 0.68;
+  const darkBase = hslToHex(h, s, 0.54);
+  const darkBase2 = hslToHex((h + 12) % 360, s, 0.66);
+  const lightBase = hslToHex(h, s * 0.94, 0.43);
+  const lightBase2 = hslToHex((h + 12) % 360, s * 0.94, 0.54);
+  const darkText = base ? hslToHex(h, Math.min(0.55, s), 0.84) : '#dbe8ff';
+  const lightText = base ? lightBase : '#0f56bb';
+  const lum = analysis && analysis.lum != null ? Math.round(analysis.lum * 100) / 100 : null;
+  return {
+    sampled: Boolean(base || swatches.length),
+    lum,
+    hue: Math.round(h * 10) / 10,
+    sat: Math.round(s * 100) / 100,
+    scene: analysis ? analysis.scene : null,
+    confidence: analysis ? analysis.confidence : 0,
+    primary: analysis ? analysis.primary : null,
+    main_tone: analysis ? analysis.main_tone : null,
+    palette: swatches.map((item) => item.hex),
+    palette_swatches: swatches,
+    theme_source: swatches.length ? 'palette' : (analysis ? analysis.theme_source : null),
+    fallback_used: Boolean(analysis && analysis.fallback_used),
+    text: { dark: darkText, light: lightText },
+    source: String(name || ''),
+    dark: { base: darkBase, base2: darkBase2, soft: rgbaOf(darkBase, 0.18) },
+    light: { base: lightBase, base2: lightBase2, soft: rgbaOf(lightBase, 0.13) },
+    ...extra,
+  };
+}
+
+/**
+ * 生成整套主题色。
  * sampled=false 表示取色失败（含纯灰图），h/s 用校徽蓝的色相。
  */
 function theme(name) {
+  if (isVideoName(name)) return null;
   const file = resolveFile(name);
   const cacheKey = file ? `${String(name || '')}|${fileStamp(file)}` : '';
   if (cacheKey) {
@@ -252,31 +317,7 @@ function theme(name) {
     if (cached) return { ...cached, cached: true };
   }
   const analysis = sample(name);
-  const base = analysis && analysis.sampled && analysis.hue != null ? analysis : null;
-  const h = base ? base.hue : 214;
-  // 保留原有展示层饱和度夹取，避免主题太灰或过艳；色相来自前景优先取色。
-  const rawSat = base ? base.sat : 0.68;
-  const s = base ? Math.min(0.78, Math.max(0.44, rawSat * 1.35)) : 0.68;
-  const lum = analysis && analysis.lum != null ? Math.round(analysis.lum * 100) / 100 : null;
-  const darkBase = hslToHex(h, s, 0.6);
-  const darkBase2 = hslToHex(h, s, 0.73);
-  const lightBase = hslToHex(h, s, 0.42);
-  const lightBase2 = hslToHex(h, s, 0.53);
-  const result = {
-    sampled: Boolean(base),
-    lum,
-    hue: Math.round(h),
-    sat: Math.round(s * 100) / 100,
-    scene: analysis ? analysis.scene : null,
-    confidence: analysis ? analysis.confidence : 0,
-    primary: analysis ? analysis.primary : null,
-    main_tone: analysis ? analysis.main_tone : null,
-    theme_source: analysis ? analysis.theme_source : null,
-    fallback_used: Boolean(analysis && analysis.fallback_used),
-    source: String(name || ''),
-    dark: { base: darkBase, base2: darkBase2, soft: rgbaOf(darkBase, 0.18) },
-    light: { base: lightBase, base2: lightBase2, soft: rgbaOf(lightBase, 0.13) },
-  };
+  const result = buildTheme(analysis, name);
   if (cacheKey) {
     loadThemeDiskCache().items[cacheKey] = { ...result, cached: false };
     scheduleThemeCacheWrite();
@@ -284,11 +325,32 @@ function theme(name) {
   return result;
 }
 
+/** 从渲染层抽取的视频帧（BGRA）生成主题，供动态壁纸实时跟随取色。 */
+function themeForFrame(payload = {}) {
+  const width = Math.max(1, Math.min(128, Math.round(Number(payload.width) || 0)));
+  const height = Math.max(1, Math.min(128, Math.round(Number(payload.height) || 0)));
+  if (!width || !height) return null;
+  const raw = payload.data;
+  let buf = null;
+  try {
+    if (Buffer.isBuffer(raw)) buf = raw;
+    else if (raw instanceof Uint8Array) buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+    else if (raw && raw.type === 'Buffer' && Array.isArray(raw.data)) buf = Buffer.from(raw.data);
+    else if (Array.isArray(raw)) buf = Buffer.from(raw);
+  } catch {
+    return null;
+  }
+  if (!buf || buf.length < width * height * 4) return null;
+  const analysis = palette.analyzeBGRA(buf, width, height, { seed: 20240601 });
+  if (!analysis) return null;
+  return buildTheme(analysis, String(payload.source || ''), { video: true });
+}
+
 // ------------------------------------------------------------------ 协议
 function registerScheme() {
   if (!protocol || typeof protocol.registerSchemesAsPrivileged !== 'function') return;
   protocol.registerSchemesAsPrivileged([
-    { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: false, bypassCSP: false } },
+    { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: false } },
   ]);
 }
 
@@ -303,12 +365,52 @@ function registerHandler() {
         return new Response('forbidden', { status: 403 });
       }
       const file = path.join(root(), name);
-      if (!fs.existsSync(file)) return new Response('not found', { status: 404 });
-      return net.fetch(pathToFileURL(file).href);
+      let stat;
+      try { stat = fs.statSync(file); } catch { return new Response('not found', { status: 404 }); }
+      if (!stat.isFile()) return new Response('not found', { status: 404 });
+      const size = stat.size;
+      const ext = path.extname(name).slice(1).toLowerCase();
+      const headers = {
+        'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
+      };
+      const rangeHeader = req.headers && typeof req.headers.get === 'function'
+        ? req.headers.get('range')
+        : (req.headers && req.headers.range) || '';
+      let start = 0;
+      let end = size - 1;
+      let status = 200;
+      if (rangeHeader) {
+        const m = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim());
+        if (m) {
+          if (m[1] === '' && m[2] !== '') {
+            const suffix = Number(m[2]);
+            start = Math.max(0, size - suffix);
+            end = size - 1;
+          } else {
+            start = Number(m[1]);
+            end = m[2] ? Number(m[2]) : size - 1;
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || end >= size) {
+            return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+          }
+          status = 206;
+          headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+        }
+      }
+      headers['Content-Length'] = String(Math.max(0, end - start + 1));
+      if (req.method === 'HEAD' || size === 0) return new Response(null, { status, headers });
+      if (typeof Readable.toWeb === 'function') {
+        return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), { status, headers });
+      }
+      const buf = fs.readFileSync(file).subarray(start, end + 1);
+      return new Response(buf, { status, headers });
     } catch (e) {
       return new Response(`error: ${e.message}`, { status: 400 });
     }
   });
 }
 
-module.exports = { SCHEME, MAX_BYTES, root, ensureDir, isManaged, exists, urlFor, importFile, pick, clearAll, prune, theme, registerScheme, registerHandler };
+module.exports = { SCHEME, MAX_BYTES, root, ensureDir, isManaged, exists, urlFor, importFile, pick, clearAll, prune, theme, themeForFrame, isVideoName, registerScheme, registerHandler };

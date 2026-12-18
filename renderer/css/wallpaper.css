@@ -1,0 +1,135 @@
+/* ============================================================
+   壁纸：动态视频层 / 清晰度与蒙版 / 壁纸取色与主题联动
+   ============================================================ */
+
+/* 动态壁纸：视频层（复用图片层的填充、透明度、模糊与蒙版） */
+.wallpaper-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+  opacity: var(--wall-opacity, 0.6);
+  display: none;
+  pointer-events: none;
+  transform-origin: center;
+}
+.wallpaper-video.show { display: block; }
+.wallpaper-video.fit-cover { object-fit: cover; }
+.wallpaper-video.fit-contain { object-fit: contain; }
+.wallpaper-video.fit-stretch { object-fit: fill; }
+.wallpaper-video.wall-blurred {
+  will-change: transform;
+  filter: blur(var(--wall-blur, 0px));
+  transform: scale(calc(1 + var(--wall-blur-scale, 0)));
+}
+body.theme-light .wallpaper-video.wall-blurred {
+  filter: blur(var(--wall-blur, 0px)) brightness(0.95) saturate(0.95);
+}
+
+/* 清晰度：有壁纸时去掉浅色主题的整屏白纱，避免壁纸发灰发糊 */
+body.theme-light.has-wallpaper .main { background: transparent; }
+body.home-minimal-active.home-minimal-style-panel .home-minimal::after { display: none; }
+body.theme-light .home-minimal::after {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, 0.10) 100%);
+}
+
+/* 浅色主题蒙版使用浅色渐变，而不是整屏纯白遮罩（避免壁纸被压灰） */
+body.theme-light .wallpaper-mask { background: #f0f3f8; }
+body.theme-light .wallpaper-mask.mask-none { background: transparent; }
+body.theme-light .wallpaper-mask.mask-soft {
+  background: radial-gradient(120% 120% at 50% 40%, rgba(240, 243, 248, 0.15) 0%, rgba(240, 243, 248, 0.78) 100%);
+}
+body.theme-light .wallpaper-mask.mask-top {
+  background: linear-gradient(180deg, rgba(240, 243, 248, 0.9) 0%, rgba(240, 243, 248, 0.35) 45%, rgba(240, 243, 248, 0.12) 100%);
+}
+body.theme-light .wallpaper-mask.mask-bottom {
+  background: linear-gradient(0deg, rgba(240, 243, 248, 0.9) 0%, rgba(240, 243, 248, 0.35) 45%, rgba(240, 243, 248, 0.12) 100%);
+}
+body.theme-light .wallpaper-mask.mask-vignette {
+  background: radial-gradient(90% 90% at 50% 50%, transparent 55%, rgba(240, 243, 248, 0.85) 100%);
+}
+
+/* 跟随壁纸取色时让卡片、侧栏与顶栏带上轻微的壁纸主色调 */
+body.accent-from-wallpaper.has-wallpaper:not(.theme-light):not(.theme-oled) .card {
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--accent) 8%, rgba(255, 255, 255, 0.045)),
+      color-mix(in srgb, var(--accent) 4%, rgba(17, 22, 34, 0.93))),
+    rgba(17, 22, 34, 0.94);
+}
+body.accent-from-wallpaper.has-wallpaper.theme-light .card {
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--accent) 4%, rgba(255, 255, 255, 0.88)),
+      color-mix(in srgb, var(--accent) 7%, rgba(250, 251, 255, 0.82))),
+    rgba(250, 251, 255, 0.94);
+  border-color: color-mix(in srgb, var(--accent) 16%, var(--card-border));
+}
+body.accent-from-wallpaper.has-wallpaper:not(.theme-oled) .sidebar {
+  background-image:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--accent) 13%, transparent),
+      color-mix(in srgb, var(--accent-2, var(--accent)) 7%, transparent));
+}
+body.accent-from-wallpaper.has-wallpaper.theme-light .sidebar {
+  background-image:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--accent) 9%, transparent),
+      color-mix(in srgb, var(--accent) 5%, transparent));
+}
+body.accent-from-wallpaper.has-wallpaper:not(.theme-light):not(.theme-oled) .topbar {
+  background: color-mix(in srgb, var(--accent) 12%, var(--chrome-bg, rgba(10, 14, 22, 0.55)));
+}
+body.accent-from-wallpaper.has-wallpaper.theme-light .topbar {
+  background: color-mix(in srgb, var(--accent) 7%, var(--chrome-bg, rgba(255, 255, 255, 0.62)));
+}
+
+/* 设置页壁纸预览：支持视频与真实蒙版 */
+.wp-preview-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: center;
+  pointer-events: none;
+  background: transparent;
+}
+.wp-preview-video[hidden] { display: none; }
+.wp-preview.is-light .wp-preview-mask { background: #f0f3f8; }
+.wp-preview.is-light .wp-preview-mask.wp-mask-none { background: transparent; }
+.wp-preview.is-light .wp-preview-mask.wp-mask-soft {
+  background: radial-gradient(120% 120% at 50% 40%, rgba(240, 243, 248, 0.15) 0%, rgba(240, 243, 248, 0.78) 100%);
+}
+.wp-preview.is-light .wp-preview-mask.wp-mask-top {
+  background: linear-gradient(180deg, rgba(240, 243, 248, 0.9) 0%, rgba(240, 243, 248, 0.35) 45%, rgba(240, 243, 248, 0.12) 100%);
+}
+.wp-preview.is-light .wp-preview-mask.wp-mask-bottom {
+  background: linear-gradient(0deg, rgba(240, 243, 248, 0.9) 0%, rgba(240, 243, 248, 0.35) 45%, rgba(240, 243, 248, 0.12) 100%);
+}
+.wp-preview.is-light .wp-preview-mask.wp-mask-vignette {
+  background: radial-gradient(90% 90% at 50% 50%, transparent 55%, rgba(240, 243, 248, 0.85) 100%);
+}
+
+/* 壁纸取色色板（外观设置） */
+.wp-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.wp-palette-label { font-size: 11px; color: var(--text-faint); }
+.wp-palette-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+body.theme-light .wp-palette-swatch { border-color: rgba(20, 30, 50, 0.14); }
+.wp-palette-swatch.primary { box-shadow: 0 0 0 2px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.22); }
+
+.wp-palette-row[hidden] { display: none; }

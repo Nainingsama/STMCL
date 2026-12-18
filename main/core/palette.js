@@ -296,6 +296,130 @@ function asColor(feature, role) {
 }
 
 /**
+ * 参考壁纸取色：整图按 24 色相桶，按「饱和度 × 明度」累计权重，
+ * 选出彼此至少相隔 30° 的多枚主色，并在颜色偏少时补出深浅色阶。
+ * 用于「跟随壁纸取色」的主色选择与界面配色，不会把整张图平均成灰色。
+ */
+function extractHuePalette(bgra, width, height) {
+  const BUCKETS = 24;
+  const buckets = Array.from({ length: BUCKETS }, () => ({ weight: 0, r: 0, g: 0, b: 0, sat: 0, val: 0, count: 0 }));
+  const neutral = { weight: 0, r: 0, g: 0, b: 0, count: 0 };
+  let totalWeight = 0;
+  for (let i = 0; i < width * height; i += 1) {
+    const p = i * 4;
+    const a = bgra[p + 3];
+    if (a < 16) continue;
+    const b = bgra[p];
+    const g = bgra[p + 1];
+    const r = bgra[p + 2];
+    const hsv = rgbToHsv(r, g, b);
+    const sat = hsv[1];
+    const val = hsv[2];
+    if (val < 0.05) continue;
+    if (sat > 0.06) {
+      const idx = Math.round(hsv[0] / 15) % BUCKETS;
+      const w = sat * val * (0.72 + 0.28 * Math.sqrt(val));
+      const k = buckets[idx];
+      k.weight += w;
+      k.r += r * w;
+      k.g += g * w;
+      k.b += b * w;
+      k.sat += sat * w;
+      k.val += val * w;
+      k.count += 1;
+      totalWeight += w;
+    } else if (val > 0.06 && val < 0.96) {
+      // 中性色只作兜底，不让大面积白底 / 灰墙抢走主色
+      const w = 0.012 * val;
+      neutral.weight += w;
+      neutral.r += r * w;
+      neutral.g += g * w;
+      neutral.b += b * w;
+      neutral.count += 1;
+    }
+  }
+  const list = buckets
+    .map((k, index) => {
+      if (k.weight <= 1e-9) return null;
+      const rgb = [k.r / k.weight, k.g / k.weight, k.b / k.weight];
+      const hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+      return {
+        index,
+        weight: k.weight,
+        ratio: k.weight / Math.max(1e-9, totalWeight),
+        rgb,
+        rgbInt: rgb.map((v) => Math.round(v)),
+        hsv,
+      };
+    })
+    .filter(Boolean)
+    .sort((x, y) => y.weight - x.weight || x.index - y.index);
+
+  const chosen = [];
+  if (list.length) {
+    const topWeight = list[0].weight;
+    for (const item of list) {
+      if (chosen.length >= 6) break;
+      if (item.weight < topWeight * 0.035) break;
+      if (item.hsv[1] < 0.07) continue;
+      const near = chosen.some((c) => {
+        const d = Math.abs(c.index - item.index);
+        return Math.min(d, BUCKETS - d) < 2;
+      });
+      if (near) continue;
+      chosen.push(item);
+    }
+  }
+
+  const mixRgb = (rgb, target, amount) => rgb.map((v, i) => v + (target[i] - v) * amount);
+  const swatches = chosen.map((item, i) => ({
+    hex: toHex(item.rgbInt),
+    rgb: item.rgbInt,
+    hsv: item.hsv,
+    ratio: Math.round(item.ratio * 10000) / 10000,
+    weight: Math.round(item.weight * 1000) / 1000,
+    role: i === 0 ? 'dominant' : 'supporting',
+  }));
+
+  // 壁纸色相太少时补出明暗色阶（参考壁纸取色的做法），保证主题色有层次
+  const shadeSpecs = [
+    { target: [255, 255, 255], amount: 0.36 },
+    { target: [12, 16, 24], amount: 0.26 },
+    { target: [255, 255, 255], amount: 0.56 },
+    { target: [12, 16, 24], amount: 0.44 },
+  ];
+  for (let i = 0; swatches.length > 0 && swatches.length < 4 && i < shadeSpecs.length; i += 1) {
+    const base = swatches[i % Math.min(swatches.length, chosen.length || 1)] || swatches[0];
+    const spec = shadeSpecs[i];
+    const rgb = mixRgb(base.rgb, spec.target, spec.amount);
+    const rgbInt = rgb.map((v) => Math.round(clamp(v, 0, 255)));
+    const hex = toHex(rgbInt);
+    if (swatches.some((x) => x.hex === hex)) continue;
+    swatches.push({
+      hex,
+      rgb: rgbInt,
+      hsv: rgbToHsv(rgbInt[0], rgbInt[1], rgbInt[2]),
+      ratio: 0,
+      weight: 0,
+      role: 'shade',
+    });
+  }
+  if (!swatches.length && neutral.weight > 0) {
+    const rgb = [neutral.r / neutral.weight, neutral.g / neutral.weight, neutral.b / neutral.weight];
+    const rgbInt = rgb.map((v) => Math.round(v));
+    swatches.push({
+      hex: toHex(rgbInt),
+      rgb: rgbInt,
+      hsv: rgbToHsv(rgbInt[0], rgbInt[1], rgbInt[2]),
+      ratio: 1,
+      weight: Math.round(neutral.weight * 1000) / 1000,
+      role: 'neutral',
+    });
+  }
+  return swatches;
+}
+
+/**
  * @param {Uint8ClampedArray|Uint8Array|Buffer} bgra Electron nativeImage.getBitmap() 的 BGRA
  * @param {number} width
  * @param {number} height
@@ -510,6 +634,7 @@ function analyzeBGRA(bgra, width, height, overrides = {}) {
 
   const sampled = Boolean(themeSource && themeSource.hsv[1] > options.graySaturation);
   const lum = validIndices.length ? lumSum / validIndices.length : null;
+  const colorPalette = extractHuePalette(bgra, width, height);
 
   return {
     sampled,
@@ -521,6 +646,7 @@ function analyzeBGRA(bgra, width, height, overrides = {}) {
     fallback_used: fallbackUsed,
     primary: primary ? asColor(primary, 'primary') : null,
     main_tone: mainTone ? asColor(mainTone, 'main_tone') : null,
+    palette: colorPalette,
     theme_source: sampled ? (fallbackUsed ? 'main_tone' : 'primary') : null,
     diagnostics: {
       solid_background: solidBg,
@@ -537,6 +663,7 @@ function analyzeBGRA(bgra, width, height, overrides = {}) {
 
 module.exports = {
   analyzeBGRA,
+  extractHuePalette,
   rgbToLab,
   labToRgb,
   rgbToHsv,

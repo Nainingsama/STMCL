@@ -28,7 +28,13 @@ function keyOf(instanceDir) {
 }
 
 function fileOf(instanceDir) {
-  return path.join(dir(), keyOf(instanceDir) + '.log');
+  const hashed = path.join(dir(), keyOf(instanceDir) + '.log');
+  // 兼容旧版按实例名保存的日志文件（如 SWUSTMC-特供包.log）
+  try {
+    const legacy = path.join(dir(), `${safeText(path.basename(path.resolve(String(instanceDir || 'unknown'))))}.log`);
+    if (!fs.existsSync(hashed) && legacy !== hashed && fs.existsSync(legacy)) return legacy;
+  } catch {}
+  return hashed;
 }
 
 function append(instanceDir, line) {
@@ -71,12 +77,19 @@ function tail(instanceDir, lines = 500) {
 }
 
 function clear(instanceDir) {
-  try {
-    fs.unlinkSync(fileOf(instanceDir));
-    return true;
-  } catch {
-    return false;
+  let removed = false;
+  const base = path.resolve(String(instanceDir || 'unknown'));
+  const candidates = [
+    path.join(dir(), keyOf(instanceDir) + '.log'),
+    path.join(dir(), `${safeText(path.basename(base))}.log`),
+  ];
+  for (const f of new Set(candidates)) {
+    try {
+      fs.unlinkSync(f);
+      removed = true;
+    } catch {}
   }
+  return removed;
 }
 
 /** 实例改名后迁移日志文件（按实例目录区分，新旧目录不同） */

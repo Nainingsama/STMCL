@@ -206,6 +206,13 @@ function cacheSet(map, key, value, maxSize = 100, persistName = '') {
   if (persistName) persistCache(persistName, map);
 }
 
+/** 数据包仅由 Modrinth 提供；CurseForge 没有对应的独立数据包分类。 */
+function normalizeQuery(q) {
+  const out = { ...(q || {}) };
+  if (out.type === 'datapack') out.source = 'modrinth';
+  return out;
+}
+
 /** 搜索缓存键：按「实际会发给接口的筛选条件」归一化，避免空关键词时不同筛选命中不了同一份缓存。 */
 function searchCacheKey(q) {
   const source = q.source || 'modrinth';
@@ -213,7 +220,7 @@ function searchCacheKey(q) {
   const query = String(q.query || '').trim().toLowerCase();
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
-  const effectiveGv = query ? String(q.gameVersion || '') : '';
+  const effectiveGv = String(q.gameVersion || '');
   const effectiveLoader = (source !== 'curseforge' && type === 'mod')
     ? String(q.loader || '').toLowerCase() : '';
   return [source, type, query, effectiveGv, effectiveLoader, limit, offset].join('\u0000');
@@ -244,7 +251,7 @@ function findSearchCache(q) {
 
 /** 只读缓存（立即返回给界面展示，不等待网络）。 */
 function searchCached(q) {
-  const found = findSearchCache(q || {});
+  const found = findSearchCache(normalizeQuery(q || {}));
   if (!found) return null;
   return { ...found.hit.value, __stale: found.stale, __cachedAt: found.hit.at };
 }
@@ -398,6 +405,7 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
 const inflightSearch = new Map();
 
 async function runSearch(q, cacheKey, stale) {
+  q = normalizeQuery(q);
   const type = PROJECT_TYPES[q.type] || PROJECT_TYPES.mod;
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
@@ -406,8 +414,7 @@ async function runSearch(q, cacheKey, stale) {
       const facets = [
         [`project_type:${type.modrinth}`],
       ];
-      // 空关键词查热门：不带版本过滤（新版本往往 0 适配，避免空结果）
-      if (q.gameVersion && q.query) facets.push([`versions:${q.gameVersion}`]);
+      if (q.gameVersion) facets.push([`versions:${q.gameVersion}`]);
       if (q.loader && q.type === 'mod') facets.push([`categories:${q.loader.toLowerCase()}`]);
       const params = new URLSearchParams({
         query: q.query || '',
@@ -443,8 +450,7 @@ async function runSearch(q, cacheKey, stale) {
       gameId: '432', // Minecraft
       classId: String(type.cf),
       searchFilter: q.query || '',
-      // 与 Modrinth 一致：空关键词查热门时不带版本过滤
-      gameVersion: q.query ? (q.gameVersion || '') : '',
+      gameVersion: q.gameVersion || '',
       sortField: '6', // TotalDownloads
       sortOrder: 'desc',
       pageSize: String(limit),
@@ -479,6 +485,7 @@ async function runSearch(q, cacheKey, stale) {
 
 async function search(q) {
   ensureDiskCache();
+  q = normalizeQuery(q);
   const found = findSearchCache(q);
   const cacheKey = searchCacheKey(q);
   if (found && !found.stale) {
@@ -765,8 +772,9 @@ async function planInstall(payload) {
   return { items, gameVersion, installedAlready: items.every((i) => installed.has(String(i.filename).toLowerCase())) };
 }
 
-/** 执行安装（下载到实例目录），onProgress 汇报 */
+/** 执行安装（下载到实例目录），onProgress 汇报；整合包走下载到缓存待导入 */
 async function install(payload, onProgress, opts = {}) {
+  if (payload && payload.type === 'modpack') return installModpack(payload, onProgress, opts);
   const plan = await planInstall(payload);
   const report = (p) => onProgress && onProgress(p);
   const results = [];
@@ -786,6 +794,90 @@ async function install(payload, onProgress, opts = {}) {
   report({ stage: 'done', message: '安装完成', percent: 100 });
   log.info(`资源安装完成：${results.map((r) => r.filename).join('、')}`);
   return { ok: true, files: results };
+}
+
+/** 解析在线整合包版本的下载文件信息（Modrinth .mrpack / CurseForge .zip）。 */
+async function resolveContentFile(payload) {
+  const { source, projectId, versionId } = payload || {};
+  if (source !== 'curseforge') {
+    const ver = await net.fetchJson(`${MODRINTH}/version/${encodeURIComponent(versionId)}`, { timeout: 15000 });
+    const file = (ver.files || []).find((f) => f.primary) || (ver.files || [])[0];
+    if (!file || !file.url) throw new Error('该版本没有可用文件');
+    return {
+      source: 'modrinth',
+      filename: safe.safeEntryName(String(file.filename || `modpack-${versionId}.mrpack`)),
+      urls: [file.url],
+      size: Number(file.size) || 0,
+      sha1: String((file.hashes && file.hashes.sha1) || ''),
+    };
+  }
+  const resolved = await resolveCurseforgeFile(projectId, versionId);
+  const urls = (resolved.urls || []).filter(Boolean);
+  if (!urls.length) throw new Error('该整合包文件没有可用下载地址');
+  return {
+    source: 'curseforge',
+    filename: resolved.fileName,
+    urls,
+    size: Number(resolved.size) || 0,
+    sha1: String((resolved.hashes && resolved.hashes.sha1) || ''),
+  };
+}
+
+/** 下载在线整合包到缓存目录，返回本地文件路径交给 modpack:install 导入。 */
+async function installModpack(payload, onProgress, opts = {}) {
+  const report = (p) => onProgress && onProgress(p);
+  const info = await resolveContentFile(payload);
+  let filename = String(info.filename || '').trim() || 'modpack.mrpack';
+  if (!/\.(zip|mrpack)$/i.test(filename)) filename += info.source === 'curseforge' ? '.zip' : '.mrpack';
+  filename = safe.safeEntryName(filename);
+  const destDir = path.join(cacheDir(), 'modpacks');
+  const dest = safe.safeJoin(destDir, filename);
+  await fsp.mkdir(destDir, { recursive: true });
+
+  let lastErr = null;
+  for (const url of info.urls) {
+    if (opts.signal && opts.signal.aborted) {
+      const e = new Error('已取消');
+      e.aborted = true;
+      throw e;
+    }
+    let bytes = 0;
+    let lastEmit = 0;
+    let lastPct = -1;
+    const push = (force) => {
+      const now = Date.now();
+      if (!force && now - lastEmit < 180) return;
+      lastEmit = now;
+      const pct = info.size ? Math.min(99, Math.floor((bytes / info.size) * 100)) : 50;
+      if (!force && pct === lastPct) return;
+      lastPct = pct;
+      const sizeText = info.size
+        ? `${(bytes / 1048576).toFixed(1)} / ${(info.size / 1048576).toFixed(1)} MB`
+        : `${(bytes / 1048576).toFixed(1)} MB`;
+      report({ stage: 'download', message: `下载整合包 ${filename} · ${sizeText}`, percent: pct });
+    };
+    try {
+      report({ stage: 'download', message: `开始下载整合包 ${filename}`, percent: 0 });
+      const r = await net.download(url, dest, {
+        expectedSize: info.size || 0,
+        expectedSha1: info.sha1 || '',
+        expectZip: true,
+        retries: 2,
+        signal: opts.signal,
+        onBytes: (n) => {
+          bytes += Number(n) || 0;
+          push(false);
+        },
+      });
+      push(true);
+      log.info(`在线整合包已下载：${filename}`);
+      return { ok: true, file: dest, filename, skipped: Boolean(r && r.skipped), size: (r && r.size) || bytes };
+    } catch (e) {
+      if (e && e.aborted) throw e;
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('整合包下载失败');
 }
 
 
