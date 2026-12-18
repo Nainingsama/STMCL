@@ -321,7 +321,7 @@
   }
 
   // ------------------------------------------------------------ 面板绘制
-  function paint() {
+  function paint(options) {
     if (rootEl) disposeViewer();
     if (cardObserver) {
       try { cardObserver.disconnect(); } catch {}
@@ -329,6 +329,11 @@
     }
     const domain = currentDomain();
     if (!rootEl) return;
+    const resetScroll = Boolean(options && options.resetScroll);
+    const prevMain = rootEl.querySelector('.dc-main');
+    const prevMainScroll = prevMain ? prevMain.scrollTop : 0;
+    const pageMain = document.getElementById('main');
+    const prevPageScroll = pageMain ? pageMain.scrollTop : 0;
     const prevGrid = rootEl.querySelector('.dc-tex-grid');
     const prevScroll = prevGrid ? prevGrid.scrollTop : 0;
     const prevKey = `${state.wardrobeTab}:${state.libraryType}:${state.selectedKey}`;
@@ -353,6 +358,16 @@
       ),
     );
     rootEl.append(shell);
+    const nextMain = shell.querySelector('.dc-main');
+    if (resetScroll) {
+      if (nextMain) nextMain.scrollTop = 0;
+      if (pageMain) pageMain.scrollTop = 0;
+    } else {
+      // 切换皮肤/披风/皮肤库、角色或刷新衣柜时重建 DOM，保留右侧滚动位置。
+      if (nextMain && prevMainScroll > 0) nextMain.scrollTop = prevMainScroll;
+      // 窄屏下右侧区域不独立滚动，页面滚动由 #main 承担。
+      if (pageMain && prevPageScroll > 0) pageMain.scrollTop = prevPageScroll;
+    }
     if (state.tab === 'wardrobe' && state.wardrobeLoaded) {
       const nextGrid = rootEl.querySelector('.dc-tex-grid');
       if (nextGrid && prevScroll > 0
@@ -373,7 +388,7 @@
         if (state.tab === tab) return;
         state.tab = tab;
         try { localStorage.setItem(STORAGE_TAB_KEY, tab); } catch {}
-        paint();
+        paint({ resetScroll: true });
         if (tab === 'wardrobe') loadWardrobe();
         else loadActivities();
       },
