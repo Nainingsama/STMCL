@@ -34,11 +34,43 @@ function collectExpected(mcDir, id) {
   }
 
   const libRoot = path.join(resourceDir, 'libraries');
+  const osName = rules.OS_NAME;
+  const osArch = process.arch === 'x64' ? '64' : process.arch === 'arm64' ? '64' : '32';
   for (const lib of meta.libraries || []) {
     if (!rules.allowed(lib.rules, {})) continue;
     const name = String(lib.name || '');
     if (!/^[\w.-]+:[\w.-]+:[^:]+/.test(name)) continue;
-    const art = lib.downloads && lib.downloads.artifact;
+    const dl = lib.downloads && typeof lib.downloads === 'object' ? lib.downloads : null;
+    const art = dl && dl.artifact;
+    const classifiers = dl && dl.classifiers && typeof dl.classifiers === 'object' ? dl.classifiers : null;
+    // 1.7.10 等旧版权限清单里，twitch-platform / jinput-platform / lwjgl-platform
+    // 只有 natives classifiers，没有主 artifact jar；不能凭空向 libraries 找主 jar。
+    if (dl && !art && (classifiers || lib.natives)) {
+      const nativeKey = lib.natives && lib.natives[osName];
+      if (nativeKey && classifiers) {
+        const cls = String(nativeKey).replace('${arch}', osArch);
+        const c = classifiers[cls];
+        if (c && c.url) {
+          let nativeDest;
+          try {
+            nativeDest = safe.safeJoin(libRoot, c.path || install_mavenPath(`${name}:${cls}`));
+          } catch {
+            nativeDest = null;
+          }
+          if (nativeDest) {
+            out.push({
+              url: c.url,
+              dest: nativeDest,
+              size: c.size || 0,
+              sha1: c.sha1 || '',
+              expectZip: true,
+              name: `${name}:${cls}`,
+            });
+          }
+        }
+      }
+      continue;
+    }
     const rel = (art && art.path) || install_mavenPath(name);
     // Fabric/Quilt 的元数据只有 Maven 坐标 + 仓库 url（没有 downloads.artifact），
     // 漏掉它们会导致缺库检不出来、启动报 ClassNotFoundException
@@ -61,6 +93,24 @@ function collectExpected(mcDir, id) {
       expectZip: true,
       name,
     });
+    // 同时校验旧版 natives 分类器（launch.build 会从 libraries 里解压）
+    const nativeKey = lib.natives && lib.natives[osName];
+    if (nativeKey && classifiers) {
+      const cls = String(nativeKey).replace('${arch}', osArch);
+      const c = classifiers[cls];
+      if (c && c.url) {
+        try {
+          out.push({
+            url: c.url,
+            dest: safe.safeJoin(libRoot, c.path || install_mavenPath(`${name}:${cls}`)),
+            size: c.size || 0,
+            sha1: c.sha1 || '',
+            expectZip: true,
+            name: `${name}:${cls}`,
+          });
+        } catch {}
+      }
+    }
   }
 
   const logFile = meta.logging && meta.logging.client && meta.logging.client.file;

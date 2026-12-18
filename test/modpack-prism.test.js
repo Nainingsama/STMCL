@@ -122,6 +122,27 @@ async function run() {
     assert.equal(picked26.path, 'j26');
   });
 
+  await test('纯 natives 分类器库不误报主 jar 缺失', () => {
+    const repair = require('../main/core/repair');
+    const id = '1.7.10-old-libs';
+    const vdir = path.join(mcDir, 'versions', id);
+    fs.mkdirSync(vdir, { recursive: true });
+    const clsRel = 'org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-windows.jar';
+    fs.mkdirSync(path.dirname(path.join(mcDir, 'libraries', clsRel)), { recursive: true });
+    fs.writeFileSync(path.join(mcDir, 'libraries', clsRel), smallJar());
+    fs.writeFileSync(path.join(vdir, `${id}.json`), JSON.stringify({
+      id, type: 'release', mainClass: 'net.minecraft.client.main.Main',
+      minecraftArguments: '--username ${auth_player_name}',
+      libraries: [{
+        name: 'org.lwjgl.lwjgl:lwjgl-platform:2.9.1',
+        downloads: { classifiers: { 'natives-windows': { path: clsRel, url: 'https://libraries.minecraft.net/' + clsRel, size: 0, sha1: '' } } },
+        natives: { windows: 'natives-windows' },
+      }],
+    }));
+    const pre = repair.check(mcDir, id);
+    assert.ok(pre.ok, '不应把仅有 classifiers 的库当主 jar 检查：' + pre.missing.map((x) => x.name).join(','));
+  });
+
   await test('导入 Prism 实例并生成可通过体检的实例', async () => {
     const info = modpack.inspect(zipPath);
     let vanillaCalled = false;

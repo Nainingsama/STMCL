@@ -209,7 +209,8 @@ async function importPack(file, info, hooks = {}) {
     if (!pkg.mcVersion) throw new Error('Prism/MultiMC 实例包缺少 Minecraft 版本信息');
     let needBase = false;
     try {
-      versionLib.loadVersionJson(mcDir, pkg.mcVersion);
+      const existingBase = versionLib.loadVersionJson(mcDir, pkg.mcVersion);
+      if (!fs.existsSync(versionLib.clientJarPath(mcDir, pkg.mcVersion, existingBase))) needBase = true;
     } catch {
       needBase = true;
     }
