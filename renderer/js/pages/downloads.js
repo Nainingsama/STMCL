@@ -5,6 +5,7 @@
  */
 (function () {
   const { h, fmtSize } = window.Dom;
+  const TASK_HISTORY_KEY = 'swustmcl.taskHistory';
   let rootEl = null;
   let tab = 'running';
   let query = '';
@@ -13,9 +14,32 @@
   function tasks() {
     const live = Object.values(window.Store.get('taskMap') || {});
     let hist = [];
-    try { hist = JSON.parse(localStorage.getItem('swustmcl.taskHistory') || '[]'); } catch {}
+    try { hist = JSON.parse(localStorage.getItem(TASK_HISTORY_KEY) || '[]'); } catch {}
     const seen = new Set(live.map((t) => t.name + '@' + t.start));
     return [...live, ...hist.filter((t) => !seen.has(t.name + '@' + t.start))];
+  }
+
+  function removeHistoryRecord(t) {
+    if (!t || t.status === 'running') return;
+    const sameRecord = (x) => x && x.name === t.name && Number(x.start) === Number(t.start);
+    try {
+      const hist = JSON.parse(localStorage.getItem(TASK_HISTORY_KEY) || '[]');
+      if (Array.isArray(hist)) {
+        localStorage.setItem(TASK_HISTORY_KEY, JSON.stringify(hist.filter((x) => !sameRecord(x))));
+      }
+    } catch {}
+    // 已结束任务也会留在 Store.taskMap 中；不同步移除会在历史页重新出现
+    const map = window.Store.get('taskMap') || {};
+    let changed = false;
+    for (const [key, value] of Object.entries(map)) {
+      if (sameRecord(value) && value.status !== 'running') {
+        delete map[key];
+        changed = true;
+      }
+    }
+    if (changed) window.Store.set({ taskMap: { ...map } });
+    draw();
+    if (window.Toast && window.Toast.info) window.Toast.info('已删除历史记录');
   }
 
   function render(root) {
@@ -105,6 +129,10 @@
         h('span.badge.badge-blue', null, t.source),
         h('div.grow.ellipsis', { style: { fontWeight: '650', fontSize: '13.5px' } }, t.name),
         running && t.cancelKey ? h('button.btn.btn-ghost.btn-xs.pressable', { onclick: async (e) => { e.stopPropagation(); try { await window.smcl.cancelTask(t.cancelKey); window.Toast.info('已取消：' + t.name); } catch (err) { window.Toast.error(String(err.message || err)); } } }, '取消') : null,
+        !running ? h('button.btn.btn-ghost.btn-xs.pressable', {
+          title: '删除这条历史记录',
+          onclick: (e) => { e.stopPropagation(); removeHistoryRecord(t); },
+        }, '删除') : null,
         running ? h('span.pulse-dot') : h('span.badge.' + (t.status === 'failed' ? 'badge-red' : t.status === 'cancelled' ? 'badge-grey' : 'badge-green'), null, t.status === 'failed' ? '失败' : t.status === 'cancelled' ? '已取消' : '完成'),
       ),
       bar,
