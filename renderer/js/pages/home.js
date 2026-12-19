@@ -497,12 +497,15 @@
         recent: { x: 0, y: recentY, w: width, h: 160 },
       };
     }
-    const leftW = Math.round(Math.max(250, Math.min(304, width * 0.23)));
-    const calW = Math.round(Math.max(264, Math.min(336, width * 0.25)));
-    const midW = Math.max(360, width - leftW - calW - gap * 2);
+    // 与皮肤站域管理默认布局同一套 12 列网格（3 + 6 + 3），保存统一布局后视觉保持一致。
+    const cell = (width - gap * 11) / 12;
+    const leftW = Math.round(cell * 3 + gap * 2);
+    const calW = leftW;
+    const midW = width - leftW - calW - gap * 2;
     const topH = 320;
-    const bottomH = 180;
+    const bottomH = 208;
     const totalCol = topH + gap + bottomH;
+    const recentH = 152;
     const midX = leftW + gap;
     const calX = midX + midW + gap;
     return {
@@ -511,7 +514,7 @@
       announce: { x: midX, y: topH + gap, w: midW, h: bottomH },
       servers: { x: midX, y: 0, w: midW, h: topH },
       calendar: { x: calX, y: 0, w: calW, h: totalCol },
-      recent: { x: 0, y: totalCol + gap, w: width, h: 160 },
+      recent: { x: 0, y: totalCol + gap, w: width, h: recentH },
     };
   }
 
