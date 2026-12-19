@@ -346,15 +346,43 @@
   function applyDomainLayout(canvas, layout) {
     if (!canvas || !layout) return;
     const width = Math.max(640, canvas.clientWidth || 900);
+    canvas.__layoutWidth = width;
+    const cards = layout.cards || {};
+    const freeform = Number(layout.version) >= 2 || Object.values(cards).some((c) => c && (c.x !== undefined || c.w !== undefined));
+    const fallback = freeform ? fixedLayout(canvas, Boolean(canvas.querySelector('.home-widget[data-widget="servers"]'))) : null;
     const cols = Math.max(1, Number(layout.columns) || 12);
     const gap = Math.max(0, Number(layout.gap) || 16);
     const rowHeight = Math.max(1, Number(layout.rowHeight) || 40);
     const cell = Math.max(1, (width - gap * (cols - 1)) / cols);
     for (const holder of canvas.querySelectorAll('.home-widget')) {
-      const cfg = (layout.cards || {})[holder.dataset.widget];
-      const visible = cfg && cfg.visible !== false && holder.dataset.gameHidden !== '1';
-      holder.style.display = visible ? 'flex' : 'none';
-      if (!visible) continue;
+      const id = holder.dataset.widget;
+      const cfg = cards[id];
+      // 域统一布局始终展示全部首页卡片。
+      holder.style.display = 'flex';
+      if (freeform) {
+        const hasPosition = cfg && Number.isFinite(Number(cfg.x)) && Number.isFinite(Number(cfg.w));
+        if (hasPosition) {
+          const x = Math.max(0, Math.min(1, Number(cfg.x) || 0));
+          const w = Math.max(0.1, Math.min(1 - x, Number(cfg.w) || 0.2));
+          const left = Math.round(x * width);
+          const right = Math.round(Math.min(1, x + w) * width);
+          holder.style.left = left + 'px';
+          holder.style.top = Math.max(0, Math.round(Number(cfg.y) || 0)) + 'px';
+          holder.style.width = Math.max(80, right - left) + 'px';
+          holder.style.height = Math.max(100, Math.round(Number(cfg.h) || 160)) + 'px';
+          continue;
+        }
+        const def = fallback[id];
+        if (def) {
+          holder.style.left = Math.round(def.x) + 'px';
+          holder.style.top = Math.round(def.y) + 'px';
+          holder.style.width = Math.round(def.w) + 'px';
+          holder.style.height = Math.round(def.h) + 'px';
+        }
+        continue;
+      }
+      if (!cfg) continue;
+      // 兼容旧版 12 列网格布局。
       const col = Math.max(1, Math.min(cols, Number(cfg.col) || 1));
       const span = Math.max(1, Math.min(cols - col + 1, Number(cfg.width) || 1));
       const row = Math.max(1, Number(cfg.row) || 1);
@@ -676,7 +704,7 @@
     if (canvas.__widthCheckRaf) return;
     canvas.__widthCheckRaf = requestAnimationFrame(() => {
       canvas.__widthCheckRaf = 0;
-      if (!canvas.isConnected || !canvas.clientWidth || canvas.__domainLayout) return;
+      if (!canvas.isConnected || !canvas.clientWidth) return;
       const width = Math.max(640, canvas.clientWidth || 900);
       if (canvas.__layoutWidth && Math.abs(width - canvas.__layoutWidth) > 1) applyResponsiveLayout(canvas);
     });
