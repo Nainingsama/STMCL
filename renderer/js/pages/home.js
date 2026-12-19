@@ -323,6 +323,8 @@
   // 每类组件单独的最大尺寸：启动卡不需要拉太大，日历/服务器更能吃空间
   const W_MAX_MAP = {
     launch: { w: 660, h: 980 },
+    pinned: { w: 900, h: 700 },
+    news: { w: 1600, h: 700 },
     status: { w: 720, h: 520 },
     servers: { w: 1600, h: 780 },
     calendar: { w: 1600, h: 800 },
@@ -487,14 +489,17 @@
       const announceH = topH - gap - clockH;
       const serversY = topH + gap;
       const calendarY = serversY + 300 + gap;
-      const recentY = calendarY + 430 + gap;
+      const pinnedY = calendarY + 430 + gap;
+      const recentY = pinnedY + 208 + gap;
       return {
         launch: { x: 0, y: 0, w: leftW, h: topH },
         clock: { x: sideX, y: 0, w: sideW, h: clockH },
         announce: { x: sideX, y: clockH + gap, w: sideW, h: announceH },
         servers: { x: 0, y: serversY, w: width, h: 300 },
         calendar: { x: 0, y: calendarY, w: width, h: 430 },
-        recent: { x: 0, y: recentY, w: width, h: 160 },
+        pinned: { x: 0, y: pinnedY, w: leftW, h: 208 },
+        news: { x: sideX, y: pinnedY, w: sideW, h: 208 },
+        recent: { x: 0, y: recentY, w: width, h: 152 },
       };
     }
     // 与皮肤站域管理默认布局同一套 12 列网格（3 + 6 + 3），保存统一布局后视觉保持一致。
@@ -503,18 +508,23 @@
     const calW = leftW;
     const midW = width - leftW - calW - gap * 2;
     const topH = 320;
-    const bottomH = 208;
-    const totalCol = topH + gap + bottomH;
+    const secondH = 208;
+    const thirdH = 208;
     const recentH = 152;
     const midX = leftW + gap;
     const calX = midX + midW + gap;
+    const secondY = topH + gap;
+    const thirdY = secondY + secondH + gap;
+    const recentY = thirdY + thirdH + gap;
     return {
       launch: { x: 0, y: 0, w: leftW, h: topH },
-      clock: { x: 0, y: topH + gap, w: leftW, h: bottomH },
-      announce: { x: midX, y: topH + gap, w: midW, h: bottomH },
+      clock: { x: 0, y: secondY, w: leftW, h: secondH },
+      announce: { x: midX, y: secondY, w: midW, h: secondH },
       servers: { x: midX, y: 0, w: midW, h: topH },
-      calendar: { x: calX, y: 0, w: calW, h: totalCol },
-      recent: { x: 0, y: totalCol + gap, w: width, h: recentH },
+      calendar: { x: calX, y: 0, w: calW, h: topH + gap + secondH },
+      pinned: { x: 0, y: thirdY, w: leftW, h: thirdH },
+      news: { x: midX, y: thirdY, w: width - midX, h: thirdH },
+      recent: { x: 0, y: recentY, w: width, h: recentH },
     };
   }
 
@@ -1997,8 +2007,8 @@
     const managedHome = domainManaged;
     const srvCard = managedHome ? serverCard() : null;
     const calCard = calendarCard();
-    const pinned = personalHomeLayout ? pinnedCard() : null;
-    const news = personalHomeLayout ? newsCard() : null;
+    const pinned = pinnedCard();
+    const news = newsCard();
     const recent = personalHomeLayout ? null : recentCard();
     const widgets = [
       { id: 'launch', title: '启动', card: launchCard, bare: personalHomeLayout, refresh: () => paintVersionTrigger(els.versionSelect) },

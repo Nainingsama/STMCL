@@ -1008,6 +1008,14 @@ body.theme-light .cal-cell:not(.empty):hover { background: rgba(20, 30, 50, 0.08
 }
 body.theme-light .domain-home-canvas .home-widget[data-widget="recent"] .recent-row { background: rgba(20, 30, 50, 0.03); }
 body.theme-light .domain-home-canvas .home-widget[data-widget="recent"] .recent-row:hover { background: rgba(20, 30, 50, 0.055); }
+/* 站点型域首页：Minecraft 新闻在宽卡片中双列铺开 */
+.domain-home-canvas .home-widget[data-widget="news"] .news-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 2px 8px;
+  align-content: start;
+}
+.domain-home-canvas .home-widget[data-widget="pinned"] .recent-body { padding: 6px 10px 10px; }
 .widget-head { cursor: default; user-select: none; }
 
 /* 浮层（实例 / 账户选择） */
