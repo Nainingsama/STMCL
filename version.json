@@ -1,27 +1,27 @@
 {
-  "version": "1.0.1-beta.2",
-  "notes": "1.0.1-beta.2 测试版：支持导入 Prism/MultiMC 整合包（含 GTNH）并优化依赖库与 1.7.10 兼容；玩家衣柜支持多角色切换、披风/鞘翅预览与滚动位置保留；下载历史支持删除单条记录；新增动态壁纸与实时壁纸取色、个人域首页固定实例/Minecraft.net 新闻/时钟日历自适应布局、实例概览 PCL 风格工具与自定义图标、资源/光影包内置图标、启动崩溃原因弹窗与日志导出；修复域内容卡片裁切、数据包筛选、按钮对比度、无更新按钮与更新包体积等问题。",
+  "version": "1.0.1-beta.4",
+  "notes": "1.0.1-beta.4 测试版：外观新增液态玻璃效果与增强对比度开关并支持深色/浅色/OLED；版本管理、账户角色栏与各页面左侧栏统一玻璃材质与 184px 宽度；优化顶栏、侧栏与启动面板材质并去除窗口原生左/上浅色边框与头像外框；修复域内容页重启后首次显示个人信息未绑定及切换域请求状态问题。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.1-beta.2.zip",
-      "size": 125180958,
-      "sha256": "0bba1ad48e91418237212b5c1cab4dd7e6e4891715ae34a987780d909bbedf0b",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.2/app-1.0.1-beta.2.zip"
+      "name": "app-1.0.1-beta.4.zip",
+      "size": 125195313,
+      "sha256": "a16c1a8031e9f806b31564cf05dfe89aa5ac8c21e8f7ae132db4d7b8d413d5e1",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.4/app-1.0.1-beta.4.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.1-beta.2-win-x64.zip",
-      "size": 125183478,
-      "sha256": "9d08efc5bd3aa8e611f16759c6635c74b620a36542406588e1a5ff8a5f2377c1",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.2/STMCL-1.0.1-beta.2-win-x64.zip"
+      "name": "STMCL-1.0.1-beta.4-win-x64.zip",
+      "size": 125197845,
+      "sha256": "fff3e068e24c75e78ecc694bb55c4d46d8ab2f04f2da0c837ed10c1be3072649",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.4/STMCL-1.0.1-beta.4-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.1-beta.2-Setup-x64.exe",
-      "size": 94757623,
-      "sha256": "3711fd944d2779d3da8e0f56214e1643d098946a10fcce13d4ebb1062cbc1ff8",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.2/STMCL-1.0.1-beta.2-Setup-x64.exe"
+      "name": "STMCL-1.0.1-beta.4-Setup-x64.exe",
+      "size": 94766140,
+      "sha256": "7a7adcbb7be242f795d3037479b4c4eb223e8987d8299fd97b10404879c10299",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.4/STMCL-1.0.1-beta.4-Setup-x64.exe"
     }
   ]
 }
