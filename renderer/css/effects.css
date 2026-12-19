@@ -94,12 +94,12 @@ body.enhance-contrast :focus-visible {
 /* ------------------------------------------------------------ 液态玻璃 */
 body.liquid-glass {
   --lg-blur: 26px;
-  --lg-sat: 165%;
-  --lg-brightness: 0.86;
+  --lg-sat: 140%;
+  --lg-brightness: 0.9;
   --lg-a: rgba(255, 255, 255, 0.16);
   --lg-b: rgba(255, 255, 255, 0.04);
   --lg-sheen: rgba(255, 255, 255, 0.09);
-  --lg-tint: rgba(13, 18, 30, 0.62);
+  --lg-tint: rgba(15, 18, 25, 0.64);
   --lg-inner: rgba(255, 255, 255, 0.075);
   --lg-inner-hover: rgba(255, 255, 255, 0.13);
   --lg-border: rgba(255, 255, 255, 0.24);
@@ -107,6 +107,11 @@ body.liquid-glass {
   --lg-highlight: rgba(255, 255, 255, 0.42);
   --lg-ring: rgba(255, 255, 255, 0.06);
   --lg-shadow: 0 16px 44px rgba(0, 0, 0, 0.33);
+  --lg-item-sheen: rgba(255, 255, 255, 0.07);
+  --lg-item-tint: rgba(15, 21, 34, 0.72);
+  --lg-item-tint-hover: rgba(24, 32, 50, 0.84);
+  --lg-item-border: rgba(255, 255, 255, 0.2);
+  --lg-item-highlight: rgba(255, 255, 255, 0.32);
 }
 body.theme-light.liquid-glass {
   --lg-brightness: 1.04;
@@ -121,19 +126,28 @@ body.theme-light.liquid-glass {
   --lg-highlight: rgba(255, 255, 255, 0.98);
   --lg-ring: rgba(20, 30, 50, 0.08);
   --lg-shadow: 0 14px 38px rgba(28, 45, 80, 0.17);
+  --lg-item-sheen: rgba(255, 255, 255, 0.46);
+  --lg-item-tint: rgba(250, 252, 255, 0.78);
+  --lg-item-tint-hover: rgba(255, 255, 255, 0.9);
+  --lg-item-border: rgba(255, 255, 255, 0.88);
+  --lg-item-highlight: rgba(255, 255, 255, 0.98);
 }
 body.liquid-glass.enhance-contrast {
-  --lg-brightness: 0.78;
+  --lg-brightness: 0.82;
   --lg-a: rgba(255, 255, 255, 0.12);
   --lg-b: rgba(255, 255, 255, 0.025);
   --lg-sheen: rgba(255, 255, 255, 0.05);
-  --lg-tint: rgba(10, 14, 24, 0.82);
+  --lg-tint: rgba(12, 15, 22, 0.82);
   --lg-inner: rgba(255, 255, 255, 0.09);
   --lg-inner-hover: rgba(255, 255, 255, 0.15);
   --lg-border: rgba(255, 255, 255, 0.38);
   --lg-border-hover: rgba(255, 255, 255, 0.52);
   --lg-highlight: rgba(255, 255, 255, 0.52);
   --lg-ring: rgba(255, 255, 255, 0.12);
+  --lg-item-sheen: rgba(255, 255, 255, 0.05);
+  --lg-item-tint: rgba(10, 15, 25, 0.86);
+  --lg-item-tint-hover: rgba(20, 28, 44, 0.92);
+  --lg-item-border: rgba(255, 255, 255, 0.36);
 }
 body.theme-light.liquid-glass.enhance-contrast {
   --lg-brightness: 1;
@@ -147,6 +161,10 @@ body.theme-light.liquid-glass.enhance-contrast {
   --lg-border-hover: rgba(20, 30, 50, 0.24);
   --lg-highlight: #ffffff;
   --lg-ring: rgba(20, 30, 50, 0.14);
+  --lg-item-sheen: rgba(255, 255, 255, 0.55);
+  --lg-item-tint: rgba(252, 254, 255, 0.92);
+  --lg-item-tint-hover: rgba(255, 255, 255, 0.97);
+  --lg-item-border: rgba(255, 255, 255, 0.98);
 }
 
 body.liquid-glass .card,
@@ -157,6 +175,9 @@ body.liquid-glass .float-panel,
 body.liquid-glass .task-card,
 body.liquid-glass .home-panel,
 body.liquid-glass .home-mini-card:not(.home-panel-target),
+body.liquid-glass .account-head,
+body.liquid-glass .ver-topbar,
+body.liquid-glass .ver-detail-head,
 body.liquid-glass .home-mode-switch,
 body.liquid-glass .settings-side,
 body.liquid-glass .dl-section,
@@ -182,63 +203,79 @@ body.liquid-glass .account-row.acct-active {
   box-shadow: 0 0 0 2px var(--accent-soft), var(--lg-shadow), inset 0 1px 0 var(--lg-highlight) !important;
 }
 
-/* 极简侧栏启动面板：单独调成均匀、低色偏的磨砂玻璃，避免高对比壁纸被放大成脏斑 */
+/* 极简模式左侧启动面板：与首页卡片同体系，但使用更中性的底色，避免长面板被壁纸上下渐变染黑 */
 body.liquid-glass .home-panel {
   background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 255, 255, 0.14), transparent 64%),
-    linear-gradient(180deg, rgba(30, 42, 62, 0.7), rgba(11, 17, 29, 0.82)) !important;
-  border-color: rgba(255, 255, 255, 0.18) !important;
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.05) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(135%) brightness(0.92) !important;
-  backdrop-filter: blur(20px) saturate(135%) brightness(0.92) !important;
+    radial-gradient(125% 90% at 14% 0%, var(--lg-a), transparent 46%),
+    linear-gradient(145deg, var(--lg-sheen), rgba(255, 255, 255, 0.015) 45%, var(--lg-b)),
+    rgba(40, 47, 61, 0.68) !important;
+  border-color: var(--lg-border) !important;
+  box-shadow: var(--lg-shadow), inset 0 1px 0 var(--lg-highlight), inset 0 -1px 0 var(--lg-b), 0 0 0 1px var(--lg-ring) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(145%) brightness(0.94) !important;
+  backdrop-filter: blur(20px) saturate(145%) brightness(0.94) !important;
 }
 body.theme-light.liquid-glass .home-panel {
   background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 255, 255, 0.72), transparent 64%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(237, 244, 255, 0.72)) !important;
-  border-color: rgba(255, 255, 255, 0.9) !important;
-  box-shadow: 0 20px 52px rgba(28, 45, 80, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(20, 30, 50, 0.05) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(128%) brightness(1.03) !important;
-  backdrop-filter: blur(20px) saturate(128%) brightness(1.03) !important;
+    radial-gradient(125% 90% at 14% 0%, var(--lg-a), transparent 46%),
+    linear-gradient(145deg, var(--lg-sheen), rgba(255, 255, 255, 0.015) 45%, var(--lg-b)),
+    rgba(242, 247, 255, 0.68) !important;
+  border-color: var(--lg-border) !important;
+  box-shadow: var(--lg-shadow), inset 0 1px 0 var(--lg-highlight), inset 0 -1px 0 var(--lg-b), 0 0 0 1px var(--lg-ring) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(132%) brightness(1.03) !important;
+  backdrop-filter: blur(20px) saturate(132%) brightness(1.03) !important;
 }
 body.liquid-glass.enhance-contrast .home-panel {
   background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 255, 255, 0.12), transparent 62%),
-    linear-gradient(180deg, rgba(23, 33, 50, 0.86), rgba(8, 13, 23, 0.92)) !important;
-  border-color: rgba(255, 255, 255, 0.34) !important;
+    radial-gradient(125% 90% at 14% 0%, var(--lg-a), transparent 46%),
+    linear-gradient(145deg, var(--lg-sheen), rgba(255, 255, 255, 0.015) 45%, var(--lg-b)),
+    rgba(30, 37, 52, 0.8) !important;
+  border-color: var(--lg-border) !important;
 }
 body.theme-light.liquid-glass.enhance-contrast .home-panel {
   background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 255, 255, 0.75), transparent 62%),
-    linear-gradient(180deg, rgba(253, 254, 255, 0.93), rgba(241, 246, 255, 0.9)) !important;
-  border-color: rgba(20, 30, 50, 0.22) !important;
+    radial-gradient(125% 90% at 14% 0%, var(--lg-a), transparent 46%),
+    linear-gradient(145deg, var(--lg-sheen), rgba(255, 255, 255, 0.015) 45%, var(--lg-b)),
+    rgba(248, 251, 255, 0.86) !important;
+  border-color: var(--lg-border) !important;
 }
 body.liquid-glass.theme-oled .home-panel {
   background:
-    radial-gradient(120% 34% at 50% 0%, rgba(255, 255, 255, 0.08), transparent 62%),
-    linear-gradient(180deg, rgba(15, 15, 17, 0.82), rgba(4, 4, 5, 0.9)) !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
+    radial-gradient(125% 90% at 14% 0%, var(--lg-a), transparent 46%),
+    linear-gradient(145deg, var(--lg-sheen), rgba(255, 255, 255, 0.015) 45%, var(--lg-b)),
+    rgba(14, 14, 18, 0.84) !important;
+  border-color: var(--lg-border) !important;
+}
+body.liquid-glass .home-panel .home-panel-account-mode,
+body.liquid-glass .home-panel .home-mini-instance-meta {
+  color: rgba(236, 240, 248, 0.8) !important;
+}
+body.theme-light.liquid-glass .home-panel .home-panel-account-mode,
+body.theme-light.liquid-glass .home-panel .home-mini-instance-meta {
+  color: rgba(18, 26, 40, 0.72) !important;
 }
 
 body.liquid-glass .sidebar {
-  background-color: var(--lg-tint) !important;
-  background-image: linear-gradient(180deg, var(--lg-sheen), transparent 36%, var(--lg-b)) !important;
+  background:
+    linear-gradient(180deg, var(--lg-sheen), transparent 36%, var(--lg-b)),
+    var(--lg-tint) !important;
   border-right-color: var(--lg-border) !important;
-  box-shadow: inset -1px 0 0 var(--lg-highlight) !important;
+  box-shadow: none !important;
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-brightness, 1)) !important;
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-brightness, 1)) !important;
 }
 body.liquid-glass .topbar {
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--chrome-bg, rgba(10, 14, 22, 0.55)) 78%, rgba(255, 255, 255, 0.18)),
-    var(--chrome-bg, rgba(10, 14, 22, 0.55))) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 70%),
+    var(--chrome-bg, rgba(10, 14, 22, 0.55)) !important;
   border-bottom-color: var(--lg-border) !important;
-  box-shadow: inset 0 1px 0 var(--lg-highlight) !important;
+  box-shadow: none !important;
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-brightness, 1)) !important;
   backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-brightness, 1)) !important;
 }
 body.liquid-glass.enhance-contrast .topbar {
-  background: var(--chrome-bg, rgba(10, 14, 22, 0.55)) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 70%),
+    var(--chrome-bg-strong, var(--chrome-bg, rgba(10, 14, 22, 0.78))) !important;
 }
 body.liquid-glass .logdrawer {
   background: var(--lg-tint) !important;
@@ -256,17 +293,94 @@ body.liquid-glass.theme-oled {
   --lg-b: rgba(255, 255, 255, 0.02);
   --lg-sheen: rgba(255, 255, 255, 0.04);
   --lg-brightness: 0.9;
+  --lg-item-sheen: rgba(255, 255, 255, 0.035);
+  --lg-item-tint: rgba(6, 6, 7, 0.84);
+  --lg-item-tint-hover: rgba(14, 14, 16, 0.92);
+  --lg-item-border: rgba(255, 255, 255, 0.18);
 }
 body.liquid-glass.theme-oled.enhance-contrast {
   --lg-tint: rgba(4, 4, 4, 0.88);
   --lg-border: rgba(255, 255, 255, 0.34);
+  --lg-item-tint: rgba(4, 4, 5, 0.92);
+  --lg-item-tint-hover: rgba(12, 12, 14, 0.96);
+  --lg-item-border: rgba(255, 255, 255, 0.3);
+}
+
+/* 版本管理等直接铺在壁纸上的独立条目：使用带底色的玻璃，保证亮壁纸下可读 */
+body.liquid-glass .ver-row,
+body.liquid-glass .ver-dir-head,
+body.liquid-glass .account-row {
+  background:
+    linear-gradient(180deg, var(--lg-item-sheen), transparent 56%),
+    var(--lg-item-tint) !important;
+  border: 1px solid var(--lg-item-border) !important;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 var(--lg-item-highlight), 0 5px 16px rgba(0, 0, 0, 0.1) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%) brightness(var(--lg-brightness, 1)) !important;
+  backdrop-filter: blur(18px) saturate(140%) brightness(var(--lg-brightness, 1)) !important;
+  color: var(--text) !important;
+}
+body.liquid-glass .ver-topbar,
+body.liquid-glass .ver-detail-head,
+body.liquid-glass .account-head {
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+body.liquid-glass .ver-row:hover,
+body.liquid-glass .ver-dir-head:hover,
+body.liquid-glass .account-row:hover {
+  background:
+    linear-gradient(180deg, var(--lg-item-sheen), transparent 56%),
+    var(--lg-item-tint-hover) !important;
+  border-color: var(--lg-border-hover) !important;
+}
+body.liquid-glass .ver-row.selected,
+body.liquid-glass .account-row.acct-active {
+  background:
+    linear-gradient(0deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 18%, transparent)),
+    linear-gradient(180deg, var(--lg-item-sheen), transparent 56%),
+    var(--lg-item-tint) !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 1px var(--accent-soft), inset 0 1px 0 var(--lg-item-highlight), 0 5px 16px rgba(0, 0, 0, 0.1) !important;
+}
+body.liquid-glass .ver-row-meta,
+body.liquid-glass .ver-dir-head,
+body.liquid-glass .ver-dir-path {
+  color: var(--text-dim) !important;
+}
+body.liquid-glass .ver-dir-name,
+body.liquid-glass .ver-row-name,
+body.liquid-glass .account-row-name {
+  color: var(--text) !important;
+}
+body.liquid-glass .account-row-meta {
+  color: var(--text-dim) !important;
+}
+
+/* 个人域首页启动卡内部条目保持无边框、无独立底色，避免液态玻璃下出现多余边框 */
+body.liquid-glass .pl-card .player-chip.launch-tile,
+body.liquid-glass .pl-card .launch-tile-version {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.liquid-glass .pl-card .player-chip.launch-tile:hover,
+body.liquid-glass .pl-card .launch-tile-version:hover {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+body.theme-light.liquid-glass .pl-card .player-chip.launch-tile:hover,
+body.theme-light.liquid-glass .pl-card .launch-tile-version:hover {
+  background: rgba(20, 30, 50, 0.05) !important;
 }
 
 /* 内部条目：保持半透明层次，但不叠加全屏级 backdrop-filter，避免列表卡顿 */
 body.liquid-glass .dl-row,
 body.liquid-glass .wizard-row,
 body.liquid-glass .wizard-loader,
-body.liquid-glass .ver-row,
 body.liquid-glass .java-row,
 body.liquid-glass .player-chip,
 body.liquid-glass .launch-tile,
@@ -283,7 +397,6 @@ body.liquid-glass .tl-row {
 body.liquid-glass .dl-row:hover,
 body.liquid-glass .wizard-row:hover,
 body.liquid-glass .wizard-loader:hover,
-body.liquid-glass .ver-row:hover,
 body.liquid-glass .launch-tile:hover,
 body.liquid-glass .recent-row:hover,
 body.liquid-glass .pinned-row:hover,
@@ -343,3 +456,60 @@ body.liquid-glass .home-mode-btn.active,
 body.liquid-glass .nav-item.active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
+
+/* ------------------------------------------------------------ 液态玻璃可读性：亮壁纸/彩色壁纸下的文字与辅助信息 */
+body.liquid-glass {
+  --text-dim: rgba(236, 240, 248, 0.8);
+  --text-faint: rgba(236, 240, 248, 0.62);
+}
+body.theme-light.liquid-glass {
+  --text-dim: rgba(18, 26, 40, 0.8);
+  --text-faint: rgba(18, 26, 40, 0.64);
+}
+body.liquid-glass.enhance-contrast {
+  --text-dim: rgba(240, 244, 250, 0.92);
+  --text-faint: rgba(240, 244, 250, 0.76);
+}
+body.theme-light.liquid-glass.enhance-contrast {
+  --text-dim: rgba(18, 26, 40, 0.92);
+  --text-faint: rgba(18, 26, 40, 0.78);
+}
+body.theme-light.liquid-glass .faint,
+body.theme-light.liquid-glass .field-hint,
+body.theme-light.liquid-glass .hint,
+body.theme-light.liquid-glass .logo-sub,
+body.theme-light.liquid-glass .settings-page-desc,
+body.theme-light.liquid-glass .dl-section-desc,
+body.theme-light.liquid-glass .res-desc,
+body.theme-light.liquid-glass .ver-sub,
+body.theme-light.liquid-glass .res-meta,
+body.theme-light.liquid-glass .home-mini-instance-meta,
+body.theme-light.liquid-glass .home-panel-account-mode,
+body.theme-light.liquid-glass .ver-row-meta,
+body.theme-light.liquid-glass .ver-dir-head {
+  color: rgba(18, 26, 40, 0.68) !important;
+}
+body.theme-light.liquid-glass .muted {
+  color: rgba(18, 26, 40, 0.8) !important;
+}
+body.theme-light.liquid-glass.enhance-contrast .faint,
+body.theme-light.liquid-glass.enhance-contrast .field-hint,
+body.theme-light.liquid-glass.enhance-contrast .hint,
+body.theme-light.liquid-glass.enhance-contrast .logo-sub,
+body.theme-light.liquid-glass.enhance-contrast .settings-page-desc,
+body.theme-light.liquid-glass.enhance-contrast .dl-section-desc,
+body.theme-light.liquid-glass.enhance-contrast .res-desc,
+body.theme-light.liquid-glass.enhance-contrast .ver-sub,
+body.theme-light.liquid-glass.enhance-contrast .res-meta,
+body.theme-light.liquid-glass.enhance-contrast .home-mini-instance-meta,
+body.theme-light.liquid-glass.enhance-contrast .home-panel-account-mode,
+body.theme-light.liquid-glass.enhance-contrast .ver-row-meta,
+body.theme-light.liquid-glass.enhance-contrast .ver-dir-head {
+  color: rgba(18, 26, 40, 0.82) !important;
+}
+body.liquid-glass.enhance-contrast .ver-row-meta,
+body.liquid-glass.enhance-contrast .ver-dir-head,
+body.liquid-glass.enhance-contrast .ver-dir-path {
+  color: rgba(240, 244, 250, 0.78) !important;
+}
+

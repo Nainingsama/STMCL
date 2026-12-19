@@ -81,8 +81,8 @@
     {
       id: 'interface', label: '界面', icon: ICONS.interface,
       items: [
-        { id: 'appearance', label: '外观', icon: ICONS.appearance, desc: '壁纸、主题色与界面外观', keywords: '外观 壁纸 主题 深色 浅色 颜色 亮度 模糊 透明度 蒙版 填充 壁纸模式 轮换 不透明度 取色 液态 玻璃 对比度 增强 性能 可读性' },
         { id: 'home-nav', label: '首页与导航', icon: ICONS.home, desc: '启动页与侧边栏导航', keywords: '首页 导航 启动页 默认页面 侧边栏 显示 隐藏 导航栏 快捷 切换 账户 实例 选择' },
+        { id: 'appearance', label: '外观', icon: ICONS.appearance, desc: '壁纸、主题色与界面外观', keywords: '外观 壁纸 主题 深色 浅色 颜色 亮度 模糊 透明度 蒙版 填充 壁纸模式 轮换 不透明度 取色 液态 玻璃 对比度 增强 性能 可读性' },
       ],
     },
     {
@@ -248,7 +248,7 @@
     let nodes = [];
     switch (activeSection) {
       case 'appearance':
-        nodes = [appearanceCard(s), appearanceEffectsCard(s)];
+        nodes = [appearanceEffectsCard(s), appearanceCard(s)];
         break;
       case 'home-nav':
         nodes = homeNavPage(s);

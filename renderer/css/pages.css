@@ -224,7 +224,7 @@ body.theme-light .recent-row:hover { background: rgba(20, 30, 50, 0.06); }
 /* ------------------------------------------------------------ 设置（左侧引导导航） */
 .settings-shell {
   display: grid;
-  grid-template-columns: 172px minmax(0, 1fr);
+  grid-template-columns: 184px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
   min-width: 0;
@@ -1085,7 +1085,7 @@ body.theme-light .inst-row:hover, body.theme-light .acct-row:hover { background:
 .server-card .srv-row { flex: none; }
 
 /* ------------------------------------------------------------ 版本管理（实例管理器） */
-.ver-page { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 16px; align-items: start; }
+.ver-page { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 760px) { .ver-page { grid-template-columns: 1fr; } }
 .ver-side { display: flex; flex-direction: column; gap: 3px; background: rgba(17, 22, 34, 0.6); border: 1px solid var(--card-border); border-radius: 14px; padding: 10px; max-height: calc(100vh - 210px); overflow-y: auto; }
 body.theme-light .ver-side { background: rgba(255, 255, 255, 0.9); }
@@ -1750,7 +1750,7 @@ body.theme-light .export-check:hover { background: rgba(20, 30, 50, 0.05); }
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-columns: 172px minmax(0, 1fr);
+  grid-template-columns: 184px minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
 }

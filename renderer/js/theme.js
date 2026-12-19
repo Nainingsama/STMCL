@@ -529,6 +529,7 @@
     root.setProperty('--chrome-text', chromeText);
     root.setProperty('--chrome-text-dim', brightBg ? 'rgba(20, 26, 36, 0.68)' : 'rgba(232, 237, 245, 0.66)');
     root.setProperty('--chrome-bg', brightBg ? 'rgba(255, 255, 255, 0.62)' : 'rgba(10, 14, 22, 0.55)');
+    root.setProperty('--chrome-bg-strong', brightBg ? 'rgba(255, 255, 255, 0.84)' : 'rgba(10, 14, 22, 0.8)');
   }
 
   function applyAll(settings, wallpaperTheme) {

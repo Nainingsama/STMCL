@@ -5,11 +5,11 @@
 深色 / 浅色双主题 · 玻璃拟物（毛玻璃）· 卡片化 · 流畅动效，叠加在你自己的壁纸上。
 开箱即用：解压双击，自动发现 PCL / HMCL / 美西螈的游戏目录与已装实例。
 
-> 当前最新测试版：**1.0.1-beta.3**（测试版通道，安装包暂未上传）
+> 当前最新测试版：**1.0.1-beta.4**（测试版通道，安装包暂未上传）
 >
 > 当前正式版：**1.0.0**（星启 STMCL 首个正式版）
 
-![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.1--beta.3-orange)
+![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.1--beta.4-orange)
 
 ---
 
@@ -121,7 +121,7 @@ test/                单元测试
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)（MAJOR.MINOR.PATCH），所有变更记录在 [CHANGELOG.md](./CHANGELOG.md)（[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式）。
 
-- 当前测试版 `1.0.1-beta.3`（beta 通道，安装包暂未上传），当前正式版 `1.0.0`（stable 通道）
+- 当前测试版 `1.0.1-beta.4`（beta 通道，安装包暂未上传），当前正式版 `1.0.0`（stable 通道）
 - 测试版版本号格式为 `X.Y.Z-beta.N`，正式版版本号格式为 `X.Y.Z`；beta 基于下一个正式版号（例如正式版 `1.0.0` 之后的测试版从 `1.0.1-beta.1` 开始）
 - 更新通道严格分离：`stable` 只读取正式版清单；`beta` 同时读取测试版与正式版清单并选择版本较新者；同一主版本的正式版优先于对应 beta 版本
 - 最新正式版与测试版下载见 [GitHub Releases](https://github.com/Nainingsama/STMCL/releases)

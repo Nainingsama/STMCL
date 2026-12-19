@@ -131,7 +131,19 @@ body.theme-light .sidebar .domain-card { background: rgba(255, 255, 255, 0.68); 
   justify-content: center;
   gap: 0;
   border-radius: 12px;
-  background: var(--card-tint);
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.sidebar .account-card:hover,
+.sidebar.collapsed .account-card:hover {
+  transform: none;
+  border-color: transparent !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
+}
+body.theme-light .sidebar .account-card:hover {
+  background: rgba(20, 30, 50, 0.06) !important;
 }
 .sidebar .account-card .avatar-wrap { width: 32px !important; height: 32px !important; }
 .sidebar .account-meta { display: none !important; }

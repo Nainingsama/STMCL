@@ -267,23 +267,7 @@
       } else if (!state.context) {
         state.context = fallbackContext(domain);
       }
-      if (bindRes && bindRes.ok) {
-        state.binding = {
-          loaded: true,
-          bound: Boolean(bindRes.bound),
-          nonStudent: Boolean(bindRes.nonStudent),
-          loggedIn: bindRes.loggedIn !== false,
-          error: '',
-        };
-      } else {
-        state.binding = {
-          loaded: true,
-          bound: false,
-          nonStudent: false,
-          loggedIn: Boolean(state.context && state.context.loggedIn),
-          error: maskError(bindRes && bindRes.error),
-        };
-      }
+      applyBindingResult(bindRes);
       if (actsRes && actsRes.ok && Array.isArray(actsRes.items)) {
         state.activityItems = actsRes.items.map(normalizeActivity).filter(Boolean);
         state.activityLoaded = true;
@@ -308,6 +292,69 @@
 
   let loadActivitiesSeq = 0;
   let loadWardrobeSeq = 0;
+
+  let bindingLoading = false;
+  let bindingSeq = 0;
+
+  function applyBindingResult(bindRes) {
+    if (bindRes && bindRes.ok) {
+      state.binding = {
+        loaded: true,
+        bound: Boolean(bindRes.bound),
+        nonStudent: Boolean(bindRes.nonStudent),
+        loggedIn: bindRes.loggedIn !== false,
+        error: '',
+      };
+    } else {
+      state.binding = {
+        loaded: true,
+        bound: false,
+        nonStudent: false,
+        loggedIn: Boolean(state.context && state.context.loggedIn),
+        error: maskError(bindRes && bindRes.error),
+      };
+    }
+  }
+
+  /** 独立读取个人信息绑定状态：服务器 / 衣柜标签页首次进入也要加载，不再等活动页请求顺带刷新。 */
+  async function loadBindingInfo(force = false) {
+    const domain = currentDomain();
+    if (!domain) return;
+    if (bindingLoading) return;
+    if (state.binding.loaded && !force) return;
+    const seq = ++bindingSeq;
+    const domainId = domain.id;
+    bindingLoading = true;
+    try {
+      const bindRes = await window.smcl.domainContentBinding(domainId)
+        .catch((e) => ({ ok: false, bound: false, error: errText(e) }));
+      if (seq !== bindingSeq || currentDomain()?.id !== domainId) return;
+      applyBindingResult(bindRes);
+      syncHeroBinding();
+    } finally {
+      if (seq === bindingSeq) bindingLoading = false;
+    }
+  }
+
+  function syncHeroBinding() {
+    if (!rootEl) return;
+    const bindingKnown = Boolean(state.binding && state.binding.loaded);
+    const bound = Boolean(state.binding && state.binding.bound);
+    const nonStudent = Boolean(state.binding && state.binding.nonStudent);
+    const pill = rootEl.querySelector('.dc-bind-pill');
+    if (pill) {
+      pill.classList.toggle('bound', bound);
+      pill.classList.toggle('external', nonStudent);
+      pill.title = nonStudent
+        ? '非本校学生 / 已毕业学生'
+        : bound ? '个人信息已绑定' : bindingKnown ? '个人信息未绑定' : '正在检查个人信息…';
+      const val = pill.querySelector('.dc-bind-value');
+      if (val) val.textContent = nonStudent ? '非本校/已毕业' : bound ? '已绑定' : bindingKnown ? '未绑定' : '检查中…';
+      pill.dataset.bindingState = bindingKnown ? (nonStudent ? 'non-student' : bound ? 'bound' : 'unbound') : 'unknown';
+    }
+    const action = rootEl.querySelector('.dc-bind-action');
+    if (action) action.style.display = bindingKnown && !bound && !nonStudent ? '' : 'none';
+  }
 
   function fallbackContext(domain) {
     const manifest = (domain && domain.manifest) || {};
@@ -440,18 +487,24 @@
   }
 
   function buildHero(domainName, ctx) {
-    const bindingKnown = state.binding && state.binding.loaded;
+    const bindingKnown = Boolean(state.binding && state.binding.loaded);
     const bound = Boolean(state.binding && state.binding.bound);
     const nonStudent = Boolean(state.binding && state.binding.nonStudent);
     const bindPill = h('button.dc-bind-pill' + (nonStudent ? '.external' : bound ? '.bound' : ''), {
-      title: nonStudent ? '非本校学生 / 已毕业学生' : bound ? '个人信息已绑定' : '个人信息未绑定',
+      title: nonStudent
+        ? '非本校学生 / 已毕业学生'
+        : bound ? '个人信息已绑定' : bindingKnown ? '个人信息未绑定' : '正在检查个人信息…',
       onclick: () => openSite(ctx.bindUrl, '绑定个人信息'),
     },
       h('span.dc-bind-dot'),
       h('span.dc-bind-label', null, '个人信息：'),
-      h('span.dc-bind-value', null, nonStudent ? '非本校/已毕业' : bound ? '已绑定' : '未绑定'),
+      h('span.dc-bind-value', null, nonStudent ? '非本校/已毕业' : bound ? '已绑定' : bindingKnown ? '未绑定' : '检查中…'),
     );
     bindPill.dataset.bindingState = bindingKnown ? (nonStudent ? 'non-student' : bound ? 'bound' : 'unbound') : 'unknown';
+    const bindAction = h('button.btn.btn-sm.dc-bind-action', {
+      style: { display: bindingKnown && !bound && !nonStudent ? '' : 'none' },
+      onclick: () => openSite(ctx.bindUrl, '绑定个人信息'),
+    }, icon('user', 15), h('span', null, '绑定个人信息'));
     return h('section.dc-hero.card',
       h('div.dc-hero-glow'),
       h('div.dc-hero-main',
@@ -460,8 +513,7 @@
         h('p.dc-hero-sub', null, '查看当前域服务器与社团活动、报名参与，或者打开玩家衣柜更换你的皮肤与披风。'),
         h('div.dc-hero-actions',
           h('button.btn.btn-primary.btn-sm', { onclick: () => openSite(ctx.homeUrl, '皮肤站主页') }, icon('home', 15), h('span', null, '皮肤站主页')),
-          // 个人信息已绑定（或已选择非本校/已毕业）时不再展示去绑定入口，只保留右上角状态
-          bound || nonStudent ? null : h('button.btn.btn-sm', { onclick: () => openSite(ctx.bindUrl, '绑定个人信息') }, icon('user', 15), h('span', null, '绑定个人信息')),
+          bindAction,
           h('button.btn.btn-sm', {
             onclick: () => openSite(heroSiteUrl('library'), '皮肤库'),
           }, icon('shirt', 15), h('span', null, '皮肤库')),
@@ -1940,6 +1992,8 @@
     const keepTab = state.tab;
     state = freshState(keepTab);
     state.domainId = id;
+    bindingSeq += 1;
+    bindingLoading = false;
     return domain;
   }
 
@@ -1947,8 +2001,10 @@
     if (!rootEl) return;
     if (state.tab === 'activities') {
       if (!state.activityLoading && !state.activityLoaded) loadActivities();
-    } else if (state.tab === 'wardrobe') {
-      if (!state.wardrobeLoading && !state.wardrobeLoaded) loadWardrobe();
+      else if (!state.binding.loaded) loadBindingInfo();
+    } else {
+      if (!state.binding.loaded) loadBindingInfo();
+      if (state.tab === 'wardrobe' && !state.wardrobeLoading && !state.wardrobeLoaded) loadWardrobe();
     }
   }
 
@@ -1983,6 +2039,7 @@
     if (!rootEl) return;
     ensureDomainState();
     if (state.tab === 'servers') {
+      if (!state.binding.loaded) loadBindingInfo();
       if (window.Pages.servers && window.Pages.servers.onEnter) window.Pages.servers.onEnter();
       return;
     }
@@ -2009,9 +2066,12 @@
     if (!applyNow || !rootEl || !rootEl.isConnected || !currentDomain()) return;
     paint();
     if (state.tab === 'servers') {
+      if (!state.binding.loaded) loadBindingInfo();
       if (window.DomainContext && window.DomainContext.ensureFresh) window.DomainContext.ensureFresh(15000).catch(() => {});
-    } else if (state.tab === 'wardrobe') loadWardrobe();
-    else loadActivities();
+    } else if (state.tab === 'wardrobe') {
+      if (!state.binding.loaded) loadBindingInfo();
+      loadWardrobe();
+    } else loadActivities();
   }
 
   window.Pages = window.Pages || {};

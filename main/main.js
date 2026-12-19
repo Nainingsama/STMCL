@@ -409,6 +409,41 @@ function setupTray() {
     log.warn('托盘图标创建失败：' + e.message);
   }
 }
+/** 去掉 Windows 11 为窗口绘制的浅色外边框（保留圆角、阴影与拉伸边框功能）。 */
+function stripNativeWindowBorder(target) {
+  if (process.platform !== 'win32' || !target || target.isDestroyed()) return;
+  let hwnd = '';
+  try {
+    const buf = target.getNativeWindowHandle();
+    hwnd = (process.arch === 'x64' || process.arch === 'arm64')
+      ? buf.readBigUInt64LE(0).toString()
+      : String(buf.readUInt32LE(0));
+  } catch { return; }
+  if (!hwnd || hwnd === '0') return;
+  const script = [
+    "Add-Type -TypeDefinition @\"",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "public static class SmclWinFrame {",
+    "  [DllImport(\"dwmapi.dll\")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);",
+    "  public static int RemoveBorder(IntPtr hwnd) {",
+    "    int none = unchecked((int)0xFFFFFFFE);",
+    "    return DwmSetWindowAttribute(hwnd, 34, ref none, 4);",
+    "  }",
+    "}",
+    "\"@",
+    "$h=[IntPtr][long]$env:SMCL_WIN_HWND",
+    "[void][SmclWinFrame]::RemoveBorder($h)",
+  ].join('\n');
+  try {
+    require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      windowsHide: true,
+      timeout: 8000,
+      env: { ...process.env, SMCL_WIN_HWND: hwnd },
+    }, () => {});
+  } catch {}
+}
+
 function createWindow() {
   // 开发辅助：SMCL_SHOT=1 截图自测时不显示窗口，避免干扰正在使用的启动器
   const shotMode = !app.isPackaged && (process.env.SMCL_SHOT === '1' || process.argv.includes('--shot'));
@@ -432,6 +467,7 @@ function createWindow() {
       spellcheck: false,
     },
   });
+  stripNativeWindowBorder(win);
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   setupTray();
