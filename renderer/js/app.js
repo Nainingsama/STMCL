@@ -646,9 +646,24 @@
     window.app.updateAccountCard();
 
     // ---------- 窗口控制 ----------
+    const btnMax = document.getElementById('btnMax');
+    const MAXIMIZE_SVG = '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+    const RESTORE_SVG = '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.5" y="3.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3.5 3.5V2.7A1.2 1.2 0 0 1 4.7 1.5h2.6a1.2 1.2 0 0 1 1.2 1.2v2.6a1.2 1.2 0 0 1-1.2 1.2h-.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+    const syncMaxButton = (maximized) => {
+      if (!btnMax) return;
+      const max = Boolean(maximized);
+      btnMax.innerHTML = max ? RESTORE_SVG : MAXIMIZE_SVG;
+      btnMax.title = max ? '还原' : '最大化';
+      btnMax.setAttribute('aria-label', max ? '还原' : '最大化');
+      btnMax.dataset.maximized = max ? '1' : '0';
+    };
     document.getElementById('btnMin').onclick = () => window.smcl.win.minimize();
-    document.getElementById('btnMax').onclick = () => window.smcl.win.maximize();
+    if (btnMax) btnMax.onclick = () => window.smcl.win.maximize();
     document.getElementById('btnClose').onclick = () => window.smcl.win.close();
+    if (typeof window.smcl.win.onMaximized === 'function') window.smcl.win.onMaximized(syncMaxButton);
+    if (typeof window.smcl.win.isMaximized === 'function') {
+      Promise.resolve(window.smcl.win.isMaximized()).then(syncMaxButton).catch(() => {});
+    }
 
     // ---------- 导航 ----------
     document.querySelectorAll('.nav-item').forEach((btn) => {

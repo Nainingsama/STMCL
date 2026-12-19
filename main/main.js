@@ -434,6 +434,15 @@ function createWindow() {
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   setupTray();
+  // 最大化/还原/全屏状态变化时同步右上角按钮图标，页面重载后也补发一次当前状态。
+  const sendWinState = () => {
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) return;
+    win.webContents.send('win:maximized', Boolean(win.isMaximized() || win.isFullScreen()));
+  };
+  for (const eventName of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+    win.on(eventName, sendWinState);
+  }
+  win.webContents.on('did-finish-load', sendWinState);
   if (shotMode) {
     try { win.setSkipTaskbar(true); win.webContents.setBackgroundThrottling(false); } catch {}
   }
@@ -1071,9 +1080,15 @@ ipcMain.on('app:ui-ready', () => {
 });
 ipcMain.on('win:maximize', () => {
   if (!win) return;
-  if (win.isMaximized()) win.unmaximize();
-  else win.maximize();
+  if (win.isFullScreen()) {
+    win.setFullScreen(false);
+  } else if (win.isMaximized()) {
+    win.unmaximize();
+  } else {
+    win.maximize();
+  }
 });
+ipcMain.handle('win:is-maximized', () => Boolean(win && !win.isDestroyed() && (win.isMaximized() || win.isFullScreen())));
 ipcMain.on('win:close', () => win && win.close());
 
 // ---------- 设置 ----------
