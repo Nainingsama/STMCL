@@ -2532,7 +2532,21 @@ ipcMain.handle('servers:remove', (_e, id) => core.servers.remove(String(id || ''
 
 // ---------- 启动器域 ----------
 ipcMain.handle('domains:list', () => core.domains.list());
-ipcMain.handle('domains:state', () => core.domains.state());
+ipcMain.handle('domains:state', async () => {
+  const current = core.domains.state();
+  const active = current.items.find((item) => item.id === current.activeId);
+  const layout = active && active.manifest && active.manifest.homeLayout;
+  // 旧缓存可能还保存着错误的 12 列布局，启动时先拉取一次最新清单再交给渲染层。
+  if (active && !active.personal && layout && Number(layout.version) < 2) {
+    try {
+      await Promise.race([
+        core.domains.refresh(active.id),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800)),
+      ]);
+    } catch {}
+  }
+  return core.domains.state();
+});
 ipcMain.handle('domains:setActive', async (_e, payload) => activateDomain(String((payload && payload.id) || 'personal')));
 ipcMain.handle('domains:add', async (_e, payload) => {
   rememberPersonalAccount();

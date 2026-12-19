@@ -102,8 +102,34 @@ function normalizePack(raw, base) {
 
 function normalizeHomeLayout(raw) {
   if (!raw || typeof raw !== 'object' || !raw.cards || typeof raw.cards !== 'object') return null;
-  const ids = ['launch', 'status', 'running', 'servers', 'calendar', 'announce', 'clock'];
+  const ids = ['launch', 'servers', 'calendar', 'announce', 'clock', 'pinned', 'news', 'recent'];
+  const round4 = (value) => Math.round(value * 10000) / 10000;
+  const hasFreeform = Number(raw.version) >= 2 || Object.values(raw.cards).some((card) =>
+    card && typeof card === 'object' && Number.isFinite(Number(card.x)) && Number.isFinite(Number(card.w))
+  );
   const cards = {};
+  if (hasFreeform) {
+    for (const id of ids) {
+      const card = raw.cards[id];
+      if (!card || typeof card !== 'object') continue;
+      const x = Number(card.x), w = Number(card.w), y = Number(card.y), h = Number(card.h);
+      if (![x, w, y, h].every(Number.isFinite)) continue;
+      const dock = ['left', 'right', 'top'].includes(card.dock) ? card.dock : '';
+      let nx = round4(Math.max(0, Math.min(1, x)));
+      let nw = round4(Math.max(0.1, Math.min(1, w)));
+      let ny = Math.max(0, Math.min(5000, Math.round(y)));
+      const nh = Math.max(100, Math.min(2000, Math.round(h)));
+      if (nx + nw > 1) nx = round4(Math.max(0, 1 - nw));
+      if (dock === 'left') nx = 0;
+      else if (dock === 'right') nx = round4(Math.max(0, 1 - nw));
+      else if (dock === 'top') ny = 0;
+      const out = { x: nx, w: nw, y: ny, h: nh, visible: card.visible !== false };
+      if (dock) out.dock = dock;
+      cards[id] = out;
+    }
+    if (!Object.keys(cards).length) return null;
+    return { version: 2, referenceWidth: 1164, cards };
+  }
   for (const id of ids) {
     const card = raw.cards[id];
     if (!card || typeof card !== 'object') continue;
@@ -377,4 +403,4 @@ async function installResource(domainId, resourceId, instanceDir, onProgress) {
   return { ...file, path: target, installed: true };
 }
 
-module.exports = { list, state, active, find, add, refresh, remove, setActive, downloadResource, installResource, normalizeBase, inviteFromArgs, manifestUrl };
+module.exports = { list, state, active, find, add, refresh, remove, setActive, downloadResource, installResource, normalizeBase, inviteFromArgs, manifestUrl, normalizeHomeLayout };
