@@ -350,6 +350,68 @@
     const cards = layout.cards || {};
     const freeform = Number(layout.version) >= 2 || Object.values(cards).some((c) => c && (c.x !== undefined || c.w !== undefined));
     const fallback = freeform ? fixedLayout(canvas, Boolean(canvas.querySelector('.home-widget[data-widget="servers"]'))) : null;
+    const refWidth = Math.max(1, Math.round(Number(layout.referenceWidth) || 1164));
+    const refCards = {};
+    let refSegments = null;
+    if (freeform) {
+      const edgeSet = new Set([0, refWidth]);
+      let leftDockW = 0;
+      let rightDockW = 0;
+      for (const holder of canvas.querySelectorAll('.home-widget')) {
+        const id = holder.dataset.widget;
+        const cfg = cards[id];
+        if (!cfg || cfg.visible === false) continue;
+        if (!Number.isFinite(Number(cfg.x)) || !Number.isFinite(Number(cfg.w))) continue;
+        const dock = cfg.dock === 'left' || cfg.dock === 'right' || cfg.dock === 'top' ? cfg.dock : '';
+        const rw = Math.max(80, Math.min(refWidth, Math.round((Number(cfg.w) || 0.2) * refWidth)));
+        let rx = dock === 'left' ? 0 : dock === 'right' ? refWidth - rw : Math.round((Number(cfg.x) || 0) * refWidth);
+        rx = Math.max(0, Math.min(refWidth - rw, rx));
+        if (dock === 'left') leftDockW = Math.max(leftDockW, rw);
+        if (dock === 'right') rightDockW = Math.max(rightDockW, rw);
+        refCards[id] = {
+          x: rx,
+          w: rw,
+          y: dock === 'top' ? 0 : Math.max(0, Math.round(Number(cfg.y) || 0)),
+          h: Math.max(100, Math.round(Number(cfg.h) || 160)),
+        };
+        edgeSet.add(rx);
+        edgeSet.add(rx + rw);
+      }
+      // 固定边缘列宽不变，短间隔（如 16px 卡片间隙）保持固定像素，其余列宽按可用空间伸缩。
+      const edges = [...edgeSet].sort((a, b) => a - b);
+      const rawSegments = [];
+      let fixedTotal = 0;
+      let flexTotal = 0;
+      for (let i = 0; i < edges.length - 1; i++) {
+        const a = edges[i];
+        const b = edges[i + 1];
+        const len = b - a;
+        if (len <= 0) continue;
+        const fixed = b <= leftDockW + 0.5 || a >= refWidth - rightDockW - 0.5 || len <= 64;
+        rawSegments.push({ a, b, len, fixed });
+        if (fixed) fixedTotal += len;
+        else flexTotal += len;
+      }
+      const flexScale = flexTotal > 0 ? Math.max(0, width - fixedTotal) / flexTotal : 1;
+      let cursor = 0;
+      refSegments = rawSegments.map((seg) => {
+        const newLen = seg.fixed ? seg.len : seg.len * flexScale;
+        const out = { a: seg.a, b: seg.b, nA: cursor, nB: cursor + newLen };
+        cursor += newLen;
+        return out;
+      });
+    }
+    const mapRefX = (value) => {
+      if (!refSegments || !refSegments.length) return Math.max(0, Math.min(width, value));
+      const x = Math.max(0, Math.min(refWidth, value));
+      for (const seg of refSegments) {
+        if (x <= seg.b) {
+          const ratio = (x - seg.a) / (seg.b - seg.a);
+          return seg.nA + ratio * (seg.nB - seg.nA);
+        }
+      }
+      return width;
+    };
     const cols = Math.max(1, Number(layout.columns) || 12);
     const gap = Math.max(0, Number(layout.gap) || 16);
     const rowHeight = Math.max(1, Number(layout.rowHeight) || 40);
@@ -361,36 +423,14 @@
       holder.style.display = visible ? 'flex' : 'none';
       if (!visible) continue;
       if (freeform) {
-        const hasPosition = cfg && Number.isFinite(Number(cfg.x)) && Number.isFinite(Number(cfg.w));
-        if (hasPosition) {
-          const x = Math.max(0, Math.min(1, Number(cfg.x) || 0));
-          const rawW = Math.max(0.1, Math.min(1, Number(cfg.w) || 0.2));
-          const dock = cfg.dock === 'left' || cfg.dock === 'right' || cfg.dock === 'top' ? cfg.dock : '';
-          let left;
-          let right;
-          if (dock) {
-            // 固定在页面边缘的卡片宽度按参考画布像素保持固定，不随窗口宽度缩放。
-            const refWidth = Math.max(1, Number(layout.referenceWidth) || 1164);
-            const fixedWidth = Math.max(80, Math.min(width, Math.round(rawW * refWidth)));
-            if (dock === 'left') {
-              left = 0;
-              right = fixedWidth;
-            } else if (dock === 'right') {
-              left = Math.max(0, width - fixedWidth);
-              right = left + fixedWidth;
-            } else {
-              left = Math.max(0, Math.min(width - fixedWidth, Math.round(x * width)));
-              right = left + fixedWidth;
-            }
-          } else {
-            const w = Math.max(0.1, Math.min(1 - x, rawW));
-            left = Math.round(x * width);
-            right = Math.round(Math.min(1, x + w) * width);
-          }
+        const ref = refCards[id];
+        if (ref) {
+          const left = Math.round(mapRefX(ref.x));
+          const right = Math.round(mapRefX(ref.x + ref.w));
           holder.style.left = left + 'px';
-          holder.style.top = Math.max(0, Math.round(Number(cfg.y) || 0)) + 'px';
+          holder.style.top = ref.y + 'px';
           holder.style.width = Math.max(80, right - left) + 'px';
-          holder.style.height = Math.max(100, Math.round(Number(cfg.h) || 160)) + 'px';
+          holder.style.height = ref.h + 'px';
           continue;
         }
         const def = fallback[id];
