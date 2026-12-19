@@ -2537,8 +2537,9 @@ ipcMain.handle('domains:state', async () => {
   const current = core.domains.state();
   const active = current.items.find((item) => item.id === current.activeId);
   const layout = active && active.manifest && active.manifest.homeLayout;
-  // 旧缓存可能还保存着错误的 12 列布局，启动时先拉取一次最新清单再交给渲染层。
-  if (active && !active.personal && layout && Number(layout.version) < 2) {
+  // 旧缓存可能还保存着错误的 12 列布局或缺少新卡片，启动时先拉取一次最新清单再交给渲染层。
+  const staleLayout = layout && (Number(layout.version) < 2 || !layout.cards || !layout.cards.activity);
+  if (active && !active.personal && staleLayout) {
     try {
       await Promise.race([
         core.domains.refresh(active.id),
