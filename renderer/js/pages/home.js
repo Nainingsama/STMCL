@@ -1544,10 +1544,6 @@
                 h('div.faint', null, '玩了 ' + dayMap.size + ' 天')),
             ],
         ),
-        useSite
-          ? h('div.faint', { style: { marginTop: '-2px', lineHeight: '1.7' } },
-              `来自皮肤站 · 本地记录：今天 ${fmtDur(todayMs)} · 本周 ${fmtDur(weekMs)}`)
-          : null,
         h('div.cal-detail', null,
           h('div.cal-detail-title', null, (selected.getMonth() + 1) + '月' + selected.getDate() + '日你游玩了：'),
           ids.length
