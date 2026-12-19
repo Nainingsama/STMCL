@@ -1160,6 +1160,15 @@ ipcMain.handle('settings:save', (_e, patch) => {
           ? value
           : 'brand';
         break;
+      case 'liquidGlass':
+        out.liquidGlass = Boolean(value);
+        break;
+      case 'enhanceContrast':
+        out.enhanceContrast = Boolean(value);
+        break;
+      case 'quickSwitch':
+        out.quickSwitch = Boolean(value);
+        break;
       case 'playerName': {
         const v = String(value || '').trim();
         if (!v || v.length > 32 || /[\\/:*?"<>|]/.test(v)) throw new Error('玩家名无效');
@@ -1527,6 +1536,48 @@ ipcMain.handle('version:delete', async (_e, payload) => {
 });
 
 // ---------- 安装 ----------
+/**
+ * 新建实例后检查所需 Java 版本；若开启「自动下载可用版本 Java 运行时」且本机没有兼容运行时，
+ * 自动下载 Adoptium JRE 到游戏目录 runtime 文件夹。失败不阻塞实例创建。
+ */
+async function autoEnsureJavaForInstance(mcDir, id, { onProgress, signal } = {}) {
+  const s = settingsLib.all();
+  if (s.autoDownloadJava === false) return { ok: true, skipped: true };
+  let meta;
+  try {
+    meta = core.versions.loadVersionJson(mcDir, id);
+  } catch (e) {
+    log.warn(`检查实例 ${id} 的 Java 需求失败：${e.message}`);
+    return { ok: true, skipped: true };
+  }
+  const metaJava = (meta && meta.javaVersion) || {};
+  const compatible = Array.isArray(metaJava.compatibleMajors)
+    ? [...new Set(metaJava.compatibleMajors.map(Number).filter((n) => Number.isFinite(n) && n >= 8))].sort((a, b) => a - b)
+    : [];
+  const major = Math.max(Number(metaJava.majorVersion) || 8, compatible.length ? compatible[0] : 0);
+  const report = (p) => { if (onProgress) onProgress(p); };
+  try {
+    const javas = await core.java.detect({ mcDirs: gameDirs().map((d) => d.path), preferred: s.javaPath || '' });
+    const picked = core.java.pick(javas, major, compatible);
+    if (picked) return { ok: true, existing: true, major, path: picked.path };
+    log.info(`未找到兼容的 Java ${major}（实例 ${id}），自动下载运行时…`);
+    report({ stage: 'java', message: `未找到 Java ${major}，正在自动下载运行时…`, percent: 0 });
+    const exe = await core.javainstall.ensureJava(major, (p) => {
+      report({ stage: 'java', message: p.message || `下载 Java ${major} 运行时…`, percent: p.percent != null ? p.percent : 0 });
+    }, { signal });
+    if (!exe) throw new Error('未找到下载后的 javaw.exe');
+    log.info(`Java ${major} 运行时已自动安装：${exe}`);
+    report({ stage: 'done', message: `Java ${major} 运行时已自动安装`, percent: 100 });
+    return { ok: true, existing: false, major, path: exe };
+  } catch (e) {
+    if (e && e.aborted) throw e;
+    const msg = String((e && e.message) || e);
+    log.warn(`新建实例 ${id} 自动下载 Java ${major} 失败（不阻塞创建）：${msg}`);
+    report({ stage: 'done', message: `实例已创建，Java ${major} 自动下载失败，可稍后在设置中手动下载`, percent: 100 });
+    return { ok: false, major, error: msg };
+  }
+}
+
 ipcMain.handle('install:start', async (_e, payload) => {
   const id = core.safe.assertVersionId(String((payload && payload.id) || ''));
   const url = String((payload && payload.url) || '');
@@ -1543,7 +1594,13 @@ ipcMain.handle('install:start', async (_e, payload) => {
       busy.install = id;
       const source = settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang';
       try {
-        return await core.install.install(id, { url }, source, report, { signal: ctl.signal });
+        const r = await core.install.install(id, { url }, source, report, { signal: ctl.signal });
+        if (!r || r.ok === false) return r;
+        const java = await autoEnsureJavaForInstance(settingsLib.ensureGameDir(), (r && r.id) || id, {
+          onProgress: report,
+          signal: ctl.signal,
+        });
+        return { ...r, java };
       } finally {
         busy.install = null;
       }
@@ -2008,7 +2065,13 @@ ipcMain.handle('loader:install', async (_e, payload) => {
       busy.loader = loader;
       const source = settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang';
       try {
-        return await core.loaders.install(loader, mc, loaderVersion, instanceId, source, report, { signal: ctl.signal });
+        const r = await core.loaders.install(loader, mc, loaderVersion, instanceId, source, report, { signal: ctl.signal });
+        if (!r || r.ok === false) return r;
+        const java = await autoEnsureJavaForInstance(settingsLib.ensureGameDir(), (r && r.id) || instanceId || mc, {
+          onProgress: report,
+          signal: ctl.signal,
+        });
+        return { ...r, java };
       } finally {
         busy.loader = null;
       }
@@ -2080,6 +2143,12 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
         modMissing = 1;
       }
       r.dependencies = { ok: c.ok && !modMissing, missing: c.missing.length + modMissing };
+    }
+    if (r && r.ok !== false && r.id) {
+      r.java = await autoEnsureJavaForInstance(settingsLib.ensureGameDir(), r.id, {
+        onProgress: (p) => send('modpack:progress', { name: info.name, cancelKey: 'modpack', ...p }),
+        signal: ctl.signal,
+      });
     }
     return r;
   } catch (e) {

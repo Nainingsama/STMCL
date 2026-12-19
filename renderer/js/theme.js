@@ -535,6 +535,8 @@
     if (!settings) return;
     latestSettings = settings;
     seedTheme(settings, wallpaperTheme);
+    document.body.classList.toggle('liquid-glass', Boolean(settings.liquidGlass));
+    document.body.classList.toggle('enhance-contrast', Boolean(settings.enhanceContrast));
     applyWallpaper(settings.wallpaper, settings.theme, settings);
     document.body.classList.toggle('reduce-motion', window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }

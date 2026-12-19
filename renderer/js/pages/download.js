@@ -33,6 +33,7 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
   let rootEl = null;
   let manifestData = null;
   let query = '';
+  let searchInput = null;
   let manifestLoading = false;
   let latestHost = null;
   let sectionsHost = null;
@@ -52,11 +53,13 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
       placeholder: '搜索版本号，如 1.21.2',
       value: query,
       style: { maxWidth: '260px' },
-      oninput: window.Dom.debounce((e) => {
-        query = e.target.value.trim().toLowerCase();
+      oninput: window.Dom.debounce(() => {
+        if (!search.isConnected) return;
+        query = search.value.trim().toLowerCase();
         drawSections();
       }, 180),
     });
+    searchInput = search;
     sourceHint = h('span.hint', null, manifestData
       ? `清单来源：${manifestData.source === 'race' ? '双源竞速' : manifestData.source}`
       : '加载中…');
@@ -238,6 +241,11 @@ const mcBadgeClass = (v) => (mcIsFool(v) ? 'badge-purple' : (v.type === 'release
   window.Pages = window.Pages || {};
   window.Pages.download = {
     render,
+    resetSearch() {
+      query = '';
+      if (searchInput) searchInput.value = '';
+      if (manifestData) drawSections();
+    },
     onShow() {
       if (!manifestData) loadManifest();
       window.app.refreshInstalled();

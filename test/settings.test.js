@@ -64,6 +64,14 @@ async function run() {
     assert.equal(settings.all().hiddenNavViews.length, 0, '默认不隐藏导航');
   });
 
+  await test('界面效果默认关闭液态玻璃与增强对比度，快捷切换与自动下载 Java 默认开启', () => {
+    const settings = loadSettings(null);
+    assert.equal(settings.all().liquidGlass, false, '默认关闭液态玻璃');
+    assert.equal(settings.all().enhanceContrast, false, '默认关闭增强对比度');
+    assert.equal(settings.all().quickSwitch, true, '默认开启快捷切换');
+    assert.equal(settings.all().autoDownloadJava, true, '默认开启自动下载 Java');
+  });
+
   summary();
 }
 

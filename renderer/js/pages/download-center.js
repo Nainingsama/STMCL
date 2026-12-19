@@ -117,6 +117,7 @@
     const id = normalizeCat(raw);
     if (!rootEl || !contentEl) return;
     if (!opts.force && id === activeCat && child) return;
+    const prevCat = activeCat;
     activeCat = id;
     saveCat();
     syncSide();
@@ -125,6 +126,7 @@
     contentEl.append(pane);
     child = null;
     if (id === 'vanilla' && vanillaPage && vanillaPage.render) {
+      if (!opts.initial && prevCat !== 'vanilla' && vanillaPage.resetSearch) vanillaPage.resetSearch();
       vanillaPage.render(pane);
       child = vanillaPage;
     } else if (contentPage && contentPage.render) {
@@ -156,6 +158,9 @@
   /** 从其它页面进入下载页时右侧内容回到顶部（左侧分类栏固定不动） */
   function onEnter() {
     if (contentEl) contentEl.scrollTop = 0;
+    if (activeCat === 'vanilla' && child === vanillaPage && vanillaPage && vanillaPage.resetSearch) {
+      vanillaPage.resetSearch();
+    }
   }
 
   window.Pages = window.Pages || {};

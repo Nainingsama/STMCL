@@ -61,8 +61,11 @@ const DEFAULTS = {
   autoHideOnGame: true, // 启动游戏后隐藏到托盘，所有游戏退出后自动恢复
   autoFixInjectors: true, // 自动结束搜狗等输入法的注入型附加组件（防启动闪退）
   isolateByDefault: true, // 版本隔离：新安装默认每个实例的 gameDir 指向各自目录
-  autoDownloadJava: true, // 启动时缺对应版本 Java 自动下载运行时
+  autoDownloadJava: true, // 新建实例与启动游戏时缺对应版本 Java 自动下载运行时
   theme: 'dark', // dark | light | oled | system
+  liquidGlass: false, // 液态玻璃效果（半透明模糊玻璃界面）
+  enhanceContrast: false, // 增强对比度（提高文字、边框与控件对比度）
+  quickSwitch: true, // 首页启动卡片快捷切换实例与账户
   accent: 'brand', // brand | wallpaper | pink | orange | green | purple | cyan | red | gold | mint | indigo | lime | cocoa | slate
   wallpaper: {
     enabled: true,

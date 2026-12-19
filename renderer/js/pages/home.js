@@ -1820,6 +1820,11 @@
     return style === 'classic' ? 'classic' : style === 'panel' ? 'panel' : 'floating';
   }
 
+  function quickSwitchEnabled() {
+    const settings = window.Store.get('settings') || {};
+    return settings.quickSwitch !== false;
+  }
+
   function miniPlaySvg(size = 14) {
     return miniSvg('<path d="M7 4.8l7.6 5.2L7 15.2z"/>', size);
   }
@@ -1937,7 +1942,7 @@
       accModeEl.textContent = modeText;
       accModeEl.title = modeText;
     }
-    if (accActionEl) accActionEl.textContent = dom.managed ? '管理 ›' : '切换 ›';
+    if (accActionEl) accActionEl.textContent = (dom.managed || !quickSwitchEnabled()) ? '管理 ›' : '切换 ›';
     const accAvatar = view.querySelector('.home-mini-avatar canvas, .home-panel-avatar canvas');
     if (accAvatar) drawAvatar(accAvatar).catch(() => {});
 
@@ -2020,7 +2025,10 @@
     if (panelMode) {
       versionTarget = h('div.home-mini-version-card.home-panel-target', {
         title: '点击选择实例',
-        onclick: () => openInstancePicker(versionTarget, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState }),
+        onclick: () => {
+          if (!quickSwitchEnabled()) { closeActiveFloat(); window.app.goto('versions'); return; }
+          openInstancePicker(versionTarget, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState });
+        },
       },
         versionIcon,
         h('div.home-panel-target-info', null, instanceName, instanceMeta),
@@ -2028,7 +2036,10 @@
     } else {
       versionTarget = h('div.card.home-mini-card.home-mini-version-card', {
         title: '点击选择实例',
-        onclick: () => openInstancePicker(versionTarget, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState }),
+        onclick: () => {
+          if (!quickSwitchEnabled()) { closeActiveFloat(); window.app.goto('versions'); return; }
+          openInstancePicker(versionTarget, versionSelect, { launchBtn: miniLaunchBtn, onPick: syncMinimalState });
+        },
       },
         versionIcon,
         h('div.home-mini-info', null, instanceName, instanceMeta),
@@ -2045,7 +2056,7 @@
         title: '切换账户',
         onclick: () => {
           const dom = domainAccount();
-          if (dom.managed) { window.app.goto('account'); return; }
+          if (dom.managed || !quickSwitchEnabled()) { window.app.goto('account'); return; }
           openAccountPicker(accountCard);
         },
       },
@@ -2059,7 +2070,7 @@
         onclick: () => {
           const dom = domainAccount();
           // 账户切换仅限个人域；站点型域内只能去账户页管理/登录当前域账号
-          if (dom.managed) { window.app.goto('account'); return; }
+          if (dom.managed || !quickSwitchEnabled()) { window.app.goto('account'); return; }
           openAccountPicker(accountCard);
         },
       },
@@ -2153,7 +2164,10 @@
     const versionTrigger = h('button.launch-tile.launch-tile-version', {
       type: 'button',
       title: initialVersion.full,
-      onclick: () => openInstancePicker(versionTrigger, versionSelect),
+      onclick: () => {
+        if (!quickSwitchEnabled()) { closeActiveFloat(); window.app.goto('versions'); return; }
+        openInstancePicker(versionTrigger, versionSelect);
+      },
     },
       versionIcon,
       h('span.launch-tile-main', null,
@@ -2184,14 +2198,19 @@
         h('div.pc-mode.launch-tile-sub', { title: modeText }, modeText),
       ),
       h('button.btn.btn-ghost.btn-xs.launch-tile-action', {
-        onclick: (e) => { e.stopPropagation(); closeActiveFloat(); window.app.goto('account'); },
-      }, '管理'),
+        onclick: (e) => {
+          e.stopPropagation();
+          closeActiveFloat();
+          if (!domainAcc.managed && quickSwitchEnabled()) openAccountPicker(playerChip);
+          else window.app.goto('account');
+        },
+      }, (!domainAcc.managed && quickSwitchEnabled()) ? '切换' : '管理'),
     );
     playerChip.style.cursor = 'pointer';
     playerChip.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
       const cur = domainAccount();
-      if (cur.managed && !cur.allowed) { window.app.goto('account'); return; }
+      if (cur.managed || !quickSwitchEnabled()) { window.app.goto('account'); return; }
       openAccountPicker(playerChip);
     });
 
@@ -2205,6 +2224,8 @@
       const modeEl = chip.querySelector('.pc-mode');
       const av = chip.querySelector('canvas');
       if (!nameEl) return;
+      const actionEl = chip.querySelector('.launch-tile-action');
+      if (actionEl) actionEl.textContent = (!dom.managed && quickSwitchEnabled()) ? '切换' : '管理';
       const blocked = dom.managed && !dom.allowed;
       nameEl.textContent = blocked ? '未登录域账号' : (acc.name || 'Steve');
       const mode = dom.managed
@@ -2598,6 +2619,8 @@
         return;
       }
       showHomeModeSwitch('info');
+      const accActionEl = document.querySelector('.view[data-view="home"] .launch-tile-action');
+      if (accActionEl) accActionEl.textContent = (!domainAccount().managed && quickSwitchEnabled()) ? '切换' : '管理';
       if (els.versionSelect) { fillVersions(els.versionSelect); paintVersionTrigger(els.versionSelect); }
       if (els.banners) renderBanners(els.banners);
       if (home._refreshTiles) home._refreshTiles();

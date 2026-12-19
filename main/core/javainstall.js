@@ -259,10 +259,10 @@ async function installJava({ vendor = 'adoptium', major = 21, kind = 'jre', onPr
  * 确保指定 major 的 Java 可用；没有则自动下载（Adoptium JRE，保持旧目录 runtime/java-<major>）。
  * @returns {Promise<string|null>} javaw.exe 绝对路径
  */
-async function ensureJava(major, onProgress) {
+async function ensureJava(major, onProgress, options = {}) {
   major = Number(major) || 21;
   const report = (stage, message, percent) => onProgress && onProgress({ stage, message, percent, major });
-  const res = await installAdoptium(major, 'jre', report, { legacyJre: true });
+  const res = await installAdoptium(major, 'jre', report, { legacyJre: true, signal: options.signal });
   return res.path || null;
 }
 

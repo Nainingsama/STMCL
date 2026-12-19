@@ -81,8 +81,8 @@
     {
       id: 'interface', label: '界面', icon: ICONS.interface,
       items: [
-        { id: 'appearance', label: '外观', icon: ICONS.appearance, desc: '壁纸、主题色与界面外观', keywords: '外观 壁纸 主题 深色 浅色 颜色 亮度 模糊 透明度 蒙版 填充 壁纸模式 轮换 不透明度 取色' },
-        { id: 'home-nav', label: '首页与导航', icon: ICONS.home, desc: '启动页与侧边栏导航', keywords: '首页 导航 启动页 默认页面 侧边栏 显示 隐藏 导航栏' },
+        { id: 'appearance', label: '外观', icon: ICONS.appearance, desc: '壁纸、主题色与界面外观', keywords: '外观 壁纸 主题 深色 浅色 颜色 亮度 模糊 透明度 蒙版 填充 壁纸模式 轮换 不透明度 取色 液态 玻璃 对比度 增强 性能 可读性' },
+        { id: 'home-nav', label: '首页与导航', icon: ICONS.home, desc: '启动页与侧边栏导航', keywords: '首页 导航 启动页 默认页面 侧边栏 显示 隐藏 导航栏 快捷 切换 账户 实例 选择' },
       ],
     },
     {
@@ -90,7 +90,7 @@
       items: [
         { id: 'launch', label: '启动默认值', icon: ICONS.game, desc: '启动行为与默认实例隔离', keywords: '启动 默认 全屏 关闭 托盘 隐藏 版本隔离 自动隐藏' },
         { id: 'download-res', label: '下载资源', icon: ICONS.download, desc: '下载记录、下载源、并发与限速', keywords: '下载 记录 任务 历史 下载记录 下载任务 下载源 并发 线程 限速 速度 DoH DNS CurseForge API Key 网络' },
-        { id: 'java', label: 'Java 与性能', icon: ICONS.cpu, desc: 'Java 运行时、内存、JVM 与显卡', keywords: 'Java JDK 路径 内存 分配 自动优化 优化 JVM 参数 GPU 显卡 高性能 兼容 搜狗 输入法 性能' },
+        { id: 'java', label: 'Java 与性能', icon: ICONS.cpu, desc: 'Java 运行时、内存、JVM 与显卡', keywords: 'Java JDK 路径 内存 分配 自动优化 优化 JVM 参数 GPU 显卡 高性能 兼容 搜狗 输入法 性能 自动下载 运行时 创建实例 runtime' },
       ],
     },
     {
@@ -248,7 +248,7 @@
     let nodes = [];
     switch (activeSection) {
       case 'appearance':
-        nodes = [appearanceCard(s)];
+        nodes = [appearanceCard(s), appearanceEffectsCard(s)];
         break;
       case 'home-nav':
         nodes = homeNavPage(s);
@@ -412,10 +412,19 @@
         set({ homeMinimalWallpaper: on });
       },
     });
+    const quickSwitchSwitch = h('button.switch' + (s.quickSwitch !== false ? '.on' : ''), {
+      title: '快捷切换实例与账户',
+      onclick: () => {
+        const on = !quickSwitchSwitch.classList.contains('on');
+        quickSwitchSwitch.classList.toggle('on', on);
+        set({ quickSwitch: on });
+      },
+    });
     return [
       h('div.card', null,
         h('div.card-body', null,
           row('主页布局', '在信息主页和极简启动页之间切换。', homeModeSeg, true),
+          row('快捷切换实例与账户', '启用后，点击启动页的切换按钮可直接选择账户或实例，而无需跳转页面', quickSwitchSwitch),
         ),
       ),
       h('div.card', null,
@@ -943,6 +952,14 @@
       title: '下载 Java 运行时',
       onclick: () => openJavaDownloadDialog(),
     }, svg(ICONS.download, 14), '下载 Java');
+    const autoJavaSwitch = h('button.switch' + (s.autoDownloadJava !== false ? '.on' : ''), {
+      title: '自动下载可用版本 Java 运行时',
+      onclick: () => {
+        const on = !autoJavaSwitch.classList.contains('on');
+        autoJavaSwitch.classList.toggle('on', on);
+        set({ autoDownloadJava: on });
+      },
+    });
 
     drawJavaList();
     if (!currentList().length) {
@@ -960,7 +977,11 @@
         detectBtn,
         pickBtn,
       ),
-      h('div.card-body', null, listBox),
+      h('div.card-body', null,
+        listBox,
+        h('hr.divider'),
+        row('自动下载可用版本 Java 运行时', '启用后，新建实例时若不存在可用版本的 Java 运行时，将自动安装至游戏目录的 runtime 文件夹', autoJavaSwitch),
+      ),
     );
   }
 
@@ -1888,6 +1909,36 @@
     );
   }
 
+  function appearanceEffectsCard(s) {
+    const liquidSwitch = h('button.switch' + (s.liquidGlass ? '.on' : ''), {
+      title: '液态玻璃效果',
+      onclick: () => {
+        const on = !liquidSwitch.classList.contains('on');
+        liquidSwitch.classList.toggle('on', on);
+        set({ liquidGlass: on }).then(() => {
+          if (window.Theme) window.Theme.applyAll(window.Store.get('settings') || {}, window.Store.get('wallpaperTheme'));
+        });
+      },
+    });
+    const contrastSwitch = h('button.switch' + (s.enhanceContrast ? '.on' : ''), {
+      title: '增强对比度',
+      onclick: () => {
+        const on = !contrastSwitch.classList.contains('on');
+        contrastSwitch.classList.toggle('on', on);
+        set({ enhanceContrast: on }).then(() => {
+          if (window.Theme) window.Theme.applyAll(window.Store.get('settings') || {}, window.Store.get('wallpaperTheme'));
+        });
+      },
+    });
+    return h('div.card', null,
+      h('div.card-head', null, h('div.card-title', null, '界面效果')),
+      h('div.card-body', null,
+        row('液态玻璃效果', '启用后，部分界面将使用「液态玻璃」效果，此效果可能影响性能', liquidSwitch),
+        row('增强对比度', '提高文字、边框与控件的对比度，改善深色和浅色主题下的可读性', contrastSwitch),
+      ),
+    );
+  }
+
   // ------------------------------------------------------------ 下载与网络
   function cfKeyRow(s) {
     const activeDomain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
@@ -2278,17 +2329,56 @@
     );
 
     const developers = [
-      { login: 'Nainingsama', name: 'naining', avatar: 'assets/developer-naining.jpg', role: '开发者 / 维护者', contributions: 76 },
-      { login: 'zhou-BZDDX', name: 'zhou_yihan', avatar: 'assets/contributor-zhou-bzddx.jpg', role: '贡献者', contributions: 29 },
+      { login: 'Nainingsama', name: 'naining', avatar: 'assets/developer-naining.jpg', role: '开发者 / 维护者', contributions: 78 },
+      { login: 'zhou-BZDDX', name: 'zhou_yihan', avatar: 'assets/contributor-zhou-bzddx.jpg', role: '贡献者', contributions: 49 },
     ];
+    const contributorMeta = new Map();
+    const applyContributorCounts = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const c of developers) {
+        const hit = list.find((x) => x && String(x.login || '').toLowerCase() === c.login.toLowerCase());
+        const n = hit ? Number(hit.contributions) : NaN;
+        if (!Number.isFinite(n) || n < 0) continue;
+        c.contributions = n;
+        const meta = contributorMeta.get(c.login.toLowerCase());
+        if (meta) meta.textContent = '@' + c.login + ' · ' + c.role + ' · ' + n + ' 次提交';
+      }
+    };
+    const syncContributorCounts = async () => {
+      const cacheKey = 'stmcl.ghContributors';
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
+        if (cached && Date.now() - cached.t < 5 * 60 * 1000 && Array.isArray(cached.list)) {
+          applyContributorCounts(cached.list);
+          return;
+        }
+      } catch {}
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        const res = await fetch('https://api.github.com/repos/Nainingsama/STMCL/contributors?per_page=100', {
+          headers: { Accept: 'application/vnd.github+json' },
+          signal: ctrl.signal,
+          cache: 'no-store',
+        });
+        clearTimeout(timer);
+        if (!res.ok) return;
+        const list = await res.json();
+        if (!Array.isArray(list)) return;
+        try { sessionStorage.setItem(cacheKey, JSON.stringify({ t: Date.now(), list })); } catch {}
+        applyContributorCounts(list);
+      } catch {}
+    };
     const developerCard = h('div.card.gh-dev-card', null,
       h('div.gh-dev-head', null,
         svg(ICONS.users, 15),
         h('span', null, '开发者与贡献者'),
         h('span.gh-dev-count', null, developers.length + ' 位'),
       ),
-      h('div.gh-contributors', null, ...developers.map((c) =>
-        h('div.gh-contributor', null,
+      h('div.gh-contributors', null, ...developers.map((c) => {
+        const meta = h('div.gh-contributor-meta', null, '@' + c.login + ' · ' + c.role + ' · ' + c.contributions + ' 次提交');
+        contributorMeta.set(c.login.toLowerCase(), meta);
+        return h('div.gh-contributor', null,
           h('button.gh-contributor-avatar-btn', {
             type: 'button',
             title: '打开 GitHub 主页：@' + c.login,
@@ -2297,11 +2387,12 @@
           }, h('img.gh-contributor-avatar', { src: c.avatar, alt: c.name })),
           h('div.gh-contributor-info', null,
             h('div.gh-contributor-name', null, c.name),
-            h('div.gh-contributor-meta', null, '@' + c.login + ' · ' + c.role + ' · ' + c.contributions + ' 次提交'),
+            meta,
           ),
-        )
-      )),
+        );
+      })),
     );
+    syncContributorCounts();
 
     return [repoHeader, h('div.gh-about-grid', null, h('div.gh-about-main', null, readme, developerCard), side)];
   }

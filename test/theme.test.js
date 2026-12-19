@@ -270,11 +270,23 @@ async function testClearFallsBackToPresetTheme() {
   h.timers.clear();
 }
 
+async function testLiquidGlassAndContrastClasses() {
+  const h = createHarness();
+  h.window.Theme.applyAll(settings({ liquidGlass: true, enhanceContrast: true }), null);
+  assert.strictEqual(h.bodyClasses.has('liquid-glass'), true, 'liquid-glass class should be enabled');
+  assert.strictEqual(h.bodyClasses.has('enhance-contrast'), true, 'enhance-contrast class should be enabled');
+  h.window.Theme.applyAll(settings({ liquidGlass: false, enhanceContrast: false }), null);
+  assert.strictEqual(h.bodyClasses.has('liquid-glass'), false, 'liquid-glass class should be disabled');
+  assert.strictEqual(h.bodyClasses.has('enhance-contrast'), false, 'enhance-contrast class should be disabled');
+  h.timers.clear();
+}
+
 const tests = [
   ['preset gets theme', testPresetGetsTheme],
   ['fit class updates', testFitClassUpdatesWithoutSourceChange],
   ['rapid theme toggle keeps active layer', testRapidThemeToggleDoesNotClearActiveLayer],
   ['clear falls back to preset theme', testClearFallsBackToPresetTheme],
+  ['liquid glass and contrast classes', testLiquidGlassAndContrastClasses],
 ];
 
 (async () => {
