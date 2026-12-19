@@ -129,8 +129,8 @@ test/                单元测试
 
 **每次发版的固定流程**：
 
-1. `package.json` 的 `version` 改新版本号（测试版必须顺延 `-beta.N`，如 `beta.2` → `beta.3`；正式版不带后缀）
-2. 每次更新都必须撰写更新日志：在 `CHANGELOG.md` 的 `[Unreleased]` 下整理变更，发版时改为 `[x.y.z] - YYYY-MM-DD`（测试版写成 `[x.y.z-beta.N]`）
+1. 先在启动器的更新页面写入本次更新内容（数据来源 `CHANGELOG.md`）：在 `[Unreleased]` 下整理变更，撰写对应版本更新日志
+2. 更新内容写好后再进行版本号迭代：将 `package.json`（及 `package-lock.json`）的 `version` 改为新版本号（测试版必须顺延 `-beta.N`，如 `beta.2` → `beta.3`；正式版不带后缀），并将 `CHANGELOG.md` 本次段落标题改为 `[x.y.z] - YYYY-MM-DD`（测试版写成 `[x.y.z-beta.N]`）
 3. `npm test` 全绿后 `npm run build:win`，并生成同版本号的 `app-<version>.zip`、Setup 与便携包
 4. 更新根目录 `version.json`：写入新版本、更新说明，以及 zip / Setup 等发布资产的 `name`、`size`、`sha256`、`url`（内置更新器的镜像兜底会读取它）
 5. 在 GitHub 创建 `vx.y.z` 或 `vx.y.z-beta.N` Tag 的 Release，更新说明直接使用 `CHANGELOG.md` 对应版本段落；上传 `dist/STMCL-<version>-win-x64.zip`、`dist/app-<version>.zip`，如同时发布 NSIS 安装包一并上传 `STMCL-<version>-Setup-x64.exe`；测试版必须勾选 **prerelease**，正式版不勾选
