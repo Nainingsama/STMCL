@@ -324,10 +324,11 @@
   const W_MAX_MAP = {
     launch: { w: 660, h: 980 },
     status: { w: 720, h: 520 },
-    servers: { w: 920, h: 780 },
-    calendar: { w: 860, h: 800 },
+    servers: { w: 1600, h: 780 },
+    calendar: { w: 1600, h: 800 },
     announce: { w: 920, h: 420 },
     running: { w: 920, h: 160 },
+    recent: { w: 1600, h: 420 },
     clock: { w: 760, h: 480 },
   };
   const maxOf = (id) => ({ ...W_MAX, ...(W_MAX_MAP[id] || {}) });
@@ -424,12 +425,7 @@
   function fixedLayout(canvas, hasServers = true) {
     const width = Math.max(640, canvas.clientWidth || 900);
     const gap = 16;
-    const c1 = Math.round((width - gap * 2) * 0.49);
-    const c2 = Math.round((width - gap * 2) * 0.255);
-    const c3 = Math.max(260, width - gap * 2 - c1 - c2);
     const x1 = 0;
-    const x2 = c1 + gap;
-    const x3 = x2 + c2 + gap;
     if (!hasServers) {
       // 个人域：启动卡与时钟压缩为紧凑卡片，最近项目在下方自适应铺开，日历占满右栏。
       const vw = Math.max(640, window.innerWidth || 1280);
@@ -481,13 +477,41 @@
         calendar: { x: rightX + middleW + gap, y: 0, w: calendarW, h: baseH },
       };
     }
+    // 站点型域默认首页：左侧启动/时钟、中间服务器/公告、右侧日历，底部最近游玩铺满。
+    if (width < 1060) {
+      const leftW = Math.max(248, Math.min(310, Math.round(width * 0.30)));
+      const sideX = leftW + gap;
+      const sideW = Math.max(220, width - sideX);
+      const topH = 336;
+      const clockH = 160;
+      const announceH = topH - gap - clockH;
+      const serversY = topH + gap;
+      const calendarY = serversY + 300 + gap;
+      const recentY = calendarY + 430 + gap;
+      return {
+        launch: { x: 0, y: 0, w: leftW, h: topH },
+        clock: { x: sideX, y: 0, w: sideW, h: clockH },
+        announce: { x: sideX, y: clockH + gap, w: sideW, h: announceH },
+        servers: { x: 0, y: serversY, w: width, h: 300 },
+        calendar: { x: 0, y: calendarY, w: width, h: 430 },
+        recent: { x: 0, y: recentY, w: width, h: 160 },
+      };
+    }
+    const leftW = Math.round(Math.max(250, Math.min(304, width * 0.23)));
+    const calW = Math.round(Math.max(264, Math.min(336, width * 0.25)));
+    const midW = Math.max(360, width - leftW - calW - gap * 2);
+    const topH = 320;
+    const bottomH = 180;
+    const totalCol = topH + gap + bottomH;
+    const midX = leftW + gap;
+    const calX = midX + midW + gap;
     return {
-      launch: { x: x1, y: 0, w: c1, h: 320 },
-      clock: { x: x2, y: 0, w: c2, h: 280 },
-      calendar: { x: x3, y: 0, w: c3, h: 496 },
-      announce: { x: x2, y: 296, w: c2, h: 200 },
-      servers: { x: x1, y: 336, w: c1, h: 370 },
-      recent: { x: x2, y: 512, w: c2 + gap + c3, h: 194 },
+      launch: { x: 0, y: 0, w: leftW, h: topH },
+      clock: { x: 0, y: topH + gap, w: leftW, h: bottomH },
+      announce: { x: midX, y: topH + gap, w: midW, h: bottomH },
+      servers: { x: midX, y: 0, w: midW, h: topH },
+      calendar: { x: calX, y: 0, w: calW, h: totalCol },
+      recent: { x: 0, y: totalCol + gap, w: width, h: 160 },
     };
   }
 
@@ -495,6 +519,7 @@
     const domainLayout = domainHomeLayout();
     if (domainLayout) return mountDomainWidgets(canvas, widgets, domainLayout);
     const def = fixedLayout(canvas, widgets.some((w) => w.id === 'servers'));
+    canvas.__layoutWidth = Math.max(640, canvas.clientWidth || 900);
     const holders = {};
     for (const w of widgets) {
       const d = def[w.id] || { x: 0, y: 0, w: 320, h: 240 };
@@ -630,6 +655,18 @@
       maxBottom = Math.max(maxBottom, (parseFloat(el.style.top) || 0) + el.offsetHeight);
     }
     canvas.style.height = maxBottom + 28 + 'px';
+    scheduleCanvasWidthCheck(canvas);
+  }
+
+  /** 竖向滚动条出现/消失会改变可用宽度：下一帧发现宽度变化时重新排布一次。 */
+  function scheduleCanvasWidthCheck(canvas) {
+    if (canvas.__widthCheckRaf) return;
+    canvas.__widthCheckRaf = requestAnimationFrame(() => {
+      canvas.__widthCheckRaf = 0;
+      if (!canvas.isConnected || !canvas.clientWidth || canvas.__domainLayout) return;
+      const width = Math.max(640, canvas.clientWidth || 900);
+      if (canvas.__layoutWidth && Math.abs(width - canvas.__layoutWidth) > 1) applyResponsiveLayout(canvas);
+    });
   }
 
   function readSavedLayout() {
@@ -679,6 +716,7 @@
       return;
     }
     const def = fixedLayout(canvas, Boolean(canvas.querySelector('.home-widget[data-widget="servers"]')));
+    canvas.__layoutWidth = Math.max(640, canvas.clientWidth || 900);
     for (const el of canvas.querySelectorAll('.home-widget')) {
       const d = def[el.dataset.widget];
       if (!d) continue;
@@ -1781,6 +1819,9 @@
     const avatar = h('canvas.avatar-canvas', { width: 8, height: 8 });
     const domainAcc = domainAccount();
     const personalHomeLayout = !domainAcc.managed;
+    const domainManaged = Boolean(domainAcc.managed);
+    const customDomainLayout = domainManaged && Boolean(domainHomeLayout());
+    const usePanelLaunch = personalHomeLayout || (domainManaged && !customDomainLayout);
     const playerName = domainAcc.managed && !domainAcc.allowed
       ? '未登录域账号'
       : (domainAcc.account ? domainAcc.account.name : (s.settings ? s.settings.playerName : 'Steve'));
@@ -1835,9 +1876,9 @@
     if (!home._accSub) { home._accSub = true; window.Store.on('account', () => syncPlayerChip()); }
     syncPlayerChip();
 
-    const launchBtn = h('button.btn.btn-primary.btn-lg.launch-btn' + (personalHomeLayout ? '.home-panel-launch' : ''), {
+    const launchBtn = h('button.btn.btn-primary.btn-lg.launch-btn' + (usePanelLaunch ? '.home-panel-launch' : ''), {
       onclick: () => doLaunch(launchBtn),
-    }, personalHomeLayout ? [miniPlaySvg(14), h('span.home-panel-btn-text', null, '启动游戏')] : '启 动');
+    }, usePanelLaunch ? [miniPlaySvg(14), h('span.home-panel-btn-text', null, '启动游戏')] : '启 动');
     if (s.gameRunning) setLaunching(launchBtn, false, '再启动一个');
 
     const runningNameEl = h('span.launch-running-name.ellipsis');
@@ -1867,7 +1908,7 @@
       runningNameEl.title = names.join('、');
     }
 
-    const launchCard = personalHomeLayout
+    const launchCard = usePanelLaunch
       ? h('div.card.launch-card.pl-card', null,
           h('div.pl-inner', null,
             playerChip,
@@ -1883,8 +1924,7 @@
         );
 
     // ---------- 公告 ----------
-    const activeDomain = window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null;
-    const domainManaged = Boolean(activeDomain && !activeDomain.personal);
+    const activeDomain = domainAcc.domain || (window.DomainContext && window.DomainContext.active ? window.DomainContext.active() : null);
     const domainAnnouncement = domainManaged ? (((activeDomain.manifest || {}).announcement || {}).text || '') : '';
     const announceCard = domainManaged
       ? h('div.card.announce-card', null,
@@ -1967,7 +2007,7 @@
       ...(domainManaged ? [{ id: 'announce', title: '公告', card: announceCard, refresh: () => fillAnnounce() }] : []),
       { id: 'clock', title: '时钟', card: clockCard(), refresh: () => {} },
     ];
-    const canvas = h('div.home-canvas.mt-12' + (personalHomeLayout ? '.personal-home-canvas' : ''));
+    const canvas = h('div.home-canvas.mt-12' + (personalHomeLayout ? '.personal-home-canvas' : '.domain-home-canvas'));
     root.append(banners, canvas);
     const holderMap = mountWidgets(canvas, widgets);
     if (domainManaged) fillAnnounce();

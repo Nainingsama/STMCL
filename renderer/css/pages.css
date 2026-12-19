@@ -988,6 +988,26 @@ body.theme-light .cal-cell:not(.empty):hover { background: rgba(20, 30, 50, 0.08
 .home-widget > .card { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; margin: 0; }
 .home-widget .card-body { overflow: auto; flex: 1; min-height: 0; }
 .home-widget .launch-inner { flex: 1; min-height: 0; overflow: hidden; }
+/* 站点型域首页：最近游玩横向铺满卡片，避免宽区域只显示单列 */
+.domain-home-canvas .home-widget[data-widget="recent"] .recent-body { padding: 4px 10px 10px; }
+.domain-home-canvas .home-widget[data-widget="recent"] .recent-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 8px;
+  align-content: start;
+}
+.domain-home-canvas .home-widget[data-widget="recent"] .recent-row {
+  min-width: 0;
+  min-height: 42px;
+  border: 1px solid var(--card-border);
+  background: rgba(255, 255, 255, 0.03);
+}
+.domain-home-canvas .home-widget[data-widget="recent"] .recent-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--card-border-strong);
+}
+body.theme-light .domain-home-canvas .home-widget[data-widget="recent"] .recent-row { background: rgba(20, 30, 50, 0.03); }
+body.theme-light .domain-home-canvas .home-widget[data-widget="recent"] .recent-row:hover { background: rgba(20, 30, 50, 0.055); }
 .widget-head { cursor: default; user-select: none; }
 
 /* 浮层（实例 / 账户选择） */
