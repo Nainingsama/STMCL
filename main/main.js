@@ -415,9 +415,9 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280,
     height: 840,
-    minWidth: 820,
-    // 最小窗口保持 16:9（820 × 9 / 16 ≈ 461）
-    minHeight: 461,
+    minWidth: 1209,
+    // 最小窗口保持 16:9：当前最小高度 680 × 16 / 9 ≈ 1209
+    minHeight: 680,
     show: false,
     frame: false,
     backgroundColor: '#0b0e14',
