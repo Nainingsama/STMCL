@@ -364,9 +364,29 @@
         const hasPosition = cfg && Number.isFinite(Number(cfg.x)) && Number.isFinite(Number(cfg.w));
         if (hasPosition) {
           const x = Math.max(0, Math.min(1, Number(cfg.x) || 0));
-          const w = Math.max(0.1, Math.min(1 - x, Number(cfg.w) || 0.2));
-          const left = Math.round(x * width);
-          const right = Math.round(Math.min(1, x + w) * width);
+          const rawW = Math.max(0.1, Math.min(1, Number(cfg.w) || 0.2));
+          const dock = cfg.dock === 'left' || cfg.dock === 'right' || cfg.dock === 'top' ? cfg.dock : '';
+          let left;
+          let right;
+          if (dock) {
+            // 固定在页面边缘的卡片宽度按参考画布像素保持固定，不随窗口宽度缩放。
+            const refWidth = Math.max(1, Number(layout.referenceWidth) || 1164);
+            const fixedWidth = Math.max(80, Math.min(width, Math.round(rawW * refWidth)));
+            if (dock === 'left') {
+              left = 0;
+              right = fixedWidth;
+            } else if (dock === 'right') {
+              left = Math.max(0, width - fixedWidth);
+              right = left + fixedWidth;
+            } else {
+              left = Math.max(0, Math.min(width - fixedWidth, Math.round(x * width)));
+              right = left + fixedWidth;
+            }
+          } else {
+            const w = Math.max(0.1, Math.min(1 - x, rawW));
+            left = Math.round(x * width);
+            right = Math.round(Math.min(1, x + w) * width);
+          }
           holder.style.left = left + 'px';
           holder.style.top = Math.max(0, Math.round(Number(cfg.y) || 0)) + 'px';
           holder.style.width = Math.max(80, right - left) + 'px';
