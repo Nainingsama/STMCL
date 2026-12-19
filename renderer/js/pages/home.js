@@ -357,8 +357,9 @@
     for (const holder of canvas.querySelectorAll('.home-widget')) {
       const id = holder.dataset.widget;
       const cfg = cards[id];
-      // 域统一布局始终展示全部首页卡片。
-      holder.style.display = 'flex';
+      const visible = !cfg || cfg.visible !== false;
+      holder.style.display = visible ? 'flex' : 'none';
+      if (!visible) continue;
       if (freeform) {
         const hasPosition = cfg && Number.isFinite(Number(cfg.x)) && Number.isFinite(Number(cfg.w));
         if (hasPosition) {
@@ -381,7 +382,10 @@
         }
         continue;
       }
-      if (!cfg) continue;
+      if (!cfg) {
+        holder.style.display = 'none';
+        continue;
+      }
       // 兼容旧版 12 列网格布局。
       const col = Math.max(1, Math.min(cols, Number(cfg.col) || 1));
       const span = Math.max(1, Math.min(cols - col + 1, Number(cfg.width) || 1));
