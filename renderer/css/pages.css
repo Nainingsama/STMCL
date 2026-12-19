@@ -1016,6 +1016,30 @@ body.theme-light .domain-home-canvas .home-widget[data-widget="recent"] .recent-
   align-content: start;
 }
 .domain-home-canvas .home-widget[data-widget="pinned"] .recent-body { padding: 6px 10px 10px; }
+/* 站点型域首页：社团活动卡片 */
+.activity-card .activity-body { padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.home-act-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 8px; align-content: start; }
+.home-act-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--card-border); border-radius: 11px; background: rgba(255, 255, 255, 0.028); min-width: 0; }
+body.theme-light .home-act-row { background: rgba(20, 30, 50, 0.025); }
+.home-act-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.home-act-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.home-act-title { font-weight: 650; font-size: 13px; color: var(--text); min-width: 0; }
+.home-act-badge { flex: none; font-size: 10px; line-height: 1.5; padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; }
+.home-act-badge.open { color: #6fe3ab; background: rgba(61, 214, 140, 0.13); }
+.home-act-badge.joined { color: #8fbcff; background: rgba(80, 150, 255, 0.15); }
+.home-act-badge.muted { color: var(--text-faint); background: rgba(140, 150, 170, 0.12); }
+body.theme-light .home-act-badge.open { color: #14714a; background: rgba(24, 140, 80, 0.14); }
+body.theme-light .home-act-badge.joined { color: #1a56b8; background: rgba(30, 90, 200, 0.12); }
+body.theme-light .home-act-badge.muted { color: #66788a; background: rgba(100, 120, 140, 0.12); }
+.home-act-summary { font-size: 12px; color: var(--text-dim); min-width: 0; }
+.home-act-meta { display: flex; flex-wrap: wrap; gap: 1px 10px; font-size: 11px; color: var(--text-faint); min-width: 0; }
+.home-act-meta > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.home-act-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+.home-act-retry { padding: 4px 10px 8px; }
+@media (max-width: 720px) {
+  .home-act-row { align-items: flex-start; flex-wrap: wrap; }
+  .home-act-actions { margin-left: auto; }
+}
 .widget-head { cursor: default; user-select: none; }
 
 /* 浮层（实例 / 账户选择） */

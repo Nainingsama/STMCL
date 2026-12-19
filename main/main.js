@@ -416,7 +416,8 @@ function createWindow() {
     width: 1280,
     height: 840,
     minWidth: 820,
-    minHeight: 680,
+    // 最小窗口保持 16:9（820 × 9 / 16 ≈ 461）
+    minHeight: 461,
     show: false,
     frame: false,
     backgroundColor: '#0b0e14',

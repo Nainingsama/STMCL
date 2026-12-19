@@ -331,6 +331,7 @@
     announce: { w: 920, h: 420 },
     running: { w: 920, h: 160 },
     recent: { w: 1600, h: 420 },
+    activity: { w: 1600, h: 700 },
     clock: { w: 760, h: 480 },
   };
   const maxOf = (id) => ({ ...W_MAX, ...(W_MAX_MAP[id] || {}) });
@@ -583,6 +584,7 @@
       const calendarY = serversY + 300 + gap;
       const pinnedY = calendarY + 430 + gap;
       const recentY = pinnedY + 208 + gap;
+      const activityY = recentY + 152 + gap;
       return {
         launch: { x: 0, y: 0, w: leftW, h: topH },
         clock: { x: sideX, y: 0, w: sideW, h: clockH },
@@ -592,6 +594,7 @@
         pinned: { x: 0, y: pinnedY, w: leftW, h: 208 },
         news: { x: sideX, y: pinnedY, w: sideW, h: 208 },
         recent: { x: 0, y: recentY, w: width, h: 152 },
+        activity: { x: 0, y: activityY, w: width, h: 208 },
       };
     }
     // 与皮肤站域管理默认布局同一套 12 列网格（3 + 6 + 3），保存统一布局后视觉保持一致。
@@ -608,6 +611,7 @@
     const secondY = topH + gap;
     const thirdY = secondY + secondH + gap;
     const recentY = thirdY + thirdH + gap;
+    const activityY = recentY + recentH + gap;
     return {
       launch: { x: 0, y: 0, w: leftW, h: topH },
       clock: { x: 0, y: secondY, w: leftW, h: secondH },
@@ -617,6 +621,7 @@
       pinned: { x: 0, y: thirdY, w: leftW, h: thirdH },
       news: { x: midX, y: thirdY, w: width - midX, h: thirdH },
       recent: { x: 0, y: recentY, w: width, h: recentH },
+      activity: { x: 0, y: activityY, w: width, h: 208 },
     };
   }
 
@@ -1445,6 +1450,248 @@
     return card;
   }
 
+  // ------------------------------------------------------------ 社团活动（站点活动插件）
+  function activityCard() {
+    const card = h('div.card.activity-card');
+    const body = h('div.card-body.activity-body');
+    const refreshBtn = h('button.btn.btn-ghost.btn-xs', {
+      type: 'button',
+      title: '刷新社团活动',
+      onclick: () => load(true),
+    }, icon('refresh', 13));
+    const starPath = '<path d="M10 2.8l2.15 4.35 4.8.7-3.47 3.38.82 4.78L10 13.75l-4.3 2.26.82-4.78L3.05 7.85l4.8-.7z"/>';
+    card.append(
+      h('div.card-head', null,
+        h('div.card-title.ellipsis', { style: { minWidth: 0 } }, miniSvg(starPath, 15), '社团活动'),
+        refreshBtn,
+      ),
+      body,
+    );
+
+    const pad = (value) => String(value).padStart(2, '0');
+    const fmtDateTime = (raw) => {
+      const ms = Date.parse(String(raw || ''));
+      if (!Number.isFinite(ms)) return '';
+      const d = new Date(ms);
+      return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const fmtTimeRange = (a) => {
+      const start = Date.parse(String(a.startTime || ''));
+      const end = Date.parse(String(a.endTime || ''));
+      if (!Number.isFinite(start) && !Number.isFinite(end)) return '时间待定';
+      if (Number.isFinite(start) && Number.isFinite(end)) {
+        const sd = new Date(start);
+        const ed = new Date(end);
+        if (sd.getFullYear() === ed.getFullYear() && sd.getMonth() === ed.getMonth() && sd.getDate() === ed.getDate()) {
+          return `${sd.getMonth() + 1}月${sd.getDate()}日 ${pad(sd.getHours())}:${pad(sd.getMinutes())}-${pad(ed.getHours())}:${pad(ed.getMinutes())}`;
+        }
+        return `${fmtDateTime(a.startTime)} 至 ${fmtDateTime(a.endTime)}`;
+      }
+      return fmtDateTime(Number.isFinite(start) ? a.startTime : a.endTime);
+    };
+    const normalizeActivity = (raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const id = String(raw.id || '').trim();
+      if (!id) return null;
+      const endMs = Date.parse(String(raw.endTime || ''));
+      const ended = raw.ended === true
+        || String(raw.status || '').toUpperCase() === 'CLOSED'
+        || (Number.isFinite(endMs) && endMs < Date.now());
+      const mine = raw.mine && typeof raw.mine === 'object'
+        ? { status: String(raw.mine.status || '').toUpperCase(), verify: String(raw.mine.verify || '').toUpperCase() }
+        : null;
+      const joined = raw.joined === true || Boolean(mine && mine.status === 'JOINED');
+      const capacity = Math.max(0, Number(raw.capacity) || 0);
+      const joinedCount = Math.max(0, Number(raw.joinedCount) || 0);
+      const spotsLeft = raw.spotsLeft !== null && raw.spotsLeft !== undefined && Number.isFinite(Number(raw.spotsLeft))
+        ? Number(raw.spotsLeft)
+        : capacity > 0 ? Math.max(0, capacity - joinedCount) : null;
+      return {
+        id,
+        title: String(raw.title || '未命名活动'),
+        summary: String(raw.summary || ''),
+        startTime: raw.startTime || null,
+        endTime: raw.endTime || null,
+        location: String(raw.location || ''),
+        capacity,
+        joinedCount,
+        spotsLeft,
+        signupOpen: raw.signupOpen === true && !ended,
+        ended,
+        joined,
+        mine,
+      };
+    };
+    const activityBadge = (a) => {
+      if (a.joined) return { cls: 'joined', text: '已报名' };
+      if (a.ended) return { cls: 'muted', text: '已结束' };
+      if (!a.signupOpen) return { cls: 'muted', text: a.capacity > 0 && a.spotsLeft === 0 ? '名额已满' : '报名未开放' };
+      return { cls: 'open', text: '开放报名' };
+    };
+    const sortActivities = (a, b) => {
+      const rank = (item) => (item.joined ? 0 : item.ended ? 3 : item.signupOpen ? 1 : 2);
+      const diff = rank(a) - rank(b);
+      if (diff) return diff;
+      const at = Date.parse(String(a.startTime || '')) || 0;
+      const bt = Date.parse(String(b.startTime || '')) || 0;
+      return a.ended && b.ended ? bt - at : at - bt;
+    };
+
+    const busy = new Set();
+    let items = [];
+    let loaded = false;
+    let loading = false;
+    let errorText = '';
+    let loadSeq = 0;
+
+    const activityRow = (a) => {
+      const badge = activityBadge(a);
+      const verify = a.joined
+        ? ({ PENDING: '待核验', PASSED: '已通过', REJECTED: '未通过' }[a.mine && a.mine.verify] || '')
+        : '';
+      const meta = [fmtTimeRange(a)];
+      if (a.location) meta.push(a.location);
+      meta.push(`${a.joinedCount}${a.capacity ? ` / ${a.capacity}` : ''} 人报名`);
+      if (verify) meta.push(`核验：${verify}`);
+      let actionEl;
+      if (a.joined) {
+        const pending = busy.has(`${a.id}:cancel`);
+        actionEl = h('button.btn.btn-ghost.btn-xs', {
+          type: 'button',
+          disabled: pending,
+          onclick: (e) => { e.stopPropagation(); handleAction(a, 'cancel'); },
+        }, pending ? '处理中…' : '取消报名');
+      } else if (a.ended) {
+        actionEl = h('button.btn.btn-ghost.btn-xs', { type: 'button', disabled: true }, '已结束');
+      } else if (!a.signupOpen) {
+        actionEl = h('button.btn.btn-ghost.btn-xs', { type: 'button', disabled: true },
+          a.capacity > 0 && a.spotsLeft === 0 ? '名额已满' : '报名未开放');
+      } else {
+        const pending = busy.has(`${a.id}:signup`);
+        actionEl = h('button.btn.btn-primary.btn-xs', {
+          type: 'button',
+          disabled: pending,
+          onclick: (e) => { e.stopPropagation(); handleAction(a, 'signup'); },
+        }, pending ? '提交中…' : '立即报名');
+      }
+      return h('div.home-act-row', null,
+        h('div.home-act-main', null,
+          h('div.home-act-title-row', null,
+            h('span.home-act-title.ellipsis', { title: a.title }, a.title),
+            h('span.home-act-badge.' + badge.cls, null, badge.text),
+          ),
+          a.summary ? h('div.home-act-summary.ellipsis', { title: a.summary }, a.summary) : null,
+          h('div.home-act-meta', null, meta.map((text) => h('span', null, text))),
+        ),
+        h('div.home-act-actions', null, actionEl),
+      );
+    };
+
+    const render = () => {
+      window.Dom.clear(body);
+      if (!loaded) {
+        body.append(h('div.recent-empty', null, loading ? '正在读取社团活动…' : '正在等待活动数据…'));
+        return;
+      }
+      if (errorText) {
+        body.append(
+          h('div.recent-empty', null, '社团活动加载失败：' + errorText),
+          h('div.home-act-retry', null,
+            h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => load(true) }, '重试'),
+          ),
+        );
+        return;
+      }
+      if (!items.length) {
+        body.append(h('div.recent-empty', null, '暂无已发布的社团活动'));
+        return;
+      }
+      body.append(h('div.home-act-list', null, ...items.map(activityRow)));
+    };
+
+    async function load(force = false) {
+      const acc = domainAccount();
+      if (!acc.domain || acc.domain.personal) {
+        loaded = true;
+        loading = false;
+        items = [];
+        errorText = '';
+        render();
+        return;
+      }
+      const mySeq = ++loadSeq;
+      if (!loaded) {
+        loading = true;
+        errorText = '';
+        render();
+      }
+      refreshBtn.disabled = true;
+      try {
+        const res = await window.smcl.domainContentActivities(acc.domain.id);
+        if (mySeq !== loadSeq) return;
+        if (!res || res.ok === false || !Array.isArray(res.items)) {
+          throw new Error((res && res.error) || '活动接口暂不可用');
+        }
+        items = res.items.map(normalizeActivity).filter(Boolean).sort(sortActivities);
+        loaded = true;
+        loading = false;
+        errorText = '';
+      } catch (e) {
+        if (mySeq !== loadSeq) return;
+        loading = false;
+        loaded = true;
+        errorText = String((e && e.message) || e || '未知错误').replace(/^Error:\s*/, '');
+      } finally {
+        if (mySeq === loadSeq) {
+          refreshBtn.disabled = false;
+          render();
+        }
+      }
+    }
+
+    async function handleAction(a, action) {
+      const key = `${a.id}:${action}`;
+      if (busy.has(key)) return;
+      const acc = domainAccount();
+      if (!acc.domain || acc.domain.personal) return;
+      if (!acc.allowed) {
+        window.Toast.warn(`请先登录「${acc.domain.name}」域账号`);
+        if (window.DomainContext && window.DomainContext.promptLogin) window.DomainContext.promptLogin().catch(() => {});
+        return;
+      }
+      if (action === 'cancel') {
+        const ok = await window.Modal.confirm({
+          title: '取消报名',
+          message: `确定取消「${a.title}」的报名吗？`,
+          detail: '取消后如果名额仍充足，可以再次报名。',
+          okText: '取消报名',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      busy.add(key);
+      render();
+      try {
+        const res = action === 'signup'
+          ? await window.smcl.domainContentSignup(acc.domain.id, a.id)
+          : await window.smcl.domainContentCancel(acc.domain.id, a.id);
+        if (!res || res.ok === false) throw new Error((res && res.error) || (action === 'signup' ? '报名失败' : '取消报名失败'));
+        window.Toast.success(action === 'signup' ? '报名成功' : '已取消报名');
+        busy.delete(key);
+        await load(true);
+      } catch (e) {
+        busy.delete(key);
+        render();
+        window.Toast.error(String((e && e.message) || e || '操作失败').replace(/^Error:\s*/, ''));
+      }
+    }
+
+    card.__refresh = () => load(true);
+    render();
+    load();
+    return card;
+  }
+
   // ------------------------------------------------------------ 日历（游玩记录）
   function calendarCard() {
     const card = h('div.card.cal-card');
@@ -2097,11 +2344,13 @@
     const calCard = calendarCard();
     const pinned = pinnedCard();
     const news = newsCard();
+    const activity = managedHome ? activityCard() : null;
     const recent = personalHomeLayout ? null : recentCard();
     const widgets = [
       { id: 'launch', title: '启动', card: launchCard, bare: personalHomeLayout, refresh: () => paintVersionTrigger(els.versionSelect) },
       ...(pinned ? [{ id: 'pinned', title: '固定实例', card: pinned, refresh: () => pinned.__refresh && pinned.__refresh() }] : []),
       ...(news ? [{ id: 'news', title: 'Minecraft 新闻', card: news, refresh: () => news.__refresh && news.__refresh() }] : []),
+      ...(activity ? [{ id: 'activity', title: '社团活动', card: activity, refresh: () => activity.__refresh && activity.__refresh() }] : []),
       ...(recent ? [{ id: 'recent', title: '从最近的项目开始', card: recent, refresh: () => home._recentRefresh && home._recentRefresh() }] : []),
       ...(srvCard ? [{ id: 'servers', title: '服务器', card: srvCard, refresh: () => srvCard.__refresh && srvCard.__refresh() }] : []),
       { id: 'calendar', title: '日历', card: calCard, refresh: () => calCard.__refresh && calCard.__refresh() },
@@ -2120,6 +2369,7 @@
     home._refreshRunningRow = refreshRunningRow;
     home._recentRefresh = recent ? () => recent.__refresh && recent.__refresh() : null;
     home._pinnedRefresh = pinned ? () => pinned.__refresh && pinned.__refresh() : null;
+    home._activityRefresh = activity ? () => activity.__refresh && activity.__refresh() : null;
     refreshRunningRow();
     setTimeout(refreshStatus, 800);
 
@@ -2140,7 +2390,10 @@
       window.Store.on('runningGames', () => { if (home._refreshRunningRow) home._refreshRunningRow(); });
       // 域清单刷新后重新计算服务器卡上的整合包版本提示/更新按钮。
       window.Store.on('domain', () => {
-        if (window.Store.state.view === 'home') refreshServerCard(false);
+        if (window.Store.state.view === 'home') {
+          refreshServerCard(false);
+          if (home._activityRefresh) home._activityRefresh();
+        }
       });
       window.addEventListener('swustmcl:servers-changed', () => {
         if (window.Store.state.view === 'home') refreshServerCard(false);

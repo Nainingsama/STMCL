@@ -102,7 +102,7 @@ function normalizePack(raw, base) {
 
 function normalizeHomeLayout(raw) {
   if (!raw || typeof raw !== 'object' || !raw.cards || typeof raw.cards !== 'object') return null;
-  const ids = ['launch', 'servers', 'calendar', 'announce', 'clock', 'pinned', 'news', 'recent'];
+  const ids = ['launch', 'servers', 'calendar', 'announce', 'clock', 'pinned', 'news', 'recent', 'activity'];
   const round4 = (value) => Math.round(value * 10000) / 10000;
   const hasFreeform = Number(raw.version) >= 2 || Object.values(raw.cards).some((card) =>
     card && typeof card === 'object' && Number.isFinite(Number(card.x)) && Number.isFinite(Number(card.w))
