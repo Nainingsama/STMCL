@@ -2268,6 +2268,8 @@ ipcMain.handle('content:searchCached', (_e, payload) => core.content.searchCache
 ipcMain.handle('content:prefetch', () => core.content.prefetchDefaultSearch());
 ipcMain.handle('content:versions', (_e, payload) => core.content.versions(payload.source || 'modrinth', payload.projectId, payload || {}));
 ipcMain.handle('content:projectMeta', (_e, payload) => core.content.projectMeta(payload.source || 'modrinth', payload.projectId));
+ipcMain.handle('content:plan', (_e, payload) => core.content.planInstall(payload || {}));
+ipcMain.handle('content:localize', (_e, payload) => core.content.localizeProjects(payload || {}));
 
 ipcMain.handle('content:install', async (_e, payload) => {
   const key = 'content:' + String(payload.projectId || '') + ':' + Date.now().toString(36);
