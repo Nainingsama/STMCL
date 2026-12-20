@@ -252,7 +252,7 @@ function findSearchCache(q) {
   return { key, hit, age, stale: age > SEARCH_TTL };
 }
 
-const SEARCH_LOCALIZATION_VERSION = 6;
+const SEARCH_LOCALIZATION_VERSION = 7;
 
 function searchResultNeedsLocalization(value) {
   if (!value || value.locVersion !== SEARCH_LOCALIZATION_VERSION) return true;
@@ -281,16 +281,18 @@ function sleepMs(ms) {
  * MC百科搜索页会限流（「搜索太频繁，请稍后再试」），这里串行排队并保留间隔，
  * 遇到限流页自动等待重试，避免并发查询导致整批译名失败。
  */
-function mcmodFetchHtml(url) {
+function mcmodFetchHtml(url, opts = {}) {
+  const timeout = Math.max(1000, Number(opts.timeout) || 6000);
+  const maxAttempts = Math.max(1, Number(opts.maxAttempts) || 4);
   const run = async () => {
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const wait = mcmodLastAt + 180 - Date.now();
       if (wait > 0) await sleepMs(wait);
       mcmodLastAt = Date.now();
       try {
         const html = String(await net.fetchJson(url, {
           raw: true,
-          timeout: 6000,
+          timeout,
           retries: 0,
           headers: {
             'User-Agent': MCMOD_USER_AGENT,
@@ -304,7 +306,7 @@ function mcmodFetchHtml(url) {
         }
         return html;
       } catch (e) {
-        if (attempt === 3) throw e;
+        if (attempt + 1 >= maxAttempts) throw e;
         await sleepMs(500 + attempt * 400);
       }
     }
@@ -332,7 +334,11 @@ function stripHtmlText(text) {
 
 /** MC百科标题常用「[缩写] 中文名」格式，展示时去掉前置缩写标签，与 PCL 保持一致。 */
 function cleanZhModName(text) {
-  return String(text || '').replace(/^\s*(?:\[[^\]]{1,24}\]\s*)+/, '').trim();
+  return String(text || '')
+    .replace(/^\s*(?:\[[^\]]{1,24}\]\s*)+/, '')
+    // 搜索结果中的高亮标签会把中文词拆成「时装 盔甲」，合并中文之间的多余空格。
+    .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '$1')
+    .trim();
 }
 
 /** 解析 search.mcmod.cn 结果页：标题形如「中文名 (English Name)」，附带一段简介。 */
@@ -425,6 +431,7 @@ function localCnData() {
   if (localCnMaps) return localCnMaps;
   const byNorm = new Map();
   const byCompact = new Map();
+  const byZh = new Map();
   try {
     const json = JSON.parse(fs.readFileSync(LOCAL_CN_FILE, 'utf8'));
     for (const [title, entry] of Object.entries((json && json.entries) || {})) {
@@ -433,10 +440,34 @@ function localCnData() {
       const compact = compactTitleForMatch(title);
       if (normalized) byNorm.set(normalized, entry);
       if (compact) byCompact.set(compact, entry);
+      if (entry.zh) {
+        const zhNorm = normalizeTitleForMatch(entry.zh);
+        if (zhNorm && !byZh.has(zhNorm)) {
+          byZh.set(zhNorm, {
+            zh: entry.zh,
+            en: String(entry.en || title).trim(),
+            mcmodId: String(entry.mcmodId || ''),
+            offline: true,
+          });
+        }
+      }
     }
   } catch {}
-  localCnMaps = { byNorm, byCompact };
+  localCnMaps = { byNorm, byCompact, byZh };
   return localCnMaps;
+}
+
+/** 用内置 MC百科词典按中文名反查英文名（零网络延迟）。 */
+function lookupLocalZhAlias(query) {
+  const maps = localCnData();
+  const normalized = normalizeTitleForMatch(query);
+  if (normalized && maps.byZh.has(normalized)) return maps.byZh.get(normalized);
+  const compact = compactTitleForMatch(query);
+  if (!compact) return null;
+  for (const entry of maps.byZh.values()) {
+    if (compactTitleForMatch(entry.zh) === compact) return entry;
+  }
+  return null;
 }
 
 function lookupLocalCn(title) {
@@ -497,28 +528,72 @@ function parseMirrorMcmodHit(json, title) {
   return null;
 }
 
+/** 为驼峰/数字连接的标题生成 MC百科搜索变体，例如 I18nUpdateMod → i18n。 */
+function mcmodQueryVariants(title) {
+  const base = (stripTrailingAlias(title) || String(title || '')).trim();
+  if (!base) return [];
+  const out = [base];
+  if (/\s/.test(base)) return out;
+  const spaced = base
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!spaced || spaced === base) return out;
+  const tokens = spaced.split(/\s+/).filter(Boolean);
+  const first = String(tokens[0] || '').toLowerCase();
+  if (first.length >= 4 && /[\p{L}\p{N}]+/u.test(first) && !/[^\p{L}\p{N}]/u.test(first)) {
+    if (!out.some((x) => x.toLowerCase() === first)) out.push(first);
+  }
+  return out.slice(0, 2);
+}
+
 /**
  * 查询 MC百科条目：优先走 JSON 镜像（并发快），镜像不可用时回退搜索页抓取。
  * 返回 { mcmodId, zh, en, desc }；{ miss: true } 表示已查询但无对应条目；null 表示网络失败。
+ * fast 模式用于搜索结果列表：单次短超时、不阻塞逐一抓官方搜索页，未命中只做短期软缓存。
  */
-async function resolveMcmodHit(title) {
-  const queryTitle = stripTrailingAlias(title) || title;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const data = await net.fetchJson(MCMOD_MIRROR_BASE + encodeURIComponent(queryTitle), {
-        timeout: 5500,
-        retries: 0,
-        headers: { Accept: 'application/json' },
-      });
-      if (Array.isArray(data) && data.length) {
-        const hit = parseMirrorMcmodHit(data, title);
-        if (hit) return hit;
-        // 镜像返回了非空结果但匹配不上时，再用官方搜索页确认一次。
-        break;
+async function resolveMcmodHit(title, opts = {}) {
+  const fast = Boolean(opts && opts.fast);
+  const variants = mcmodQueryVariants(title);
+  let hadResponse = false;
+  let hadError = false;
+  const queryMirror = async (query, attempts) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        const data = await net.fetchJson(MCMOD_MIRROR_BASE + encodeURIComponent(query), {
+          timeout: fast ? 1700 : 5500,
+          retries: 0,
+          headers: { Accept: 'application/json' },
+        });
+        const list = Array.isArray(data) ? data
+          : (data && Array.isArray(data.data) ? data.data : null);
+        if (list) {
+          hadResponse = true;
+          if (list.length) {
+            const hit = parseMirrorMcmodHit(list, title);
+            if (hit) return hit;
+          }
+        }
+      } catch {
+        hadError = true;
       }
-    } catch {}
-    if (attempt === 0) await sleepMs(250);
+      if (attempt + 1 < attempts) await sleepMs(fast ? 120 : 250);
+    }
+    return null;
+  };
+  for (let i = 0; i < variants.length; i += 1) {
+    if (i > 0 && !hadResponse && hadError) break;
+    const attempts = fast ? 1 : (i === 0 ? 2 : 1);
+    const hit = await queryMirror(variants[i], attempts);
+    if (hit) return hit;
+    if (fast && !hadResponse && hadError) return null;
   }
+  if (fast) {
+    if (hadResponse) return { miss: true, soft: true };
+    return hadError ? null : { miss: true, soft: true };
+  }
+  const queryTitle = stripTrailingAlias(title) || title;
   try {
     const html = await mcmodFetchHtml(MCMOD_SEARCH_BASE + encodeURIComponent(queryTitle));
     if (html && !/搜索太频繁|请稍后再试/.test(html)) {
@@ -530,7 +605,7 @@ async function resolveMcmodHit(title) {
       return { mcmodId: raw.mcmodId, zh, en: raw.en, desc: raw.desc || '' };
     }
   } catch {}
-  return null;
+  return hadResponse ? { miss: true, soft: true } : null;
 }
 
 function aliasMatchesQuery(query, zh) {
@@ -540,29 +615,74 @@ function aliasMatchesQuery(query, zh) {
   return Boolean(q && z && (z === q || z.includes(q) || q.includes(z)));
 }
 
-async function chineseAlias(query) {
+function parseMirrorAliasEntries(json, query) {
+  const list = Array.isArray(json) ? json : (json && Array.isArray(json.data) ? json.data : null);
+  if (!list) return [];
+  const out = [];
+  const seenEn = new Set();
+  for (const entry of list) {
+    const data = (entry && entry.data) || entry || {};
+    const address = String((entry && entry.address) || '');
+    const mcmodId = String(data.mcmod_id || (address.match(/class\/(\d+)\.html/) || [])[1] || '').trim();
+    const zh = cleanZhModName(normalizeMcmodField(data.chinese_name || ''));
+    const en = normalizeMcmodField(data.sub_name || '');
+    if (!mcmodId || !zh || !en || !HAS_HAN_RE.test(zh)) continue;
+    if (compactTitleForMatch(zh) === compactTitleForMatch(en)) continue;
+    if (!aliasMatchesQuery(query, zh)) continue;
+    const key = en.toLowerCase();
+    if (seenEn.has(key)) continue;
+    seenEn.add(key);
+    out.push({ mcmodId, zh, en });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+async function chineseAlias(query, opts = {}) {
   ensureDiskCache();
   const q = String(query || '').trim();
-  // 离线译名库：命中直接返回（零延迟），未命中走 MC百科 在线并学习
+  if (!q) return [];
+  const fast = Boolean(opts && opts.fast);
+  // 离线译名库 / 内置 MC百科词典：命中直接返回（零延迟）
   const local = translation.lookup(q);
   if (local) {
     return [{ mcmodId: '', zh: q, en: local, offline: true }];
   }
+  const localZh = lookupLocalZhAlias(q);
+  if (localZh) return [localZh];
   const cached = cacheGet(aliasCache, q, 7 * 24 * 60 * 60 * 1000);
-  if (cached) return cached;
-  const url = MCMOD_SEARCH_BASE + encodeURIComponent(q);
-  const html = await mcmodFetchHtml(url);
+  if (cached && cached.length) return cached;
+  const directPromise = mcmodFetchHtml(MCMOD_SEARCH_BASE + encodeURIComponent(q), {
+    timeout: fast ? 1800 : 6000,
+    maxAttempts: fast ? 1 : 4,
+  }).then((html) => {
+    if (!html || /搜索太频繁|请稍后再试/.test(html)) return [];
+    const items = [];
+    for (const item of parseMcmodResults(html)) {
+      if (!item.en || !item.zh) continue;
+      if (!aliasMatchesQuery(q, item.zh)) continue;
+      items.push({ mcmodId: item.mcmodId, zh: item.zh, en: item.en });
+      if (items.length >= 5) break;
+    }
+    return items;
+  }).catch(() => []);
+  const mirrorPromise = net.fetchJson(MCMOD_MIRROR_BASE + encodeURIComponent(q), {
+    timeout: fast ? 2000 : 5500,
+    retries: 0,
+    headers: { Accept: 'application/json' },
+  }).then((data) => parseMirrorAliasEntries(data, q)).catch(() => []);
+  const [directItems, mirrorItems] = await Promise.all([directPromise, mirrorPromise]);
   const out = [];
   const seenEn = new Set();
-  for (const item of parseMcmodResults(html)) {
-    if (!item.en || !item.zh) continue;
-    const enKey = item.en.toLowerCase();
-    if (seenEn.has(enKey)) continue;
-    seenEn.add(enKey);
-    out.push({ mcmodId: item.mcmodId, zh: item.zh, en: item.en });
+  for (const item of [...directItems, ...mirrorItems]) {
+    if (!item || !item.en || !item.zh) continue;
+    const key = String(item.en).toLowerCase();
+    if (seenEn.has(key)) continue;
+    seenEn.add(key);
+    out.push(item);
     if (out.length >= 5) break;
   }
-  cacheSet(aliasCache, q, out, 300, 'content-alias.json');
+  if (out.length) cacheSet(aliasCache, q, out, 300, 'content-alias.json');
   return out;
 }
 
@@ -570,9 +690,10 @@ async function chineseAlias(query) {
  * 为英文资源标题/简介补充中文展示：以 MC百科 为准，未命中时再回退离线译名库。
  * 仅作为界面显示层缓存，不修改搜索结果本身。
  */
-async function localizeProjects(payload) {
+async function localizeProjects(payload, opts = {}) {
   ensureDiskCache();
   const titles = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.titles) ? payload.titles : []);
+  const fast = Boolean((payload && payload.fast) || (opts && opts.fast));
   const list = [];
   const seen = new Set();
   for (const raw of titles) {
@@ -585,18 +706,28 @@ async function localizeProjects(payload) {
   }
   const result = {};
   const queue = list.slice();
+  const cachePrefix = `v${SEARCH_LOCALIZATION_VERSION}:`;
+  const softMissPrefix = `v${SEARCH_LOCALIZATION_VERSION}m:`;
+  const softMissTtl = 2 * 60 * 60 * 1000;
   const worker = async () => {
     while (queue.length) {
       const title = queue.shift();
       const key = title.toLowerCase();
-      const cacheKey = 'v6:' + key;
-      let best = null;
-      for (const prefix of ['v6:', 'v5:', 'v4:', 'v3:', 'v2:']) {
-        const cand = cacheGet(localizeCache, prefix + key, 7 * 24 * 60 * 60 * 1000);
-        if (!cand || cand.source === 'none') continue;
-        if (!best) best = cand;
-        else if ((!best.zh && cand.zh) || (!best.mcmodId && cand.mcmodId)) best = cand;
-        if (best.zh && best.mcmodId) break;
+      const cacheKey = cachePrefix + key;
+      const exact = cacheGet(localizeCache, cacheKey, 7 * 24 * 60 * 60 * 1000);
+      if (exact && exact.source === 'miss') {
+        result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
+        continue;
+      }
+      let best = exact && exact.source !== 'none' && exact.source !== 'soft-miss' ? exact : null;
+      if (!best) {
+        for (const prefix of ['v6:', 'v5:', 'v4:', 'v3:', 'v2:']) {
+          const cand = cacheGet(localizeCache, prefix + key, 7 * 24 * 60 * 60 * 1000);
+          if (!cand || cand.source === 'none' || cand.source === 'miss' || cand.source === 'soft-miss') continue;
+          if (!best) best = cand;
+          else if ((!best.zh && cand.zh) || (!best.mcmodId && cand.mcmodId)) best = cand;
+          if (best.zh && best.mcmodId) break;
+        }
       }
       if (best && (best.zh || best.mcmodId)) {
         const value = {
@@ -607,6 +738,10 @@ async function localizeProjects(payload) {
         };
         cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
         result[title] = value;
+        continue;
+      }
+      if (cacheGet(localizeCache, softMissPrefix + key, softMissTtl)) {
+        result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
         continue;
       }
       const local = lookupLocalCn(title);
@@ -621,11 +756,7 @@ async function localizeProjects(payload) {
         result[title] = value;
         continue;
       }
-      if (best && best.source === 'miss') {
-        result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
-        continue;
-      }
-      const resolved = await resolveMcmodHit(title);
+      const resolved = await resolveMcmodHit(title, { fast });
       if (resolved && !resolved.miss) {
         const value = {
           zh: resolved.zh || '',
@@ -637,13 +768,17 @@ async function localizeProjects(payload) {
         cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
         result[title] = value;
       } else if (resolved && resolved.miss) {
-        const value = { zh: '', desc: '', source: 'miss', mcmodId: '' };
-        cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
-        result[title] = value;
+        if (resolved.soft) {
+          cacheSet(localizeCache, softMissPrefix + key, { source: 'soft-miss' }, 600, 'content-localize.json');
+        } else {
+          cacheSet(localizeCache, cacheKey, { zh: '', desc: '', source: 'miss', mcmodId: '' }, 600, 'content-localize.json');
+        }
+        result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(6, queue.length) }, () => worker()));
+  const workers = fast ? 10 : 6;
+  await Promise.all(Array.from({ length: Math.min(workers, queue.length) }, () => worker()));
   return result;
 }
 
@@ -875,26 +1010,34 @@ async function runSearch(q, cacheKey, stale) {
   const rawQuery = String(q.query || '').trim();
   try {
     let result;
-    // 中文关键词：保留原词直接搜索，再用离线译名/MC百科候选补充；
-    // 只有原词无结果时才查 MC百科，且绝不修改用户输入。
+    // 中文关键词：保留原词搜索，同时并行查询离线译名/MC百科候选；
+    // 即使原词有少量无关结果，也合并英文原名对应的真实模组结果。
     if (!rawQuery || !/[\u4e00-\u9fa5]/.test(rawQuery)) {
       result = await fetchSearchSource(q);
     } else {
       const span = Math.min(50, offset + limit);
-      const base = await fetchSearchSource({ ...q, offset: 0, limit: span });
-      const candidates = [];
+      const localCandidates = [];
       const localEn = translation.lookup(rawQuery);
-      if (localEn) candidates.push({ zh: rawQuery, en: localEn, sourceName: '离线译名库' });
-      if (!base.total && !candidates.length) {
-        let online = [];
-        try { online = await chineseAlias(rawQuery); } catch {}
-        for (const item of online) {
-          if (!item || !item.en) continue;
-          if (!aliasMatchesQuery(rawQuery, item.zh)) continue;
-          if (candidates.some((x) => x.en.toLowerCase() === String(item.en).toLowerCase())) continue;
-          candidates.push({ zh: item.zh, en: item.en, sourceName: 'MC百科' });
-          if (candidates.length >= 2) break;
-        }
+      if (localEn) localCandidates.push({ zh: rawQuery, en: localEn, sourceName: '离线译名库' });
+      const localZh = lookupLocalZhAlias(rawQuery);
+      if (localZh && localZh.en
+        && !localCandidates.some((x) => String(x.en).toLowerCase() === String(localZh.en).toLowerCase())) {
+        localCandidates.push({ zh: localZh.zh || rawQuery, en: localZh.en, sourceName: 'MC百科' });
+      }
+      const aliasPromise = localCandidates.length
+        ? Promise.resolve([])
+        : chineseAlias(rawQuery, { fast: true }).catch(() => []);
+      const [base, online] = await Promise.all([
+        fetchSearchSource({ ...q, offset: 0, limit: span }),
+        aliasPromise,
+      ]);
+      const candidates = localCandidates.slice(0, 2);
+      for (const item of online) {
+        if (!item || !item.en) continue;
+        if (!aliasMatchesQuery(rawQuery, item.zh)) continue;
+        if (candidates.some((x) => String(x.en).toLowerCase() === String(item.en).toLowerCase())) continue;
+        candidates.push({ zh: item.zh, en: item.en, sourceName: 'MC百科' });
+        if (candidates.length >= 2) break;
       }
       if (!candidates.length) {
         result = { ...base, hits: base.hits.slice(offset, offset + limit) };
@@ -903,11 +1046,15 @@ async function runSearch(q, cacheKey, stale) {
         const aliasHits = [];
         const used = [];
         let total = Number(base.total) || 0;
-        for (const cand of candidates) {
+        const altResults = await Promise.all(candidates.map((cand) => {
           const en = String(cand.en || '').trim();
-          if (!en || en.toLowerCase() === rawQuery.toLowerCase()) continue;
-          const alt = await fetchSearchSource({ ...q, query: en, offset: 0, limit: span }).catch(() => null);
-          if (!alt) continue;
+          if (!en || en.toLowerCase() === rawQuery.toLowerCase()) return null;
+          return fetchSearchSource({ ...q, query: en, offset: 0, limit: span }).catch(() => null);
+        }));
+        candidates.forEach((cand, index) => {
+          const alt = altResults[index];
+          if (!alt) return;
+          const en = String(cand.en || '').trim();
           for (const h of alt.hits || []) {
             const id = String(h.id);
             if (seen.has(id)) continue;
@@ -918,7 +1065,7 @@ async function runSearch(q, cacheKey, stale) {
             used.push(`${cand.zh} → ${en}`);
             total = Math.max(total, Number(alt.total) || 0);
           }
-        }
+        });
         if (used.length) {
           const combined = aliasHits.concat(base.hits);
           // 合并后总条数以当前可合并范围为准，避免分页栏出现无法翻到的页。
@@ -934,12 +1081,12 @@ async function runSearch(q, cacheKey, stale) {
         }
       }
     }
-    // 中文译名随搜索结果一起返回，避免列表先显示英文再二次刷新。
+    // 中文译名随搜索结果一起返回；列表采用并发短超时，避免逐个抓取阻塞搜索。
     try {
       const hits = result.hits || [];
       const titles = [...new Set(hits.map((hit) => hit && hit.title).filter(Boolean))];
       if (titles.length) {
-        const locs = await localizeProjects({ titles });
+        const locs = await localizeProjects({ titles, fast: true });
         for (const hit of hits) {
           if (!hit) continue;
           const loc = locs[hit.title];
@@ -1166,7 +1313,7 @@ async function projectMeta(source, projectId) {
     };
   }
   try {
-    const locs = await localizeProjects({ titles: [result.title] });
+    const locs = await localizeProjects({ titles: [result.title], fast: true });
     const loc = locs[result.title];
     if (loc) {
       result.titleZh = loc.zh || '';

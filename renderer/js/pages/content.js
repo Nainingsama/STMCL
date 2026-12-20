@@ -108,13 +108,14 @@
 
   function zhTitleOf(hit) {
     const loc = locOf(hit && hit.title);
-    return loc && loc.zh ? loc.zh : '';
+    if (loc && loc.zh) return loc.zh;
+    return (hit && hit.titleZh) || '';
   }
 
   function descOf(hit) {
     const loc = locOf(hit && hit.title);
     if (loc && loc.desc) return loc.desc;
-    return (hit && hit.description) || '';
+    return (hit && hit.descriptionZh) || (hit && hit.description) || '';
   }
 
   function isFabricApiDependency(dep) {
@@ -163,7 +164,8 @@
 
   function mcmodPageUrl(hit) {
     const loc = locOf(hit && hit.title);
-    if (loc && loc.mcmodId) return `https://www.mcmod.cn/class/${loc.mcmodId}.html`;
+    const mcmodId = (loc && loc.mcmodId) || (hit && hit.mcmodId) || '';
+    if (mcmodId) return `https://www.mcmod.cn/class/${mcmodId}.html`;
     const q = zhTitleOf(hit) || stripTitleAlias(hit && hit.title) || '';
     return q ? `https://search.mcmod.cn/s?key=${encodeURIComponent(q)}` : 'https://www.mcmod.cn/';
   }
@@ -836,10 +838,12 @@
             type: 'button',
             onclick: () => openExternal(sourcePageUrl(hit, d.source)),
           }, `转到 ${sourceLabel}`),
-          h('button.btn.btn-sm.pressable', {
-            type: 'button',
-            onclick: () => openExternal(mcmodPageUrl(hit)),
-          }, '转到 MC百科'),
+          state.type === 'mod'
+            ? h('button.btn.btn-sm.pressable', {
+              type: 'button',
+              onclick: () => openExternal(mcmodPageUrl(hit)),
+            }, '转到 MC百科')
+            : null,
         ),
       ),
     );

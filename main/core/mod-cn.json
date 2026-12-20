@@ -54,6 +54,11 @@
       "zh": "键位冲突显示",
       "mcmodId": "1191"
     },
+    "cosmetic armor": {
+      "zh": "时装盔甲",
+      "en": "Cosmetic Armor",
+      "mcmodId": "5528"
+    },
     "create": {
       "zh": "机械动力",
       "mcmodId": "2021"
@@ -109,6 +114,11 @@
     "goety dargui": {
       "zh": "诡厄巫法：黑暗祭坛GUI",
       "mcmodId": ""
+    },
+    "i18nupdatemod": {
+      "zh": "自动汉化更新",
+      "en": "I18nUpdateMod",
+      "mcmodId": "1188"
     },
     "immediatelyfast": {
       "zh": "",

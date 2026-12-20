@@ -140,6 +140,88 @@ async function run() {
     assert.equal(result.alias, undefined);
   });
 
+  await test('中文搜索用内置 MC百科译名合并英文结果', async () => {
+    content.clearCache();
+    const urls = [];
+    net.fetchJson = async (url) => {
+      urls.push(String(url));
+      const decoded = decodeURIComponent(String(url)).replace(/\+/g, ' ');
+      if (String(url).includes('mcmod-api.zkitefly.eu.org')) return [];
+      if (String(url).includes('search.mcmod.cn')) return '<html></html>';
+      if (decoded.includes('query=时装盔甲')) {
+        return { total_hits: 1, hits: [modrinthHit('m1', '秘银工艺')] };
+      }
+      if (decoded.includes('query=Cosmetic Armor')) {
+        return { total_hits: 2, hits: [modrinthHit('ca', 'Cosmetic Armor'), modrinthHit('ca2', 'Cosmetic Armor Reworked')] };
+      }
+      throw new Error('unexpected url ' + decoded);
+    };
+    const result = await content.search({
+      source: 'modrinth', type: 'mod', query: '时装盔甲', gameVersion: '', loader: '', limit: 24, offset: 0,
+    });
+    assert.ok(result.alias && result.alias.to.includes('Cosmetic Armor'));
+    assert.equal(result.hits[0].title, 'Cosmetic Armor');
+    assert.equal(result.hits[0].titleZh, '时装盔甲');
+    assert.equal(result.hits[0].mcmodId, '5528');
+    assert.ok(result.hits.some((h) => h.title === '秘银工艺'), '原中文搜索结果仍应保留');
+    assert.ok(!urls.some((u) => decodeURIComponent(u).includes('s/key=时装盔甲')), '内置译名不应再查 MC百科');
+  });
+
+  await test('中文原词有结果时仍合并 MC百科译名', async () => {
+    content.clearCache();
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      const decoded = decodeURIComponent(text).replace(/\+/g, ' ');
+      if (text.includes('mcmod-api.zkitefly.eu.org')) {
+        if (decoded.includes('key=测试译名')) {
+          return [{ data: { mcmod_id: '9001', chinese_name: '测试译名', sub_name: 'Test Alias Mod' } }];
+        }
+        return [];
+      }
+      if (text.includes('search.mcmod.cn')) {
+        if (decoded.includes('key=测试译名')) {
+          return '<div class="head"><a href="https://www.mcmod.cn/class/9001.html">测试译名 (Test Alias Mod)</a></div>';
+        }
+        return '';
+      }
+      if (decoded.includes('query=测试译名')) {
+        return { total_hits: 1, hits: [modrinthHit('base1', '无关结果')] };
+      }
+      if (decoded.includes('query=Test Alias Mod')) {
+        return { total_hits: 1, hits: [modrinthHit('alias1', 'Test Alias Mod')] };
+      }
+      throw new Error('unexpected url ' + decoded);
+    };
+    const result = await content.search({
+      source: 'modrinth', type: 'mod', query: '测试译名', gameVersion: '', loader: '', limit: 10, offset: 0,
+    });
+    assert.ok(result.alias && result.alias.to.includes('Test Alias Mod'));
+    assert.equal(result.hits[0].title, 'Test Alias Mod', '译名结果应排在前');
+    assert.ok(result.hits.some((h) => h.title === '无关结果'), '原词结果应保留');
+  });
+
+  await test('驼峰标题 MC百科搜索变体解析直链', async () => {
+    content.clearCache();
+    const queries = [];
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      const decoded = decodeURIComponent(text);
+      queries.push(decoded);
+      if (text.includes('mcmod-api.zkitefly.eu.org')) {
+        if (decoded.endsWith('key=TestCamelMod')) return [];
+        if (decoded.endsWith('key=test')) {
+          return [{ data: { mcmod_id: '7777', chinese_name: '测试驼峰模组', sub_name: 'TestCamelMod' } }];
+        }
+        return [];
+      }
+      throw new Error('fast 模式不应抓取官方搜索页: ' + decoded);
+    };
+    const loc = await content.localizeProjects({ titles: ['TestCamelMod'], fast: true });
+    assert.equal(loc.TestCamelMod.zh, '测试驼峰模组');
+    assert.equal(loc.TestCamelMod.mcmodId, '7777');
+    assert.equal(queries.length, 2, '先查原词，再查驼峰首词变体');
+  });
+
   await test('MC百科查询移除 filter=mod 并解析中英标题与简介', async () => {
     const queries = [];
     net.fetchJson = async (url) => {
@@ -220,11 +302,15 @@ async function run() {
   await test('内置 MC百科词典无需网络即可立即返回中文', async () => {
     content.clearCache();
     net.fetchJson = async () => { throw new Error('should not call network'); };
-    const loc = await content.localizeProjects({ titles: ['Just Enough Items (JEI)', 'JourneyMap'] });
+    const loc = await content.localizeProjects({ titles: ['Just Enough Items (JEI)', 'JourneyMap', 'I18nUpdateMod', 'Cosmetic Armor'] });
     assert.equal(loc['Just Enough Items (JEI)'].zh, 'JEI物品管理器');
     assert.equal(loc['Just Enough Items (JEI)'].mcmodId, '459');
     assert.equal(loc['JourneyMap'].zh, '旅行地图');
     assert.equal(loc['JourneyMap'].mcmodId, '198');
+    assert.equal(loc.I18nUpdateMod.zh, '自动汉化更新');
+    assert.equal(loc.I18nUpdateMod.mcmodId, '1188');
+    assert.equal(loc['Cosmetic Armor'].zh, '时装盔甲');
+    assert.equal(loc['Cosmetic Armor'].mcmodId, '5528');
   });
 
   await test('项目详情信息与 CurseForge 版本前置', async () => {
