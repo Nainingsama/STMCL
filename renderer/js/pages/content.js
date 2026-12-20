@@ -697,6 +697,9 @@
       knownGv: new Set(),
       series: 'all',
       openKey: null,
+      groupShown: new Map(),
+      groupLoading: new Set(),
+      groupFullLoaded: new Set(),
       loading: true,
       loadingMore: false,
       error: '',
@@ -792,7 +795,7 @@
         metaPromise,
         window.smcl.contentVersions({
           source: d.source, projectId: d.hit.id, type: state.type,
-          offset, limit: 100,
+          offset, limit: 500,
         }),
       ]);
       if (!state.detail || state.detail !== d || seq !== d.seq) return;
@@ -818,7 +821,7 @@
       } else {
         d.versions = arr;
       }
-      d.hasMore = arr.length >= 100;
+      d.hasMore = arr.length >= 500;
       d.loading = false;
       d.loadingMore = false;
       d.error = '';
@@ -844,13 +847,6 @@
     return p ? p.series : '';
   }
 
-  function isOldMc(v) {
-    const p = parseMc(v);
-    if (!p) return true;
-    if (p.major >= 26) return false;
-    return p.major === 1 && p.minor < 12;
-  }
-
   function primaryMcOf(v) {
     const gvs = (v.gameVersions || []).map(String).filter((g) => /^\d/.test(g));
     return gvs.find((g) => /^\d+\.\d+/.test(g)) || gvs[0] || '其他';
@@ -868,26 +864,17 @@
   }
 
   function buildSeriesTabs(d) {
-    const modern = new Set();
-    let hasOld = false;
+    const all = new Set();
     const add = (raw) => {
-      const v = String(raw || '');
-      const p = parseMc(v);
-      if (p) {
-        if (isOldMc(v)) hasOld = true;
-        else modern.add(p.series);
-      } else if (/^\d/.test(v)) {
-        hasOld = true;
-      }
+      const p = parseMc(String(raw || ''));
+      if (p) all.add(p.series);
     };
     for (const g of d.knownGv) add(g);
     for (const v of d.versions) {
       for (const g of v.gameVersions || []) add(g);
     }
-    const list = [...modern].sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }));
-    const tabs = [{ key: 'all', label: '全部' }, ...list.map((s) => ({ key: s, label: s }))];
-    if (hasOld) tabs.push({ key: '__old__', label: '远古版' });
-    return tabs;
+    const list = [...all].sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }));
+    return [{ key: 'all', label: '全部' }, ...list.map((s) => ({ key: s, label: s }))];
   }
 
   function buildVersionGroups(versions, source) {
@@ -994,6 +981,53 @@
     return card;
   }
 
+  function reloadDetailKeepingScroll() {
+    const scroller = scrollParent();
+    const top = scroller ? scroller.scrollTop : 0;
+    drawDetailBody();
+    if (scroller) scroller.scrollTop = top;
+  }
+
+  async function loadMoreGroup(group, d) {
+    const key = group.key;
+    if (d.groupLoading.has(key)) return;
+    d.groupLoading.add(key);
+    reloadDetailKeepingScroll();
+    try {
+      if (!d.groupFullLoaded.has(key) && window.smcl && typeof window.smcl.contentVersions === 'function') {
+        const list = await window.smcl.contentVersions({
+          source: d.source,
+          projectId: d.hit.id,
+          type: state.type,
+          gameVersion: group.gv,
+          loader: group.loaderKey || undefined,
+          offset: 0,
+          limit: 100,
+        });
+        if (!state.detail || state.detail !== d) return;
+        const seen = new Set(d.versions.map((v) => v.id));
+        for (const v of list || []) {
+          if (!v || !Array.isArray(v.files) || !v.files.length || seen.has(v.id)) continue;
+          seen.add(v.id);
+          d.versions.push(v);
+          for (const g of v.gameVersions || []) {
+            if (/^\d/.test(String(g))) d.knownGv.add(String(g));
+          }
+        }
+      }
+      d.groupFullLoaded.add(key);
+    } catch (e) {
+      if (window.Toast) window.Toast.error('加载该分组旧版本失败：' + errorMsg(e));
+    } finally {
+      if (state.detail === d) {
+        const fresh = buildVersionGroups(d.versions, d.source).find((x) => x.key === key);
+        d.groupShown.set(key, fresh ? fresh.items.length : 9999);
+        d.groupLoading.delete(key);
+        reloadDetailKeepingScroll();
+      }
+    }
+  }
+
   function versionGroupNode(group, d) {
     const open = d.openKey === group.key;
     const head = h('button.pcl-vgroup-head', {
@@ -1018,12 +1052,30 @@
         body.append(prereqList);
       }
       body.append(h('div.pcl-vgroup-sec', null, '版本列表'));
+      const shownCount = d.groupShown.get(group.key) || 5;
+      const shown = group.items.slice(0, shownCount);
       const list = h('div.pcl-version-list');
-      for (const v of group.items) {
+      for (const v of shown) {
         const row = versionRow(v, d.hit, d.source);
         if (row) list.append(row);
       }
       body.append(list);
+      const remaining = group.items.length - shown.length;
+      const loading = d.groupLoading.has(group.key);
+      const canLoadMore = remaining > 0
+        || (!d.groupFullLoaded.has(group.key) && (group.items.length >= 5 || d.hasMore));
+      if (canLoadMore) {
+        const label = loading
+          ? '正在加载旧版本…'
+          : (remaining > 0 ? `加载更多旧版本（还有 ${remaining} 个）` : '加载更多旧版本');
+        body.append(h('div.pcl-vgroup-morewrap', null,
+          h('button.btn.btn-ghost.btn-xs.pressable.pcl-vgroup-more', {
+            type: 'button',
+            disabled: loading ? true : null,
+            onclick: () => loadMoreGroup(group, d),
+          }, label),
+        ));
+      }
       wrap.append(body);
     }
     return wrap;
@@ -1067,11 +1119,7 @@
     }
 
     const allGroups = buildVersionGroups(d.versions, d.source);
-    const groups = allGroups.filter((g) => {
-      if (d.series === 'all') return true;
-      if (d.series === '__old__') return isOldMc(g.gv);
-      return mcSeries(g.gv) === d.series;
-    });
+    const groups = allGroups.filter((g) => d.series === 'all' || mcSeries(g.gv) === d.series);
     if (groups.length) {
       if (d.openKey === null || (d.openKey && !groups.some((g) => g.key === d.openKey))) {
         d.openKey = groups[0].key;
@@ -1361,25 +1409,9 @@
       } else {
         installBase.instance = pick.id;
       }
-      let selectedDependencies;
-      if (!pick.custom && typeof window.smcl.contentPlan === 'function') {
-        btn.textContent = '检查前置…';
-        const plan = await window.smcl.contentPlan(installBase);
-        if (plan && Array.isArray(plan.missingDeps) && plan.missingDeps.length && !(plan.dependencies || []).length) {
-          window.Toast.warn('未找到适配前置：' + plan.missingDeps.map((d) => d.title || d.projectId).join('、'));
-        }
-        if (plan && Array.isArray(plan.dependencies) && plan.dependencies.length) {
-          btn.textContent = '选择前置…';
-          const chosen = await chooseDependencies(plan, hit);
-          if (!chosen) return;
-          selectedDependencies = chosen.selected;
-        }
-      }
+      // 前置资源已在版本分组中展示，下载时由安装流程自动一并下载，不再弹选择前置框。
       btn.textContent = '下载中…';
-      const r = await window.smcl.contentInstall({
-        ...installBase,
-        ...(selectedDependencies ? { selectedDependencies } : {}),
-      });
+      const r = await window.smcl.contentInstall(installBase);
       const files = (r && r.files) || [];
       if (pick.custom) {
         window.Toast.success(`已安装到 ${pick.dir}：${files.map((f) => f.filename).join('、')}`);
