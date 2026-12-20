@@ -5,11 +5,11 @@
 深色 / 浅色双主题 · 玻璃拟物（毛玻璃）· 卡片化 · 流畅动效，叠加在你自己的壁纸上。
 开箱即用：解压双击，自动发现 PCL / HMCL / 美西螈的游戏目录与已装实例。
 
-> 当前最新测试版：**1.0.1-beta.5**（测试版通道）
+> 当前最新正式版：**1.0.1**（稳定版通道）
 >
-> 当前正式版：**1.0.0**（星启 STMCL 首个正式版）
+> 当前测试版：**1.0.1-beta.5**（测试版通道）
 
-![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.1--beta.5-orange)
+![tech](https://img.shields.io/badge/Electron-33-47848F) ![license](https://img.shields.io/badge/License-MIT-green) ![platform](https://img.shields.io/badge/Windows-10%2F11-blue) ![release](https://img.shields.io/badge/release-1.0.1-green)
 
 ---
 
@@ -45,11 +45,11 @@
 
 > **国内下载慢？** 在下载链接前加加速前缀即可，例如：
 > 
->     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/STMCL-1.0.1-beta.5-Setup-x64.exe
+>     https://gh-proxy.com/https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/STMCL-1.0.1-Setup-x64.exe
 > 
 > 也可把前缀换成 https://ghproxy.net/ ；启动器内置更新优先走皮肤站签名清单，下载失败时可用 GitHub Release 安装包兜底。
 
-**直接使用**：测试版请下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里的 `STMCL-1.0.1-beta.5-win-x64.zip`（免安装便携包，解压到任意目录双击 `STMCL.exe`，数据存在程序旁的 `userdata/`）或 `STMCL-1.0.1-beta.5-Setup-x64.exe`（Windows 安装包）；稳定版请使用 `1.0.0`。
+**直接使用**：正式版请下载 [Releases](https://github.com/Nainingsama/STMCL/releases) 里的 `STMCL-1.0.1-win-x64.zip`（免安装便携包，解压到任意目录双击 `STMCL.exe`，数据存在程序旁的 `userdata/`）或 `STMCL-1.0.1-Setup-x64.exe`（Windows 安装包）；测试版请使用 `1.0.1-beta.5`。
 
 **从源码运行**（需要 Node.js 18+）：
 
@@ -121,7 +121,7 @@ test/                单元测试
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)（MAJOR.MINOR.PATCH），所有变更记录在 [CHANGELOG.md](./CHANGELOG.md)（[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式）。
 
-- 当前测试版 `1.0.1-beta.5`（beta 通道），当前正式版 `1.0.0`（stable 通道）
+- 当前正式版 `1.0.1`（stable 通道），当前测试版 `1.0.1-beta.5`（beta 通道）
 - 测试版版本号格式为 `X.Y.Z-beta.N`，正式版版本号格式为 `X.Y.Z`；beta 基于下一个正式版号（例如正式版 `1.0.0` 之后的测试版从 `1.0.1-beta.1` 开始）
 - 更新通道严格分离：`stable` 只读取正式版清单；`beta` 同时读取测试版与正式版清单并选择版本较新者；同一主版本的正式版优先于对应 beta 版本
 - 最新正式版与测试版下载见 [GitHub Releases](https://github.com/Nainingsama/STMCL/releases)

@@ -1,27 +1,27 @@
 {
-  "version": "1.0.1-beta.5",
-  "notes": "1.0.1-beta.5 测试版：域整合包发布携带本地依赖库并在安装时恢复到 libraries；修复整合包导入时 CurseForge 中转 HTTP 429（串行排队、退避重试、缓存与备用源）、ForgeCDN 大文件分片 HTTP 404（先跟随重定向并支持整文件回退），以及导入后 versions 目录残留临时加载器和原版底座文件夹的问题。",
+  "version": "1.0.1",
+  "notes": "1.0.1 正式版：液态玻璃与增强对比度、快捷切换实例与账户、极简模式多样式与域首页卡片、玩家衣柜多角色与披风鞘翅预览、整合包导入导出与依赖修复、自动下载 Java 运行时、崩溃诊断及界面与下载体验改进。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.1-beta.5.zip",
-      "size": 125198850,
-      "sha256": "14c91007e054c7bacbe4c7eb63930aab9d4c260624f514edb603a0f431badc08",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/app-1.0.1-beta.5.zip"
+      "name": "app-1.0.1.zip",
+      "size": 125199646,
+      "sha256": "915df1b761546f23e5e03b1bcd99333635b55cd67bddb1fc703c7eb55d2c505b",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/app-1.0.1.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.1-beta.5-win-x64.zip",
-      "size": 125201382,
-      "sha256": "1113638803eaba908fd30fd905e99459cdd19baeea7d92154247755ba2ff5b7e",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/STMCL-1.0.1-beta.5-win-x64.zip"
+      "name": "STMCL-1.0.1-win-x64.zip",
+      "size": 125202178,
+      "sha256": "4ee1cccb07435628cd22dc344d2094093fb2bef1614087ea6789ac941c10ee79",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/STMCL-1.0.1-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.1-beta.5-Setup-x64.exe",
-      "size": 94767723,
-      "sha256": "b31949df0d62876ff9dfb7cf508bfa38bde745ef5c17b5faf5ab9610b87e174e",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/STMCL-1.0.1-beta.5-Setup-x64.exe"
+      "name": "STMCL-1.0.1-Setup-x64.exe",
+      "size": 94768366,
+      "sha256": "3d28a1aff1558c2e19ed891f76c8f2954cefd8eba96178f8cede3581c841fbd4",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/STMCL-1.0.1-Setup-x64.exe"
     }
   ]
 }
