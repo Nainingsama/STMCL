@@ -1,27 +1,27 @@
 {
-  "version": "1.0.1",
-  "notes": "1.0.1 正式版：液态玻璃与增强对比度、快捷切换实例与账户、极简模式多样式与域首页卡片、玩家衣柜多角色与披风鞘翅预览、整合包导入导出与依赖修复、自动下载 Java 运行时、崩溃诊断及界面与下载体验改进。",
+  "version": "1.0.2-beta.2",
+  "notes": "1.0.2-beta.2 测试版：适配皮肤站活动插件新版，报名截止或活动结束后显示「报名已截止 / 报名已截止，不可取消」并阻止取消报名；修复不限名额活动（剩余名额 -1）被误显示为「名额已满」；活动参与要求文案统一为「核验条件：累计活跃 ≥ … 小时」。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.1.zip",
-      "size": 125199646,
-      "sha256": "915df1b761546f23e5e03b1bcd99333635b55cd67bddb1fc703c7eb55d2c505b",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/app-1.0.1.zip"
+      "name": "app-1.0.2-beta.2.zip",
+      "size": 125214935,
+      "sha256": "8d263a6a3b271dec7cc80ab29aa5df4dd1d86f936cde4cb71b61a5572225f525",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.2/app-1.0.2-beta.2.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.1-win-x64.zip",
-      "size": 125202178,
-      "sha256": "4ee1cccb07435628cd22dc344d2094093fb2bef1614087ea6789ac941c10ee79",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/STMCL-1.0.1-win-x64.zip"
+      "name": "STMCL-1.0.2-beta.2-win-x64.zip",
+      "size": 125217479,
+      "sha256": "db18813142b8e0e23619925b7fd1e915e3e1bbe40074e516139e941cc4d8e31e",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.2/STMCL-1.0.2-beta.2-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.1-Setup-x64.exe",
-      "size": 94768366,
-      "sha256": "3d28a1aff1558c2e19ed891f76c8f2954cefd8eba96178f8cede3581c841fbd4",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1/STMCL-1.0.1-Setup-x64.exe"
+      "name": "STMCL-1.0.2-beta.2-Setup-x64.exe",
+      "size": 94691620,
+      "sha256": "189b40dc92a810962271a7d9fbec63a5847d84e3352e2610d7855244d6eb8341",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.2/STMCL-1.0.2-beta.2-Setup-x64.exe"
     }
   ]
 }
