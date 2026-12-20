@@ -1,0 +1,254 @@
+{
+  "updated": "2026-12-20",
+  "source": "MC百科",
+  "entries": {
+    "3d skin layers": {
+      "zh": "3D 皮肤层",
+      "mcmodId": "4618"
+    },
+    "appleskin": {
+      "zh": "苹果皮",
+      "mcmodId": "744"
+    },
+    "applied energistics 2": {
+      "zh": "应用能源 2",
+      "mcmodId": ""
+    },
+    "architectury api": {
+      "zh": "",
+      "mcmodId": "3434"
+    },
+    "balm": {
+      "zh": "",
+      "mcmodId": "4485"
+    },
+    "better advancements": {
+      "zh": "更好的进度",
+      "mcmodId": "1530"
+    },
+    "bookshelf": {
+      "zh": "",
+      "mcmodId": "938"
+    },
+    "chat heads": {
+      "zh": "聊天头像",
+      "mcmodId": ""
+    },
+    "cloth config api": {
+      "zh": "",
+      "mcmodId": "2346"
+    },
+    "clumps": {
+      "zh": "经验机制改革",
+      "mcmodId": "1499"
+    },
+    "collective": {
+      "zh": "",
+      "mcmodId": "2652"
+    },
+    "comforts": {
+      "zh": "舒适用品",
+      "mcmodId": ""
+    },
+    "controlling": {
+      "zh": "键位冲突显示",
+      "mcmodId": "1191"
+    },
+    "create": {
+      "zh": "机械动力",
+      "mcmodId": "2021"
+    },
+    "curios api": {
+      "zh": "",
+      "mcmodId": "2029"
+    },
+    "dynamic fps": {
+      "zh": "动态 FPS",
+      "mcmodId": ""
+    },
+    "enchantment descriptions": {
+      "zh": "附魔描述",
+      "mcmodId": "1945"
+    },
+    "enhanced boss bars": {
+      "zh": "更好的 Boss 血条",
+      "mcmodId": "15550"
+    },
+    "entity culling": {
+      "zh": "实体渲染机制优化",
+      "mcmodId": "3629"
+    },
+    "entity model features": {
+      "zh": "实体模型特性",
+      "mcmodId": "9909"
+    },
+    "entity texture features": {
+      "zh": "实体纹理特性",
+      "mcmodId": "5862"
+    },
+    "excalibur": {
+      "zh": "契约胜利之剑",
+      "mcmodId": "20426"
+    },
+    "fabric api": {
+      "zh": "",
+      "mcmodId": "3124"
+    },
+    "fabric language kotlin": {
+      "zh": "",
+      "mcmodId": "2126"
+    },
+    "ferritecore": {
+      "zh": "铁氧体磁芯",
+      "mcmodId": "3888"
+    },
+    "geckolib": {
+      "zh": "",
+      "mcmodId": "3232"
+    },
+    "goety dargui": {
+      "zh": "诡厄巫法：黑暗祭坛GUI",
+      "mcmodId": ""
+    },
+    "immediatelyfast": {
+      "zh": "",
+      "mcmodId": "7948"
+    },
+    "iris shaders": {
+      "zh": "",
+      "mcmodId": "3697"
+    },
+    "jade": {
+      "zh": "玉",
+      "mcmodId": "3482"
+    },
+    "jei bees": {
+      "zh": "JEI 蜜蜂",
+      "mcmodId": ""
+    },
+    "jei integration": {
+      "zh": "JEI 扩展",
+      "mcmodId": ""
+    },
+    "journeymap": {
+      "zh": "旅行地图",
+      "mcmodId": "198"
+    },
+    "just enough items (jei)": {
+      "zh": "JEI物品管理器",
+      "mcmodId": "459"
+    },
+    "lithium": {
+      "zh": "锂",
+      "mcmodId": "2292"
+    },
+    "mekanism": {
+      "zh": "通用机械",
+      "mcmodId": "187"
+    },
+    "mod menu": {
+      "zh": "模组菜单",
+      "mcmodId": "1675"
+    },
+    "modernfix": {
+      "zh": "现代化修复",
+      "mcmodId": "8714"
+    },
+    "moonlight lib": {
+      "zh": "",
+      "mcmodId": "4159"
+    },
+    "more enchantment info": {
+      "zh": "更多附魔信息",
+      "mcmodId": ""
+    },
+    "mouse tweaks": {
+      "zh": "鼠标手势",
+      "mcmodId": "1162"
+    },
+    "nature's compass": {
+      "zh": "自然罗盘/生物群系指南针",
+      "mcmodId": "754"
+    },
+    "no chat reports": {
+      "zh": "禁用聊天举报",
+      "mcmodId": ""
+    },
+    "not enough animations": {
+      "zh": "更多动画",
+      "mcmodId": "4378"
+    },
+    "patchouli": {
+      "zh": "帕秋莉手册",
+      "mcmodId": "1388"
+    },
+    "placebo": {
+      "zh": "",
+      "mcmodId": "1023"
+    },
+    "quark": {
+      "zh": "夸克",
+      "mcmodId": "527"
+    },
+    "roughly enough items (rei)": {
+      "zh": "REI物品管理器",
+      "mcmodId": "1674"
+    },
+    "simple voice chat": {
+      "zh": "简单的语音聊天",
+      "mcmodId": ""
+    },
+    "sodium": {
+      "zh": "钠",
+      "mcmodId": "2785"
+    },
+    "sodium extra": {
+      "zh": "钠 · 扩展",
+      "mcmodId": "3701"
+    },
+    "sophisticated backpacks": {
+      "zh": "精妙背包",
+      "mcmodId": ""
+    },
+    "sophisticated core": {
+      "zh": "精妙核心",
+      "mcmodId": ""
+    },
+    "sophisticated jei index": {
+      "zh": "精妙背包： JEI 索引升级",
+      "mcmodId": ""
+    },
+    "sound physics remastered": {
+      "zh": "物理声效重制版",
+      "mcmodId": ""
+    },
+    "storage drawers": {
+      "zh": "储物抽屉",
+      "mcmodId": ""
+    },
+    "supplementaries": {
+      "zh": "锦致装饰",
+      "mcmodId": ""
+    },
+    "text placeholder api": {
+      "zh": "文本占位符 API",
+      "mcmodId": ""
+    },
+    "veinminer": {
+      "zh": "连锁采矿/矿脉矿工",
+      "mcmodId": "589"
+    },
+    "waystones": {
+      "zh": "传送石碑/指路石",
+      "mcmodId": "1339"
+    },
+    "xaero's minimap": {
+      "zh": "Xaero 的小地图",
+      "mcmodId": "1701"
+    },
+    "yetanotherconfiglib (yacl)": {
+      "zh": "",
+      "mcmodId": "7883"
+    }
+  }
+}

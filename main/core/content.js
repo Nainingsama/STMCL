@@ -252,8 +252,11 @@ function findSearchCache(q) {
   return { key, hit, age, stale: age > SEARCH_TTL };
 }
 
+const SEARCH_LOCALIZATION_VERSION = 6;
+
 function searchResultNeedsLocalization(value) {
-  const hits = value && Array.isArray(value.hits) ? value.hits : [];
+  if (!value || value.locVersion !== SEARCH_LOCALIZATION_VERSION) return true;
+  const hits = Array.isArray(value.hits) ? value.hits : [];
   return hits.some((hit) => !hit || !Object.prototype.hasOwnProperty.call(hit, 'localized'));
 }
 
@@ -415,6 +418,41 @@ function matchMcmodByEnglish(results, title) {
   return null;
 }
 
+const LOCAL_CN_FILE = path.join(__dirname, 'mod-cn.json');
+let localCnMaps = null;
+
+function localCnData() {
+  if (localCnMaps) return localCnMaps;
+  const byNorm = new Map();
+  const byCompact = new Map();
+  try {
+    const json = JSON.parse(fs.readFileSync(LOCAL_CN_FILE, 'utf8'));
+    for (const [title, entry] of Object.entries((json && json.entries) || {})) {
+      if (!entry || (!entry.zh && !entry.mcmodId)) continue;
+      const normalized = normalizeTitleForMatch(title);
+      const compact = compactTitleForMatch(title);
+      if (normalized) byNorm.set(normalized, entry);
+      if (compact) byCompact.set(compact, entry);
+    }
+  } catch {}
+  localCnMaps = { byNorm, byCompact };
+  return localCnMaps;
+}
+
+function lookupLocalCn(title) {
+  const maps = localCnData();
+  const base = stripTrailingAlias(title);
+  for (const value of [title, base]) {
+    const normalized = normalizeTitleForMatch(value);
+    if (normalized && maps.byNorm.has(normalized)) return maps.byNorm.get(normalized);
+  }
+  for (const value of [title, base]) {
+    const compact = compactTitleForMatch(value);
+    if (compact && maps.byCompact.has(compact)) return maps.byCompact.get(compact);
+  }
+  return null;
+}
+
 const HAS_HAN_RE = /\p{Script=Han}/u;
 
 function normalizeMcmodField(value) {
@@ -465,17 +503,22 @@ function parseMirrorMcmodHit(json, title) {
  */
 async function resolveMcmodHit(title) {
   const queryTitle = stripTrailingAlias(title) || title;
-  try {
-    const data = await net.fetchJson(MCMOD_MIRROR_BASE + encodeURIComponent(queryTitle), {
-      timeout: 5500,
-      retries: 0,
-      headers: { Accept: 'application/json' },
-    });
-    if (Array.isArray(data)) {
-      const hit = parseMirrorMcmodHit(data, title);
-      return hit || { miss: true };
-    }
-  } catch {}
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const data = await net.fetchJson(MCMOD_MIRROR_BASE + encodeURIComponent(queryTitle), {
+        timeout: 5500,
+        retries: 0,
+        headers: { Accept: 'application/json' },
+      });
+      if (Array.isArray(data) && data.length) {
+        const hit = parseMirrorMcmodHit(data, title);
+        if (hit) return hit;
+        // 镜像返回了非空结果但匹配不上时，再用官方搜索页确认一次。
+        break;
+      }
+    } catch {}
+    if (attempt === 0) await sleepMs(250);
+  }
   try {
     const html = await mcmodFetchHtml(MCMOD_SEARCH_BASE + encodeURIComponent(queryTitle));
     if (html && !/搜索太频繁|请稍后再试/.test(html)) {
@@ -546,10 +589,40 @@ async function localizeProjects(payload) {
     while (queue.length) {
       const title = queue.shift();
       const key = title.toLowerCase();
-      const cacheKey = 'v5:' + key;
-      const cached = cacheGet(localizeCache, cacheKey, 7 * 24 * 60 * 60 * 1000);
-      if (cached !== null) {
-        if (cached) result[title] = cached;
+      const cacheKey = 'v6:' + key;
+      let best = null;
+      for (const prefix of ['v6:', 'v5:', 'v4:', 'v3:', 'v2:']) {
+        const cand = cacheGet(localizeCache, prefix + key, 7 * 24 * 60 * 60 * 1000);
+        if (!cand || cand.source === 'none') continue;
+        if (!best) best = cand;
+        else if ((!best.zh && cand.zh) || (!best.mcmodId && cand.mcmodId)) best = cand;
+        if (best.zh && best.mcmodId) break;
+      }
+      if (best && (best.zh || best.mcmodId)) {
+        const value = {
+          zh: best.zh || '',
+          desc: best.desc || '',
+          source: best.source || 'mcmod',
+          mcmodId: String(best.mcmodId || ''),
+        };
+        cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
+        result[title] = value;
+        continue;
+      }
+      const local = lookupLocalCn(title);
+      if (local) {
+        const value = {
+          zh: local.zh || '',
+          desc: local.desc || '',
+          source: 'mcmod',
+          mcmodId: String(local.mcmodId || ''),
+        };
+        cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
+        result[title] = value;
+        continue;
+      }
+      if (best && best.source === 'miss') {
+        result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
         continue;
       }
       const resolved = await resolveMcmodHit(title);
@@ -564,13 +637,13 @@ async function localizeProjects(payload) {
         cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
         result[title] = value;
       } else if (resolved && resolved.miss) {
-        const value = { zh: '', desc: '', source: 'none', mcmodId: '' };
+        const value = { zh: '', desc: '', source: 'miss', mcmodId: '' };
         cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
         result[title] = value;
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(8, queue.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(6, queue.length) }, () => worker()));
   return result;
 }
 
@@ -884,6 +957,7 @@ async function runSearch(q, cacheKey, stale) {
         }
       }
     } catch {}
+    result.locVersion = SEARCH_LOCALIZATION_VERSION;
     cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
     return result;
   } catch (error) {
@@ -1047,7 +1121,7 @@ async function projectMeta(source, projectId) {
   ensureDiskCache();
   const cacheKey = ['meta', source || 'modrinth', projectId].join('\u0000');
   const cached = cacheGet(metaCache, cacheKey, VERSIONS_TTL);
-  if (cached && cached.title && Object.prototype.hasOwnProperty.call(cached, 'localized')) return cached;
+  if (cached && cached.title && cached.locVersion === SEARCH_LOCALIZATION_VERSION) return cached;
 
   let result;
   if (source !== 'curseforge') {
@@ -1106,6 +1180,7 @@ async function projectMeta(source, projectId) {
       result.localized = false;
     }
   } catch {}
+  result.locVersion = SEARCH_LOCALIZATION_VERSION;
   cacheSet(metaCache, cacheKey, result, 60, 'content-meta.json');
   return result;
 }

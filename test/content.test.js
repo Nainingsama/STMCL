@@ -97,6 +97,7 @@ async function run() {
         }
         return [];
       }
+      if (String(url).includes('search.mcmod.cn')) return '<html></html>';
       if (decoded.includes('query=机械动力')) {
         return { total_hits: 1, hits: [modrinthHit('base1', '中文匹配模组')] };
       }
@@ -124,6 +125,7 @@ async function run() {
       urls.push(String(url));
       const decoded = decodeURIComponent(String(url));
       if (String(url).includes('mcmod-api.zkitefly.eu.org')) return [];
+      if (String(url).includes('search.mcmod.cn')) return '<html></html>';
       if (decoded.includes('query=红石测试')) {
         return { total_hits: 1, hits: [modrinthHit('red1', '红石测试模组')] };
       }
@@ -183,36 +185,46 @@ async function run() {
       const decoded = decodeURIComponent(text);
       queries.push(decoded);
       if (text.includes('mcmod-api.zkitefly.eu.org')) {
-        if (decoded.includes('key=Iris Shaders')) {
-          return [{ data: { mcmod_id: '3697', chinese_name: 'Iris光影', sub_name: 'Iris Shaders' }, description: '光影模组简介' }];
+        if (decoded.includes('key=Iris Test Shaders')) {
+          return [{ data: { mcmod_id: '3697', chinese_name: 'Iris光影', sub_name: 'Iris Test Shaders' }, description: '光影模组简介' }];
         }
-        if (decoded.includes('key=Just Enough Items')) {
-          return [{ data: { mcmod_id: '459', chinese_name: '[JEI] JEI物品管理器', sub_name: 'JustEnoughItems' }, description: '物品管理器简介' }];
+        if (decoded.includes('key=Just Enough Test')) {
+          return [{ data: { mcmod_id: '459', chinese_name: '[JEI] JEI测试管理器', sub_name: 'Just Enough Test' }, description: '物品管理器简介' }];
         }
-        if (decoded.includes('key=Create')) {
-          return [{ data: { mcmod_id: '2021', chinese_name: 'Create', sub_name: 'Create' }, description: '纯英文标题' }];
+        if (decoded.includes('key=Create Test')) {
+          return [{ data: { mcmod_id: '2021', chinese_name: 'Create Test', sub_name: 'Create Test' }, description: '纯英文标题' }];
         }
         return [];
       }
-      if (decoded.includes('key=Iris Shaders')) {
-        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/3697.html">Iris光影 (<em>Iris Shaders</em>)</a></div><div class="body">光影模组简介</div></div>';
+      if (decoded.includes('key=Iris Test Shaders')) {
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/3697.html">Iris光影 (<em>Iris Test Shaders</em>)</a></div><div class="body">光影模组简介</div></div>';
       }
-      if (decoded.includes('key=Just Enough Items')) {
-        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/459.html">[JEI] JEI物品管理器 (<em>Just</em><em>Enough</em><em>Items</em>)</a></div><div class="body">物品管理器简介</div></div>';
+      if (decoded.includes('key=Just Enough Test')) {
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/459.html">[JEI] JEI测试管理器 (<em>Just</em><em>Enough</em><em>Test</em>)</a></div><div class="body">物品管理器简介</div></div>';
       }
-      if (decoded.includes('key=Create')) {
-        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/2021.html"><em>Create</em></a></div><div class="body">纯英文标题</div></div>';
+      if (decoded.includes('key=Create Test')) {
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/2021.html"><em>Create Test</em></a></div><div class="body">纯英文标题</div></div>';
       }
       return '';
     };
-    const loc = await content.localizeProjects({ titles: ['Iris Shaders', 'Just Enough Items (JEI)', 'Create'] });
-    assert.equal(loc['Iris Shaders'].zh, 'Iris光影', '不能优先使用内置离线译名');
-    assert.equal(loc['Iris Shaders'].mcmodId, '3697', '应保留 MC百科条目 ID');
-    assert.equal(loc['Just Enough Items (JEI)'].zh, 'JEI物品管理器', '应去掉 MC百科标题前缀并兼容缩写括号');
+    const loc = await content.localizeProjects({ titles: ['Iris Test Shaders', 'Just Enough Test (JET)', 'Create Test'] });
+    assert.equal(loc['Iris Test Shaders'].zh, 'Iris光影', '不能优先使用内置离线译名');
+    assert.equal(loc['Iris Test Shaders'].mcmodId, '3697', '应保留 MC百科条目 ID');
+    assert.equal(loc['Just Enough Test (JET)'].zh, 'JEI测试管理器', '应去掉 MC百科标题前缀并兼容缩写括号');
+    assert.equal(loc['Just Enough Test (JET)'].mcmodId, '459');
+    assert.ok(queries.some((q) => q.includes('key=Just Enough Test') && !q.includes('(JET)')), '查询 MC百科时应去掉标题末尾缩写');
+    assert.equal(loc['Create Test'].zh, '', 'MC百科仅有英文名时不回退内置译名');
+    assert.equal(loc['Create Test'].mcmodId, '2021', '无中文名但有 MC百科页面时仍需保留条目 ID');
+  });
+
+  await test('内置 MC百科词典无需网络即可立即返回中文', async () => {
+    content.clearCache();
+    net.fetchJson = async () => { throw new Error('should not call network'); };
+    const loc = await content.localizeProjects({ titles: ['Just Enough Items (JEI)', 'JourneyMap'] });
+    assert.equal(loc['Just Enough Items (JEI)'].zh, 'JEI物品管理器');
     assert.equal(loc['Just Enough Items (JEI)'].mcmodId, '459');
-    assert.ok(queries.some((q) => q.includes('key=Just Enough Items') && !q.includes('(JEI)')), '查询 MC百科时应去掉标题末尾缩写');
-    assert.equal(loc.Create.zh, '', 'MC百科仅有英文名时不回退内置译名');
-    assert.equal(loc.Create.mcmodId, '2021', '无中文名但有 MC百科页面时仍需保留条目 ID');
+    assert.equal(loc['JourneyMap'].zh, '旅行地图');
+    assert.equal(loc['JourneyMap'].mcmodId, '198');
   });
 
   await test('项目详情信息与 CurseForge 版本前置', async () => {
@@ -220,6 +232,7 @@ async function run() {
     net.fetchJson = async (url) => {
       const text = String(url);
       if (text.includes('mcmod-api.zkitefly.eu.org')) return [];
+      if (text.includes('search.mcmod.cn')) return '<html></html>';
       if (text.includes('/mods/555/files')) {
         return {
           data: [{
