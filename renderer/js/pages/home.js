@@ -1503,9 +1503,16 @@
       const joined = raw.joined === true || Boolean(mine && mine.status === 'JOINED');
       const capacity = Math.max(0, Number(raw.capacity) || 0);
       const joinedCount = Math.max(0, Number(raw.joinedCount) || 0);
-      const spotsLeft = raw.spotsLeft !== null && raw.spotsLeft !== undefined && Number.isFinite(Number(raw.spotsLeft))
-        ? Number(raw.spotsLeft)
-        : capacity > 0 ? Math.max(0, capacity - joinedCount) : null;
+      const spotsLeft = capacity > 0
+        ? (raw.spotsLeft !== null && raw.spotsLeft !== undefined && Number.isFinite(Number(raw.spotsLeft))
+          ? Math.max(0, Number(raw.spotsLeft))
+          : Math.max(0, capacity - joinedCount))
+        : null;
+      const signupEndMs = Date.parse(String(raw.signupEnd || ''));
+      const cancelFlags = [raw.cancelOpen, raw.mine && raw.mine.cancelOpen].filter((v) => typeof v === 'boolean');
+      const cancelOpen = cancelFlags.length
+        ? cancelFlags.every(Boolean)
+        : (!ended && !(Number.isFinite(signupEndMs) && signupEndMs < Date.now()));
       return {
         id,
         title: String(raw.title || '未命名活动'),
@@ -1517,6 +1524,7 @@
         joinedCount,
         spotsLeft,
         signupOpen: raw.signupOpen === true && !ended,
+        cancelOpen,
         ended,
         joined,
         mine,
@@ -1555,12 +1563,20 @@
       if (verify) meta.push(`核验：${verify}`);
       let actionEl;
       if (a.joined) {
-        const pending = busy.has(`${a.id}:cancel`);
-        actionEl = h('button.btn.btn-ghost.btn-xs', {
-          type: 'button',
-          disabled: pending,
-          onclick: (e) => { e.stopPropagation(); handleAction(a, 'cancel'); },
-        }, pending ? '处理中…' : '取消报名');
+        if (a.cancelOpen === false) {
+          actionEl = h('button.btn.btn-ghost.btn-xs', {
+            type: 'button',
+            disabled: true,
+            title: '报名时间已截止，无法取消报名',
+          }, '报名已截止');
+        } else {
+          const pending = busy.has(`${a.id}:cancel`);
+          actionEl = h('button.btn.btn-ghost.btn-xs', {
+            type: 'button',
+            disabled: pending,
+            onclick: (e) => { e.stopPropagation(); handleAction(a, 'cancel'); },
+          }, pending ? '处理中…' : '取消报名');
+        }
       } else if (a.ended) {
         actionEl = h('button.btn.btn-ghost.btn-xs', { type: 'button', disabled: true }, '已结束');
       } else if (!a.signupOpen) {
@@ -1652,6 +1668,10 @@
     async function handleAction(a, action) {
       const key = `${a.id}:${action}`;
       if (busy.has(key)) return;
+      if (action === 'cancel' && a.cancelOpen === false) {
+        window.Toast.warn('报名已截止，无法取消报名');
+        return;
+      }
       const acc = domainAccount();
       if (!acc.domain || acc.domain.personal) return;
       if (!acc.allowed) {

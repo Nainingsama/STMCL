@@ -187,11 +187,19 @@
     const endMs = parseDate(raw.endTime) ? parseDate(raw.endTime).getTime() : 0;
     const status = String(raw.status || '');
     const ended = raw.ended === true || status === 'CLOSED' || Boolean(endMs && endMs < now);
-    const capacity = Number(raw.capacity) || 0;
+    const capacity = Math.max(0, Number(raw.capacity) || 0);
     const joinedCount = Number(raw.joinedCount ?? (raw.stats && raw.stats.joined)) || 0;
-    const spotsLeft = raw.spotsLeft !== undefined && raw.spotsLeft !== null && Number.isFinite(Number(raw.spotsLeft))
-      ? Number(raw.spotsLeft)
-      : (capacity > 0 ? Math.max(0, capacity - joinedCount) : null);
+    const passedCount = Number(raw.passedCount ?? (raw.stats && raw.stats.passed)) || 0;
+    const spotsLeft = capacity > 0
+      ? (raw.spotsLeft !== undefined && raw.spotsLeft !== null && Number.isFinite(Number(raw.spotsLeft))
+        ? Math.max(0, Number(raw.spotsLeft))
+        : Math.max(0, capacity - joinedCount))
+      : null;
+    const signupEndMs = parseDate(raw.signupEnd) ? parseDate(raw.signupEnd).getTime() : 0;
+    const cancelFlags = [raw.cancelOpen, mineRaw && mineRaw.cancelOpen].filter((v) => typeof v === 'boolean');
+    const cancelOpen = cancelFlags.length
+      ? cancelFlags.every(Boolean)
+      : (!ended && !(signupEndMs && now > signupEndMs));
     const started = Boolean(parseDate(raw.startTime) && parseDate(raw.startTime).getTime() <= now);
     return {
       id: String(idValue),
@@ -205,9 +213,11 @@
       location: String(raw.location || ''),
       capacity,
       joinedCount,
+      passedCount,
       spotsLeft,
       minPlaytimeMinutes: Number(raw.minPlaytimeMinutes) || 0,
       signupOpen: raw.signupOpen === true && !ended,
+      cancelOpen,
       ended,
       started,
       cover: String(raw.cover || ''),
@@ -688,11 +698,15 @@
 
     const actions = h('div.dc-act-actions');
     if (joined) {
-      const cancelBtn = h('button.btn.btn-sm.dc-cancel-btn', {
-        disabled: busy,
-        onclick: (e) => { e.stopPropagation(); handleSignupAction(a, 'cancel'); },
-      }, busy ? '提交中…' : '取消报名');
-      actions.append(cancelBtn);
+      if (a.cancelOpen === false) {
+        actions.append(h('button.btn.btn-sm', { disabled: true, title: '报名时间已截止，无法取消报名' }, '报名已截止'));
+      } else {
+        const cancelBtn = h('button.btn.btn-sm.dc-cancel-btn', {
+          disabled: busy,
+          onclick: (e) => { e.stopPropagation(); handleSignupAction(a, 'cancel'); },
+        }, busy ? '提交中…' : '取消报名');
+        actions.append(cancelBtn);
+      }
     } else if (a.ended) {
       actions.append(h('button.btn.btn-sm', { disabled: true, title: '活动已结束' }, '报名'));
     } else if (!a.signupOpen) {
@@ -714,7 +728,7 @@
     }, icon('external', 13), h('span', null, '活动页面')));
 
     const playtimeText = a.minPlaytimeMinutes > 0
-      ? ` · 要求游玩 ${Math.round(a.minPlaytimeMinutes / 6) / 10} 小时`
+      ? ` · 核验条件：累计活跃 ≥ ${Math.round(a.minPlaytimeMinutes / 6) / 10} 小时`
       : '';
     const joinedText = `${a.joinedCount}${a.capacity ? ` / ${a.capacity}` : ''} 人${playtimeText}`;
 
@@ -768,6 +782,10 @@
 
   async function handleSignupAction(a, action) {
     if (state.busyActivity) return false;
+    if (action === 'cancel' && a.cancelOpen === false) {
+      window.Toast.warn('报名已截止，无法取消报名');
+      return false;
+    }
     if (action === 'cancel') {
       const ok = await window.Modal.confirm({
         title: '取消报名',
@@ -813,7 +831,7 @@
     const closed = a.ended;
     const progressPct = a.capacity > 0 ? Math.min(100, Math.round((a.joinedCount / a.capacity) * 100)) : 0;
     const requirement = [];
-    if (a.minPlaytimeMinutes > 0) requirement.push(`活动要求至少游玩 ${Math.round(a.minPlaytimeMinutes / 6) / 10} 小时`);
+    if (a.minPlaytimeMinutes > 0) requirement.push(`累计活跃时长 ≥ ${Math.round(a.minPlaytimeMinutes / 6) / 10} 小时`);
     if (extra.playtimeServerNames && extra.playtimeServerNames.length) {
       requirement.push(`统计服务器：${extra.playtimeServerNames.join('、')}`);
     }
@@ -855,7 +873,7 @@
         metaRow('calendar', '活动时间', fmtRange(a.startTime, a.endTime)),
         metaRow('calendar', '报名截止', a.signupEnd ? fmtDateTime(a.signupEnd) : '未设置'),
         metaRow('pin', '活动地点', a.location || '待定'),
-        metaRow('users', '参与要求', requirement.length ? requirement.join('；') : '无特殊要求'),
+        metaRow('users', '核验条件', requirement.length ? requirement.join('；') : '无特殊要求'),
       ),
       h('div.dc-detail-section',
         h('div.dc-detail-section-title', null, '活动介绍'),
@@ -875,13 +893,17 @@
       window.Dom.clear(actionSlot);
       const busy = state.busyActivity && state.busyActivity.startsWith(current.id + ':');
       if (current.joined) {
-        actionSlot.append(h('button.btn.btn-sm.dc-cancel-btn', {
-          disabled: busy,
-          onclick: async () => {
-            const ok = await handleSignupAction(current, 'cancel');
-            if (ok) modal.close(true);
-          },
-        }, busy ? '提交中…' : '取消报名'));
+        if (current.cancelOpen === false) {
+          actionSlot.append(h('span.dc-detail-endtag', null, '报名已截止，不可取消'));
+        } else {
+          actionSlot.append(h('button.btn.btn-sm.dc-cancel-btn', {
+            disabled: busy,
+            onclick: async () => {
+              const ok = await handleSignupAction(current, 'cancel');
+              if (ok) modal.close(true);
+            },
+          }, busy ? '提交中…' : '取消报名'));
+        }
       } else if (current.ended) {
         actionSlot.append(h('span.dc-detail-endtag', null, '活动已结束'));
       } else if (!current.signupOpen) {

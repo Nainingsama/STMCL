@@ -176,11 +176,21 @@ function normalizeActivity(raw, site, extra = {}) {
       }
     : null;
   const joinedCount = Number(raw.joinedCount ?? (stats && stats.joined)) || 0;
-  const spotsRaw = raw.spotsLeft;
-  const spotsLeft = spotsRaw !== undefined && spotsRaw !== null && Number.isFinite(Number(spotsRaw))
-    ? Number(spotsRaw)
+  const passedCount = Number(raw.passedCount ?? (stats && stats.passed)) || 0;
+  const capacity = Math.max(0, Number(raw.capacity) || 0);
+  const spotsRaw = Number(raw.spotsLeft);
+  const spotsLeft = capacity > 0
+    ? (raw.spotsLeft !== undefined && raw.spotsLeft !== null && Number.isFinite(spotsRaw)
+      ? Math.max(0, spotsRaw)
+      : Math.max(0, capacity - joinedCount))
     : null;
   const end = parseTime(raw.endTime);
+  const ended = activityEnded(raw, Date.now()) || Boolean(end && end < Date.now());
+  const signupEndMs = parseTime(raw.signupEnd);
+  const cancelFlags = [raw.cancelOpen, mineRaw && mineRaw.cancelOpen].filter((v) => typeof v === 'boolean');
+  const cancelOpen = cancelFlags.length
+    ? cancelFlags.every(Boolean)
+    : (!ended && !(signupEndMs && Date.now() > signupEndMs));
   const cover = resolveUrl(raw.cover || raw.coverUrl || raw.image || raw.banner || '', site + '/');
   return {
     id: String(idValue),
@@ -192,12 +202,14 @@ function normalizeActivity(raw, site, extra = {}) {
     endTime: raw.endTime || null,
     signupEnd: raw.signupEnd || null,
     location: sanitizeText(raw.location || '', 160),
-    capacity: Number(raw.capacity) || 0,
+    capacity,
     minPlaytimeMinutes: Number(raw.minPlaytimeMinutes) || 0,
     joinedCount,
+    passedCount,
     spotsLeft,
     signupOpen: raw.signupOpen === true && !activityEnded(raw),
-    ended: activityEnded(raw, Date.now()) || Boolean(end && end < Date.now()),
+    cancelOpen,
+    ended,
     cover: cover || '',
     mine,
     joined: Boolean(mine && mine.status === 'JOINED'),

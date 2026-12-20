@@ -17,6 +17,7 @@ Module._load = function (request, parent, isMain) {
 };
 
 const domains = require('../main/core/domains');
+const domaincontent = require('../main/core/domaincontent');
 
 async function run() {
   console.log('—— 域邀请');
@@ -95,6 +96,57 @@ async function run() {
     assert.throws(() => domains.normalizeBase('swustmcl://add-domain'), /邀请中没有域地址/);
     assert.throws(() => domains.normalizeBase('swustmcl:domain:%E0%A4%A'), /编码不正确/);
     assert.throws(() => domains.normalizeBase(''), /请填写域地址或邀请内容/);
+  });
+
+  await test('活动插件 1.3.23 字段：不限名额、截止后不可取消', () => {
+    const normalize = domaincontent._internal.normalizeActivity;
+    const site = 'https://www.swustmc.com';
+    const closed = normalize({
+      id: 'act_closed',
+      status: 'CLOSED',
+      endTime: '2099-12-21T00:00',
+      signupEnd: '2099-12-21T00:00',
+      capacity: 0,
+      joinedCount: 16,
+      passedCount: 14,
+      spotsLeft: -1,
+      signupOpen: false,
+      cancelOpen: false,
+      mine: { status: 'JOINED', verify: 'PASSED' },
+    }, site);
+    assert.equal(closed.spotsLeft, null);
+    assert.equal(closed.passedCount, 14);
+    assert.equal(closed.signupOpen, false);
+    assert.equal(closed.cancelOpen, false);
+    assert.equal(closed.ended, true);
+
+    const open = normalize({
+      id: 'act_open',
+      status: 'OPEN',
+      endTime: '2099-12-21T00:00',
+      signupEnd: '2099-12-21T00:00',
+      capacity: 20,
+      joinedCount: 3,
+      spotsLeft: 17,
+      signupOpen: true,
+      cancelOpen: true,
+      mine: { status: 'JOINED', cancelOpen: true },
+    }, site);
+    assert.equal(open.spotsLeft, 17);
+    assert.equal(open.cancelOpen, true);
+    assert.equal(open.joined, true);
+
+    const legacy = normalize({
+      id: 'act_legacy',
+      status: 'OPEN',
+      endTime: '2099-12-21T00:00',
+      signupEnd: '2020-01-01T00:00',
+      capacity: 0,
+      joinedCount: 1,
+      signupOpen: true,
+    }, site);
+    assert.equal(legacy.spotsLeft, null);
+    assert.equal(legacy.cancelOpen, false);
   });
 
   summary();
