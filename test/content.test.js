@@ -142,6 +142,7 @@ async function run() {
 
   await test('中文搜索用内置 MC百科译名合并英文结果', async () => {
     content.clearCache();
+    translation.learn('时装盔甲', 'CosmeticArmor');
     const urls = [];
     net.fetchJson = async (url) => {
       urls.push(String(url));

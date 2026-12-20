@@ -448,6 +448,7 @@ function localCnData() {
             en: String(entry.en || title).trim(),
             mcmodId: String(entry.mcmodId || ''),
             offline: true,
+            explicitEn: Boolean(entry.en),
           });
         }
       }
@@ -764,7 +765,11 @@ async function localizeProjects(payload, opts = {}) {
           source: 'mcmod',
           mcmodId: String(resolved.mcmodId || ''),
         };
-        if (value.zh) translation.learn(value.zh, resolved.en || title);
+        if (value.zh) {
+          const learnEn = title && compactTitleForMatch(resolved.en || '') === compactTitleForMatch(title)
+            ? title : (resolved.en || title);
+          translation.learn(value.zh, learnEn);
+        }
         cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
         result[title] = value;
       } else if (resolved && resolved.miss) {
@@ -1017,12 +1022,20 @@ async function runSearch(q, cacheKey, stale) {
     } else {
       const span = Math.min(50, offset + limit);
       const localCandidates = [];
+      const enCompact = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const addLocalCandidate = (cand) => {
+        if (!cand || !cand.en) return;
+        const key = enCompact(cand.en);
+        if (!key) return;
+        const index = localCandidates.findIndex((x) => enCompact(x.en) === key);
+        if (index === -1) localCandidates.push(cand);
+        else if (cand.explicitEn && !localCandidates[index].explicitEn) localCandidates[index] = cand;
+      };
       const localEn = translation.lookup(rawQuery);
-      if (localEn) localCandidates.push({ zh: rawQuery, en: localEn, sourceName: '离线译名库' });
+      if (localEn) addLocalCandidate({ zh: rawQuery, en: localEn, sourceName: '离线译名库' });
       const localZh = lookupLocalZhAlias(rawQuery);
-      if (localZh && localZh.en
-        && !localCandidates.some((x) => String(x.en).toLowerCase() === String(localZh.en).toLowerCase())) {
-        localCandidates.push({ zh: localZh.zh || rawQuery, en: localZh.en, sourceName: 'MC百科' });
+      if (localZh && localZh.en) {
+        addLocalCandidate({ zh: localZh.zh || rawQuery, en: localZh.en, sourceName: 'MC百科', explicitEn: localZh.explicitEn });
       }
       const aliasPromise = localCandidates.length
         ? Promise.resolve([])
