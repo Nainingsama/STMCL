@@ -213,6 +213,29 @@ async function run() {
     assert.ok(pre.ok, '导入后依赖体检应通过：' + pre.missing.map((x) => x.name).join(','));
   });
 
+  await test('发布扫描包含 Prism 本地依赖库，安装后恢复到共享 libraries', async () => {
+    const domainpacks = require('../main/core/domainpacks');
+    const inst = path.join(mcDir, 'versions', 'Test GTNH');
+    const scan = await domainpacks.scanInstance(mcDir, 'Test GTNH');
+    const rel = 'libraries/com/example/local/1.0/local-1.0-patches.jar';
+    const found = scan.files.find((item) => item.path === rel);
+    assert.ok(found, '实例扫描应包含共享 libraries 中的本地依赖库');
+    assert.ok(found.size > 0 && /^[0-9a-f]{64}$/.test(found.hash), '本地库应有大小和 SHA-256');
+    const libPath = path.join(mcDir, 'libraries', 'com', 'example', 'local', '1.0', 'local-1.0-patches.jar');
+    const sourceBytes = fs.readFileSync(libPath);
+    // 模拟其他玩家安装：包内 libraries/ 被解到实例目录，共享 libraries 还没有该文件
+    const packedPath = path.join(inst, 'libraries', 'com', 'example', 'local', '1.0', 'local-1.0-patches.jar');
+    fs.mkdirSync(path.dirname(packedPath), { recursive: true });
+    fs.writeFileSync(packedPath, sourceBytes);
+    fs.unlinkSync(libPath);
+    const meta = JSON.parse(fs.readFileSync(path.join(inst, 'Test GTNH.json'), 'utf8'));
+    const copied = await domainpacks.materializeLocalLibraries(mcDir, inst, meta);
+    assert.equal(copied, 1);
+    assert.deepEqual(fs.readFileSync(libPath), sourceBytes, '应恢复到共享 libraries 且内容一致');
+    const repair = require('../main/core/repair');
+    assert.ok(repair.check(mcDir, 'Test GTNH').ok, '恢复后依赖体检应通过');
+  });
+
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   summary();
 }

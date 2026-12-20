@@ -141,7 +141,7 @@ function loaderVersionOf(meta) {
     || '';
 }
 
-async function collectFiles(instanceDir, instanceId) {
+async function collectFiles(instanceDir, instanceId, extraFiles = []) {
   const files = [];
   let total = 0;
 
@@ -180,6 +180,20 @@ async function collectFiles(instanceDir, instanceId) {
   }
 
   await walk(instanceDir, '');
+  // Prism 的 MMC-hint: local / 无下载地址的依赖库保存在共享 libraries 目录，
+  // 不在实例目录内；发布时必须一并收入整合包，否则其他玩家无法补全该文件。
+  const seenPaths = new Set(files.map((item) => item.path));
+  for (const extra of Array.isArray(extraFiles) ? extraFiles : []) {
+    if (!extra || !extra.path || !extra.file || seenPaths.has(extra.path)) continue;
+    let stat;
+    try { stat = await fsp.stat(extra.file); } catch { continue; }
+    if (!stat.isFile() || stat.size > MAX_FILE) continue;
+    total += stat.size;
+    if (total > MAX_TOTAL) throw new Error('实例体积超过 20 GB 上限');
+    seenPaths.add(extra.path);
+    files.push({ path: extra.path, file: extra.file, size: stat.size });
+    if (files.length > MAX_FILES) throw new Error('文件数量超过 50000 上限');
+  }
   const out = new Array(files.length);
   let cursor = 0;
   const workers = new Array(Math.min(8, files.length || 1)).fill(0).map(async () => {
@@ -195,6 +209,67 @@ async function collectFiles(instanceDir, instanceId) {
   return { files: out, totalSize: total };
 }
 
+function collectLocalLibraryFiles(mcDir, meta) {
+  const libRoot = path.join(versions.resourceDirOf(mcDir), 'libraries');
+  const out = [];
+  const seen = new Set();
+  for (const lib of (meta && Array.isArray(meta.libraries) ? meta.libraries : [])) {
+    const art = lib && lib.downloads && lib.downloads.artifact;
+    if (!art || !art.path) continue;
+    const local = String(lib['MMC-hint'] || '').toLowerCase() === 'local' || !art.url;
+    if (!local) continue;
+    const rel = String(art.path).replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel || rel.split('/').some((part) => !part || part === '..' || part === '.')) continue;
+    const packPath = `libraries/${rel}`;
+    if (seen.has(packPath)) continue;
+    let full;
+    try { full = safe.safeJoin(libRoot, rel); } catch { continue; }
+    let stat;
+    try { stat = fs.statSync(full); } catch { continue; }
+    if (!stat.isFile()) continue;
+    seen.add(packPath);
+    out.push({ path: packPath, file: full, size: stat.size });
+  }
+  return out;
+}
+
+/** 将整合包内携带的本地依赖库从实例目录复制到共享 libraries，供体检与启动使用。 */
+async function materializeLocalLibraries(mcDir, instanceDir, versionJson) {
+  const libRoot = path.join(versions.resourceDirOf(mcDir), 'libraries');
+  let copied = 0;
+  for (const lib of (versionJson && Array.isArray(versionJson.libraries) ? versionJson.libraries : [])) {
+    const art = lib && lib.downloads && lib.downloads.artifact;
+    if (!art || !art.path) continue;
+    const local = String(lib['MMC-hint'] || '').toLowerCase() === 'local' || !art.url;
+    if (!local) continue;
+    const rel = String(art.path).replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel || rel.split('/').some((part) => !part || part === '..' || part === '.')) continue;
+    let src;
+    let dest;
+    try {
+      src = safe.safeJoin(instanceDir, 'libraries', rel);
+      dest = safe.safeJoin(libRoot, rel);
+    } catch {
+      continue;
+    }
+    let srcStat;
+    try { srcStat = await fsp.stat(src); } catch { continue; }
+    if (!srcStat.isFile()) continue;
+    let need = true;
+    try {
+      const destStat = await fsp.stat(dest);
+      need = destStat.size !== srcStat.size;
+    } catch {
+      need = true;
+    }
+    if (!need) continue;
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    await fsp.copyFile(src, dest);
+    copied += 1;
+  }
+  return copied;
+}
+
 async function scanInstance(dir, instanceId) {
   const mcDir = String(dir || '');
   const id = safe.assertVersionId(String(instanceId || ''), '实例名');
@@ -207,7 +282,7 @@ async function scanInstance(dir, instanceId) {
   const merged = JSON.parse(JSON.stringify(meta));
   merged.id = id;
   delete merged.inheritsFrom;
-  const { files, totalSize } = await collectFiles(instanceDir, id);
+  const { files, totalSize } = await collectFiles(instanceDir, id, collectLocalLibraryFiles(mcDir, meta));
   let originalId = id;
   try {
     const rawJson = versions.readJson(path.join(instanceDir, `${id}.json`));
@@ -716,6 +791,8 @@ async function installPack({ domainId, packId, serverId, mcDir, instanceId, onPr
   await fsp.mkdir(instanceDir, { recursive: true });
   if (onProgress) onProgress({ stage: 'files', message: '正在同步整合包文件…', done: 0, total: (pack.files || []).length });
   await syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress);
+  const localLibs = await materializeLocalLibraries(targetMcDir, instanceDir, versionJson);
+  if (localLibs) log.info(`已恢复 ${localLibs} 个整合包自带依赖库到 libraries`);
   await applyExtendedAeCompat(instanceDir, pack.files);
   const installedVersion = Number(pack.version && pack.version.version) || Number(pack.latestVersion) || 0;
   const packs = markerPacks(oldMarker).filter(
@@ -773,6 +850,7 @@ async function applyPackCompat(instanceDir) {
 
 module.exports = {
   scanInstance,
+  materializeLocalLibraries,
   publish,
   installPack,
   installVanilla,
