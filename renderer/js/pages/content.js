@@ -151,10 +151,20 @@
     return `https://modrinth.com/${paths[state.type] || 'mod'}/${encodeURIComponent(key)}`;
   }
 
+  function stripTitleAlias(title) {
+    let s = String(title || '').trim();
+    for (let i = 0; i < 2; i += 1) {
+      const next = s.replace(/\s*[（(\[][^()\[\]（）]{1,32}[)）\]]\s*$/, '').trim();
+      if (!next || next === s) break;
+      s = next;
+    }
+    return s || String(title || '').trim();
+  }
+
   function mcmodPageUrl(hit) {
     const loc = locOf(hit && hit.title);
     if (loc && loc.mcmodId) return `https://www.mcmod.cn/class/${loc.mcmodId}.html`;
-    const q = zhTitleOf(hit) || (hit && hit.title) || '';
+    const q = zhTitleOf(hit) || stripTitleAlias(hit && hit.title) || '';
     return q ? `https://search.mcmod.cn/s?key=${encodeURIComponent(q)}` : 'https://www.mcmod.cn/';
   }
 

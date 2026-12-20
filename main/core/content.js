@@ -366,12 +366,45 @@ function parseMcmodResults(html) {
   return out;
 }
 
-/** 按英文原标题在 MC百科结果中找精确对应项，避免搜索关键词被误配到其他模组。 */
+/** 去掉资源标题末尾的别名括号，如「Just Enough Items (JEI)」→「Just Enough Items」。 */
+function stripTrailingAlias(text) {
+  let s = String(text || '').trim();
+  for (let i = 0; i < 2; i += 1) {
+    const next = s.replace(/\s*[（(\[][^()\[\]（）]{1,32}[)）\]]\s*$/, '').trim();
+    if (!next || next === s) break;
+    s = next;
+  }
+  return s || String(text || '').trim();
+}
+
+function normalizeTitleForMatch(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[（(][^()（）]{0,40}[)）]/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function compactTitleForMatch(text) {
+  return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** 按英文原标题在 MC百科结果中找对应项（兼容标题里的缩写括号、空格与分隔符差异）。 */
 function matchMcmodByEnglish(results, title) {
-  const target = String(title || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!target) return null;
+  const base = stripTrailingAlias(title);
+  const targets = new Set([
+    normalizeTitleForMatch(title),
+    normalizeTitleForMatch(base),
+  ].filter(Boolean));
+  const compacts = new Set([
+    compactTitleForMatch(title),
+    compactTitleForMatch(base),
+  ].filter(Boolean));
+  if (!targets.size || !compacts.size) return null;
   for (const item of results) {
-    if (String(item.en || '').trim().toLowerCase().replace(/\s+/g, ' ') === target) return item;
+    const en = String(item.en || '');
+    if (targets.has(normalizeTitleForMatch(en)) || compacts.has(compactTitleForMatch(en))) return item;
   }
   return null;
 }
@@ -432,27 +465,17 @@ async function localizeProjects(payload) {
     while (queue.length) {
       const title = queue.shift();
       const key = title.toLowerCase();
-      const fallbackLocal = () => {
-        const localZh = translation.reverseLookup(title);
-        if (localZh && localZh.toLowerCase() !== key) {
-          return { zh: localZh, desc: '', source: 'offline' };
-        }
-        return null;
-      };
-      const cacheKey = 'v3:' + key;
+      const cacheKey = 'v4:' + key;
       const cached = cacheGet(localizeCache, cacheKey, 7 * 24 * 60 * 60 * 1000);
       if (cached !== null) {
         if (cached && cached.zh) result[title] = cached;
-        else {
-          const fb = fallbackLocal();
-          if (fb) result[title] = fb;
-        }
         continue;
       }
+      const queryTitle = stripTrailingAlias(title) || title;
       let value = null;
       let networkOk = false;
       try {
-        const html = await mcmodFetchHtml(MCMOD_SEARCH_BASE + encodeURIComponent(title));
+        const html = await mcmodFetchHtml(MCMOD_SEARCH_BASE + encodeURIComponent(queryTitle));
         if (html && !/搜索太频繁|请稍后再试/.test(html)) {
           networkOk = true;
           const hit = matchMcmodByEnglish(parseMcmodResults(html), title);
@@ -465,15 +488,10 @@ async function localizeProjects(payload) {
       if (value) {
         cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
         result[title] = value;
-      } else {
+      } else if (networkOk) {
         // 成功访问 MC百科但无中文译名（或名称本身是英文）时以 MC百科为准，
-        // 只有网络失败时才回退离线译名库，避免内置译名与 MC百科不一致。
-        if (networkOk) {
-          cacheSet(localizeCache, cacheKey, { zh: '', desc: '' }, 600, 'content-localize.json');
-        } else {
-          const fb = fallbackLocal();
-          if (fb) result[title] = fb;
-        }
+        // 不回退到内置译名，避免出现与 MC百科不一致的中文名。
+        cacheSet(localizeCache, cacheKey, { zh: '', desc: '', mcmodId: '' }, 600, 'content-localize.json');
       }
     }
   };

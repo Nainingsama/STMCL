@@ -162,19 +162,20 @@ async function run() {
         return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/3697.html">Iris光影 (<em>Iris Shaders</em>)</a></div><div class="body">光影模组简介</div></div>';
       }
       if (decoded.includes('key=Just Enough Items')) {
-        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/459.html">[JEI] JEI物品管理器 (<em>Just Enough Items</em>)</a></div><div class="body">物品管理器简介</div></div>';
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/459.html">[JEI] JEI物品管理器 (<em>Just</em><em>Enough</em><em>Items</em>)</a></div><div class="body">物品管理器简介</div></div>';
       }
       if (decoded.includes('key=Create')) {
         return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/2021.html"><em>Create</em></a></div><div class="body">纯英文标题</div></div>';
       }
       return '';
     };
-    const loc = await content.localizeProjects({ titles: ['Iris Shaders', 'Just Enough Items', 'Create'] });
+    const loc = await content.localizeProjects({ titles: ['Iris Shaders', 'Just Enough Items (JEI)', 'Create'] });
     assert.equal(loc['Iris Shaders'].zh, 'Iris光影', '不能优先使用内置离线译名');
     assert.equal(loc['Iris Shaders'].mcmodId, '3697', '应保留 MC百科条目 ID');
-    assert.equal(loc['Just Enough Items'].zh, 'JEI物品管理器', '应去掉 MC百科标题前缀');
+    assert.equal(loc['Just Enough Items (JEI)'].zh, 'JEI物品管理器', '应去掉 MC百科标题前缀并兼容缩写括号');
+    assert.equal(loc['Just Enough Items (JEI)'].mcmodId, '459');
+    assert.ok(queries.some((q) => q.includes('key=Just Enough Items') && !q.includes('(JEI)')), '查询 MC百科时应去掉标题末尾缩写');
     assert.ok(!loc.Create || !loc.Create.zh, 'MC百科仅有英文名时不回退内置译名');
-    assert.ok(queries.some((q) => q.includes('key=Iris Shaders')));
   });
 
   await test('项目详情信息与 CurseForge 版本前置', async () => {
