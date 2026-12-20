@@ -117,6 +117,41 @@
     return (hit && hit.description) || '';
   }
 
+  function isFabricApiDependency(dep) {
+    if (!dep) return false;
+    const id = String(dep.projectId || dep.id || '');
+    if (id === 'P7dR8mSH' || id === '306612') return true;
+    const title = String(dep.title || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    const slug = String(dep.slug || '').trim().toLowerCase();
+    return slug === 'fabric-api' || title === 'fabric api';
+  }
+
+  function openExternal(url) {
+    if (!url || !window.smcl || typeof window.smcl.openUrl !== 'function') return;
+    try {
+      const pending = window.smcl.openUrl(url);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch {}
+  }
+
+  function sourcePageUrl(hit, source) {
+    const key = String((hit && (hit.slug || hit.id)) || '').trim();
+    if (!key) return '';
+    if (source === 'curseforge') {
+      const paths = { mod: 'mc-mods', modpack: 'modpacks', resourcepack: 'texture-packs', shader: 'shaders', datapack: 'mc-mods' };
+      return `https://www.curseforge.com/minecraft/${paths[state.type] || 'mc-mods'}/${encodeURIComponent(key)}`;
+    }
+    const paths = { mod: 'mod', modpack: 'modpack', resourcepack: 'resourcepack', shader: 'shader', datapack: 'datapack' };
+    return `https://modrinth.com/${paths[state.type] || 'mod'}/${encodeURIComponent(key)}`;
+  }
+
+  function mcmodPageUrl(hit) {
+    const loc = locOf(hit && hit.title);
+    if (loc && loc.mcmodId) return `https://www.mcmod.cn/class/${loc.mcmodId}.html`;
+    const q = zhTitleOf(hit) || (hit && hit.title) || '';
+    return q ? `https://search.mcmod.cn/s?key=${encodeURIComponent(q)}` : 'https://www.mcmod.cn/';
+  }
+
   function fillTitleEl(el, hit) {
     if (!el || !hit) return;
     window.Dom.clear(el);
@@ -196,7 +231,9 @@
       for (const title of titles) {
         locPending.delete(title);
         const item = map && map[title];
-        locCache.set(title, item && item.zh ? { zh: item.zh, desc: item.desc || '' } : { zh: '', desc: '' });
+        locCache.set(title, item && item.zh
+          ? { zh: item.zh, desc: item.desc || '', mcmodId: item.mcmodId || '' }
+          : { zh: '', desc: '', mcmodId: '' });
       }
       refreshLocalizedNodes();
       if (state.view === 'list') {
@@ -696,7 +733,7 @@
       versions: [],
       knownGv: new Set(),
       series: 'all',
-      openKey: null,
+      openKey: '',
       groupShown: new Map(),
       groupLoading: new Set(),
       groupFullLoaded: new Set(),
@@ -754,6 +791,16 @@
           h('span', null, `♥ ${fmtNum(hit.follows)} 关注`),
           updatedMs ? h('span', null, `更新于 ${fmtDate(updatedMs)}`) : null,
           catBadges,
+        ),
+        h('div.pcl-detail-actions', null,
+          h('button.btn.btn-sm.pressable', {
+            type: 'button',
+            onclick: () => openExternal(sourcePageUrl(hit, d.source)),
+          }, `转到 ${sourceLabel}`),
+          h('button.btn.btn-sm.pressable', {
+            type: 'button',
+            onclick: () => openExternal(mcmodPageUrl(hit)),
+          }, '转到 MC百科'),
         ),
       ),
     );
@@ -897,6 +944,7 @@
       g.items.push(v);
       for (const dep of v.dependencies || []) {
         if (String(dep.type || '').toLowerCase() !== 'required' || !dep.projectId) continue;
+        if (isFabricApiDependency(dep)) continue;
         const id = String(dep.projectId);
         if (!g.depMap.has(id)) {
           g.depMap.set(id, { projectId: id, title: dep.title || '', source });
@@ -917,6 +965,10 @@
   function prereqCard(dep, source) {
     const card = h('button.pcl-prereq-card', { type: 'button', title: '查看前置资源详情' });
     const fill = (data) => {
+      if (data && isFabricApiDependency({ projectId: dep.projectId, title: data.title, slug: data.slug })) {
+        card.remove();
+        return;
+      }
       const hit = data || {
         id: String(dep.projectId),
         title: dep.title || String(dep.projectId),
@@ -1092,7 +1144,7 @@
         onclick: () => {
           if (d.series === tab.key) return;
           d.series = tab.key;
-          d.openKey = null;
+          d.openKey = '';
           drawDetailBody();
         },
       }, tab.label));
@@ -1121,9 +1173,9 @@
     const allGroups = buildVersionGroups(d.versions, d.source);
     const groups = allGroups.filter((g) => d.series === 'all' || mcSeries(g.gv) === d.series);
     if (groups.length) {
-      if (d.openKey === null || (d.openKey && !groups.some((g) => g.key === d.openKey))) {
-        d.openKey = groups[0].key;
-      }
+      if (d.openKey && !groups.some((g) => g.key === d.openKey)) d.openKey = '';
+    } else if (d.openKey) {
+      d.openKey = '';
     }
     if (d.error) {
       detailBodyHost.append(h('div.pcl-detail-warn', null, `加载更多失败：${d.error}`));
@@ -1158,7 +1210,8 @@
     const type = String(v.versionType || 'release').toLowerCase();
     const beta = type === 'beta' || type === 'alpha';
     const loaders = (v.loaders || []).map((x) => LOADER_LABEL[String(x).toLowerCase()] || String(x));
-    const deps = (v.dependencies || []).filter((dep) => String(dep.type || '').toLowerCase() === 'required');
+    const deps = (v.dependencies || []).filter((dep) =>
+      String(dep.type || '').toLowerCase() === 'required' && !isFabricApiDependency(dep));
     const dateMs = Date.parse(v.date || '');
     const metaParts = [
       loaders.length ? loaders.join(' / ') : '原版',

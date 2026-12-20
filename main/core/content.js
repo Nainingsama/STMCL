@@ -439,7 +439,7 @@ async function localizeProjects(payload) {
         }
         return null;
       };
-      const cacheKey = 'v2:' + key;
+      const cacheKey = 'v3:' + key;
       const cached = cacheGet(localizeCache, cacheKey, 7 * 24 * 60 * 60 * 1000);
       if (cached !== null) {
         if (cached && cached.zh) result[title] = cached;
@@ -457,7 +457,7 @@ async function localizeProjects(payload) {
           networkOk = true;
           const hit = matchMcmodByEnglish(parseMcmodResults(html), title);
           if (hit && hit.zh && hit.zh.toLowerCase() !== key) {
-            value = { zh: hit.zh, desc: hit.desc || '', source: 'mcmod' };
+            value = { zh: hit.zh, desc: hit.desc || '', source: 'mcmod', mcmodId: hit.mcmodId || '' };
             translation.learn(hit.zh, hit.en || title);
           }
         }
@@ -846,13 +846,16 @@ async function versions(source, projectId, q = {}) {
         hashSha1: (f.hashes && f.hashes.sha1) || '',
         primary: Boolean(f.primary),
       })),
-      dependencies: await Promise.all((v.dependencies || []).map(async (d) => ({
-        projectId: d.project_id,
-        title: d.dependency_type === 'required' && d.project_id
-          ? (detailed.has(v.id) ? await depTitle(d.project_id) : d.project_id)
-          : '',
-        type: d.dependency_type, // required / optional / embedded
-      }))),
+      dependencies: (await Promise.all((v.dependencies || []).map(async (d) => {
+        if (String(d.project_id || '') === 'P7dR8mSH') return null;
+        return {
+          projectId: d.project_id,
+          title: d.dependency_type === 'required' && d.project_id
+            ? (detailed.has(v.id) ? await depTitle(d.project_id) : d.project_id)
+            : '',
+          type: d.dependency_type, // required / optional / embedded
+        };
+      }))).filter(Boolean),
     })));
     cacheSet(versionsCache, cacheKey, result, 30, 'content-versions.json');
     return result;
@@ -906,7 +909,7 @@ async function versions(source, projectId, q = {}) {
           primary: true,
         }],
         dependencies: (f.dependencies || [])
-          .filter((dep) => dep && Number(dep.relationType) === 3 && dep.modId)
+          .filter((dep) => dep && Number(dep.relationType) === 3 && dep.modId && String(dep.modId) !== '306612')
           .map((dep) => ({ projectId: String(dep.modId), title: '', type: 'required' })),
       });
     }
@@ -980,7 +983,8 @@ async function projectMeta(source, projectId) {
 function isFabricApiProject(title, slug, projectId) {
   const s = String(slug || '').trim().toLowerCase();
   const t = String(title || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
-  return String(projectId || '') === 'P7dR8mSH' || s === 'fabric-api' || t === 'fabric api';
+  const id = String(projectId || '');
+  return id === 'P7dR8mSH' || id === '306612' || s === 'fabric-api' || t === 'fabric api';
 }
 
 function parseCfFileHashes(file) {
@@ -1099,6 +1103,7 @@ async function planInstall(payload) {
       if (d.dependency_type !== 'required' || !d.project_id) continue;
       const depMeta = await net.fetchJson(`${MODRINTH}/project/${d.project_id}`, { timeout: 15000 }).catch(() => null);
       if (!depMeta) continue;
+      if (isFabricApiProject(depMeta.title, depMeta.slug, d.project_id)) continue;
       // 注意：facets 必须 URL 编码，裸 ["26.3"] 会被 Modrinth 拒绝返回空（前置就一直下不上）
       const gvFacet = encodeURIComponent(JSON.stringify([gameVersion]));
       const ldFacet = encodeURIComponent(JSON.stringify([(ver.loaders || ['fabric'])[0]]));
@@ -1115,7 +1120,6 @@ async function planInstall(payload) {
         continue;
       }
       if (installed.has(String(depFile.filename).toLowerCase())) continue;
-      const auto = isFabricApiProject(depMeta.title, depMeta.slug, d.project_id);
       pushDependency({
         url: depFile.url,
         filename: depFile.filename,
@@ -1128,7 +1132,7 @@ async function planInstall(payload) {
         versionId: String(dv.id || ''),
         versionNumber: String(dv.version_number || dv.name || ''),
         source: 'modrinth',
-      }, auto);
+      }, false);
     }
   } else {
     const f = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(versionId)}`);
@@ -1151,6 +1155,7 @@ async function planInstall(payload) {
         const depMod = (depModRes && depModRes.data) || depModRes || {};
         const depTitle = depMod.name || depId;
         const slug = depMod.slug || '';
+        if (isFabricApiProject(depTitle, slug, depId)) continue;
         const params = { index: '0', pageSize: '50' };
         if (depGv) params.gameVersion = String(depGv);
         if (cfLoader && String(type) === 'mod') params.modLoaderType = cfLoader;
@@ -1164,7 +1169,6 @@ async function planInstall(payload) {
           continue;
         }
         if (installed.has(String(depFile.fileName).toLowerCase())) continue;
-        const auto = isFabricApiProject(depTitle, slug, depId);
         pushDependency({
           url: depFile.downloadUrl || cfFileCdnUrl(depFile.id, depFile.fileName),
           filename: depFile.fileName,
@@ -1177,7 +1181,7 @@ async function planInstall(payload) {
           versionId: String(depFile.id || ''),
           versionNumber: String(depFile.displayName || depFile.fileName || ''),
           source: 'curseforge',
-        }, auto);
+        }, false);
       } catch (e) {
         log.warn(`解析 CurseForge 前置 ${depId} 失败：${e.message}`);
         missingDeps.push({ projectId: depId, title: depId, reason: String(e.message || e) });

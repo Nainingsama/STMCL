@@ -171,6 +171,7 @@ async function run() {
     };
     const loc = await content.localizeProjects({ titles: ['Iris Shaders', 'Just Enough Items', 'Create'] });
     assert.equal(loc['Iris Shaders'].zh, 'Iris光影', '不能优先使用内置离线译名');
+    assert.equal(loc['Iris Shaders'].mcmodId, '3697', '应保留 MC百科条目 ID');
     assert.equal(loc['Just Enough Items'].zh, 'JEI物品管理器', '应去掉 MC百科标题前缀');
     assert.ok(!loc.Create || !loc.Create.zh, 'MC百科仅有英文名时不回退内置译名');
     assert.ok(queries.some((q) => q.includes('key=Iris Shaders')));
@@ -185,7 +186,11 @@ async function run() {
           data: [{
             id: 1, fileName: 'demo.jar', displayName: 'Demo 1', fileDate: '2026-01-01T00:00:00Z',
             gameVersions: ['26.4.1', 'NeoForge'], fileLength: 10, downloadUrl: 'https://x/demo.jar',
-            releaseType: 1, dependencies: [{ modId: 777, relationType: 3 }, { modId: 888, relationType: 2 }],
+            releaseType: 1, dependencies: [
+              { modId: 777, relationType: 3 },
+              { modId: 888, relationType: 2 },
+              { modId: 306612, relationType: 3 },
+            ],
           }],
         };
       }
@@ -242,20 +247,20 @@ async function run() {
     assert.equal(plan.main.filename, 'main.jar');
     assert.equal(plan.dependencies.length, 1);
     assert.equal(plan.dependencies[0].title, 'Redstone Lib');
-    assert.equal(plan.autoDependencies.length, 1);
-    assert.equal(plan.autoDependencies[0].title, 'Fabric API');
-    assert.equal(plan.items.length, 3);
+    assert.equal(plan.autoDependencies.length, 0, 'Fabric API 应完全忽略');
+    assert.equal(plan.items.length, 2);
+    assert.ok(!plan.items.some((x) => /fabric-api/i.test(x.filename)), '不应下载 Fabric API');
 
     const downloads = [];
     net.download = async (url, dest) => { downloads.push(path.basename(dest)); };
     const r1 = await content.install({ ...base, selectedDependencies: [] });
-    assert.deepEqual(downloads, ['main.jar', 'fabric-api.jar'], '未选择时不下载普通前置，但自动带 Fabric API');
-    assert.equal(r1.files.filter((f) => f.dep).length, 1);
+    assert.deepEqual(downloads, ['main.jar'], '未选择时不下载普通前置');
+    assert.equal(r1.files.filter((f) => f.dep).length, 0);
 
     downloads.length = 0;
     const r2 = await content.install({ ...base, selectedDependencies: [plan.dependencies[0].key] });
-    assert.deepEqual(downloads, ['main.jar', 'fabric-api.jar', 'redstone.jar']);
-    assert.equal(r2.files.filter((f) => f.dep).length, 2);
+    assert.deepEqual(downloads, ['main.jar', 'redstone.jar']);
+    assert.equal(r2.files.filter((f) => f.dep).length, 1);
   });
 
   await test('CurseForge 前置计划解析普通前置与 Fabric API', async () => {
@@ -286,7 +291,7 @@ async function run() {
     });
     assert.equal(plan.main.filename, 'cf-main.jar');
     assert.deepEqual(plan.dependencies.map((d) => d.title), ['CF Lib']);
-    assert.deepEqual(plan.autoDependencies.map((d) => d.title), ['Fabric API']);
+    assert.deepEqual(plan.autoDependencies, [], 'Fabric API 不应进入安装/展示列表');
   });
 
   net.fetchJson = origFetchJson;
