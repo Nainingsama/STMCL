@@ -1,27 +1,27 @@
 {
-  "version": "1.0.2-beta.2",
-  "notes": "1.0.2-beta.2 测试版：适配皮肤站活动插件新版，报名截止或活动结束后显示「报名已截止 / 报名已截止，不可取消」并阻止取消报名；修复不限名额活动（剩余名额 -1）被误显示为「名额已满」；活动参与要求文案统一为「核验条件：累计活跃 ≥ … 小时」。",
+  "version": "1.0.2-beta.3",
+  "notes": "1.0.2-beta.3 测试版：资源详情仅 Mod 显示「转到 MC百科」，修复 I18nUpdateMod 等模组无法直达 MC百科条目；补充「时装盔甲 / Cosmetic Armor」等中文译名，中文搜索即使原词已有结果也合并正确英文模组；优化资源搜索与翻页速度，后台自动预取并翻译下一页，翻页直接命中缓存。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.2-beta.2.zip",
-      "size": 125214935,
-      "sha256": "8d263a6a3b271dec7cc80ab29aa5df4dd1d86f936cde4cb71b61a5572225f525",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.2/app-1.0.2-beta.2.zip"
+      "name": "app-1.0.2-beta.3.zip",
+      "size": 125218159,
+      "sha256": "979c05ae2c940acaee5b6f717e3dbc6a58a8003c00d161ab61ac8438879c4b98",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.3/app-1.0.2-beta.3.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.2-beta.2-win-x64.zip",
-      "size": 125217479,
-      "sha256": "db18813142b8e0e23619925b7fd1e915e3e1bbe40074e516139e941cc4d8e31e",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.2/STMCL-1.0.2-beta.2-win-x64.zip"
+      "name": "STMCL-1.0.2-beta.3-win-x64.zip",
+      "size": 125220703,
+      "sha256": "f2b08a8739da95a7b40414417c016b49657780473ad7aa469f5940580d82882c",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.3/STMCL-1.0.2-beta.3-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.2-beta.2-Setup-x64.exe",
-      "size": 94691620,
-      "sha256": "189b40dc92a810962271a7d9fbec63a5847d84e3352e2610d7855244d6eb8341",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.2/STMCL-1.0.2-beta.2-Setup-x64.exe"
+      "name": "STMCL-1.0.2-beta.3-Setup-x64.exe",
+      "size": 94694485,
+      "sha256": "c417f4387725bc866ad61c492eeaa648484893cfbba8420760eb1941d842ea40",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.3/STMCL-1.0.2-beta.3-Setup-x64.exe"
     }
   ]
 }
