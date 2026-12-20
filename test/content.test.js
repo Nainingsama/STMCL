@@ -223,6 +223,42 @@ async function run() {
     assert.equal(queries.length, 2, '先查原词，再查驼峰首词变体');
   });
 
+  await test('搜索后自动预取并翻译下一页', async () => {
+    content.clearCache();
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      const decoded = decodeURIComponent(text).replace(/\+/g, ' ');
+      if (text.includes('mcmod-api.zkitefly.eu.org')) {
+        if (decoded.includes('key=Prefetch Mod')) {
+          return [{ data: { mcmod_id: '8888', chinese_name: '预取模组', sub_name: 'Prefetch Mod' } }];
+        }
+        return [];
+      }
+      if (text.includes('search.mcmod.cn')) return '';
+      if (decoded.includes('offset=0')) {
+        return { total_hits: 40, hits: [modrinthHit('p1', 'Prefetch Mod')] };
+      }
+      if (decoded.includes('offset=24')) {
+        return { total_hits: 40, hits: [modrinthHit('p2', 'Prefetch Mod')] };
+      }
+      throw new Error('unexpected url ' + decoded);
+    };
+    const first = await content.search({
+      source: 'modrinth', type: 'mod', query: '', gameVersion: '', loader: '', limit: 24, offset: 0,
+    }, { autoPrefetch: true });
+    assert.equal(first.hits[0].title, 'Prefetch Mod');
+    let cached = null;
+    for (let i = 0; i < 80 && !cached; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      cached = content.searchCached({
+        source: 'modrinth', type: 'mod', query: '', gameVersion: '', loader: '', limit: 24, offset: 24,
+      });
+    }
+    assert.ok(cached, '下一页应被后台预取进缓存');
+    assert.equal(cached.hits[0].titleZh, '预取模组');
+    assert.equal(cached.hits[0].mcmodId, '8888');
+  });
+
   await test('MC百科查询移除 filter=mod 并解析中英标题与简介', async () => {
     const queries = [];
     net.fetchJson = async (url) => {

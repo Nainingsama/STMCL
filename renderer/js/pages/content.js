@@ -37,6 +37,7 @@
   const locPending = new Set();
   const projectInfoCache = new Map();
   const projectInfoPending = new Map();
+  const prefetchedPages = new Set();
 
   let rootEl = null;
   let searchInput = null;
@@ -257,8 +258,9 @@
     }
   }
 
-  function requestLocalization(hits) {
+  function requestLocalization(hits, opts = {}) {
     if (!window.smcl || typeof window.smcl.contentLocalize !== 'function') return;
+    const fast = Boolean(opts && opts.fast);
     const titles = [];
     for (const hit of hits || []) {
       const title = hit && hit.title;
@@ -268,7 +270,7 @@
       if (titles.length >= 24) break;
     }
     if (!titles.length) return;
-    Promise.resolve(window.smcl.contentLocalize({ titles })).then((map) => {
+    Promise.resolve(window.smcl.contentLocalize(fast ? { titles, fast: true } : { titles })).then((map) => {
       for (const title of titles) {
         locPending.delete(title);
         const item = map && map[title];
@@ -548,6 +550,26 @@
     hintEl.textContent = text;
   }
 
+  function prefetchNextPage(payload, total) {
+    if (!window.smcl || typeof window.smcl.contentSearch !== 'function') return;
+    const offset = Math.max(0, Number(payload && payload.offset) || 0);
+    const nextOffset = offset + PAGE_SIZE;
+    if (!Number(total) || total <= nextOffset) return;
+    const key = [
+      payload.source, payload.type, String(payload.query || ''),
+      payload.gameVersion || '', payload.loader || '', nextOffset,
+    ].join('\u0000');
+    if (prefetchedPages.has(key)) return;
+    if (prefetchedPages.size > 200) prefetchedPages.clear();
+    prefetchedPages.add(key);
+    const nextPayload = { ...payload, offset: nextOffset, __noAutoPrefetch: true };
+    setTimeout(() => {
+      Promise.resolve(window.smcl.contentSearch(nextPayload)).catch(() => {
+        prefetchedPages.delete(key);
+      });
+    }, 0);
+  }
+
   async function doSearch(pageNum = 1) {
     if (!rootEl || state.view !== 'list') return;
     state.page = Math.max(1, pageNum);
@@ -591,7 +613,10 @@
         drawResults();
         updateFiltersHint();
         showingCache = true;
-        if (!cached.__stale) return;
+        if (!cached.__stale) {
+          prefetchNextPage(payload, state.total);
+          return;
+        }
         if (hintEl) hintEl.textContent = (state.aliasNote ? '✓ ' + state.aliasNote + ' · ' : '') + '已显示缓存，正在后台刷新…';
       } else {
         drawResults();
@@ -607,6 +632,7 @@
       state.hasSearched = true;
       drawResults();
       updateFiltersHint();
+      prefetchNextPage(payload, state.total);
     } catch (e) {
       if (mySeq !== searchSeq) return;
       state.loading = false;
@@ -674,7 +700,7 @@
         }, '下一页 ›'),
       ));
     }
-    requestLocalization(state.hits);
+    requestLocalization(state.hits, { fast: true });
   }
 
   function drawSearchError() {

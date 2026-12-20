@@ -2263,7 +2263,9 @@ ipcMain.handle('content:chineseAlias', async (_e, payload) => {
   try { return await core.content.chineseAlias(q); } catch (e) { log.warn('MC百科 译名查询失败: ' + e.message); return []; }
 });
 
-ipcMain.handle('content:search', (_e, payload) => core.content.search(payload || {}));
+ipcMain.handle('content:search', (_e, payload) => core.content.search(payload || {}, {
+  autoPrefetch: !(payload && payload.__noAutoPrefetch),
+}));
 ipcMain.handle('content:searchCached', (_e, payload) => core.content.searchCached(payload || {}));
 ipcMain.handle('content:prefetch', () => core.content.prefetchDefaultSearch());
 ipcMain.handle('content:versions', (_e, payload) => core.content.versions(payload.source || 'modrinth', payload.projectId, payload || {}));

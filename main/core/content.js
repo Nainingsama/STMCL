@@ -687,6 +687,37 @@ async function chineseAlias(query, opts = {}) {
   return out;
 }
 
+/** 后台译名完成后，把已缓存搜索结果里的对应条目同步补齐，避免再次翻回旧页时闪英文。 */
+function syncSearchCacheLocalization(locs) {
+  if (!locs || typeof locs !== 'object') return;
+  const keys = Object.keys(locs);
+  if (!keys.length) return;
+  let changed = false;
+  for (const entry of searchCache.values()) {
+    const value = entry && entry.value;
+    if (!value || !Array.isArray(value.hits)) continue;
+    for (const hit of value.hits) {
+      if (!hit || !hit.title || !Object.prototype.hasOwnProperty.call(locs, hit.title)) continue;
+      const loc = locs[hit.title] || {};
+      const next = {
+        titleZh: loc.zh || '',
+        descriptionZh: loc.desc || '',
+        mcmodId: String(loc.mcmodId || ''),
+      };
+      if (hit.localized === true
+        && (hit.titleZh || '') === next.titleZh
+        && (hit.descriptionZh || '') === next.descriptionZh
+        && String(hit.mcmodId || '') === next.mcmodId) continue;
+      hit.titleZh = next.titleZh;
+      hit.descriptionZh = next.descriptionZh;
+      hit.mcmodId = next.mcmodId;
+      hit.localized = true;
+      changed = true;
+    }
+  }
+  if (changed) persistCache('content-search.json', searchCache);
+}
+
 /**
  * 为英文资源标题/简介补充中文展示：以 MC百科 为准，未命中时再回退离线译名库。
  * 仅作为界面显示层缓存，不修改搜索结果本身。
@@ -695,6 +726,7 @@ async function localizeProjects(payload, opts = {}) {
   ensureDiskCache();
   const titles = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.titles) ? payload.titles : []);
   const fast = Boolean((payload && payload.fast) || (opts && opts.fast));
+  const localOnly = Boolean((payload && payload.localOnly) || (opts && opts.localOnly));
   const list = [];
   const seen = new Set();
   for (const raw of titles) {
@@ -757,6 +789,8 @@ async function localizeProjects(payload, opts = {}) {
         result[title] = value;
         continue;
       }
+      // 列表搜索只做本地/缓存命中，未命中的标题立即返回，由渲染层后台补齐译名。
+      if (localOnly) continue;
       const resolved = await resolveMcmodHit(title, { fast });
       if (resolved && !resolved.miss) {
         const value = {
@@ -784,6 +818,7 @@ async function localizeProjects(payload, opts = {}) {
   };
   const workers = fast ? 10 : 6;
   await Promise.all(Array.from({ length: Math.min(workers, queue.length) }, () => worker()));
+  if (!localOnly) syncSearchCacheLocalization(result);
   return result;
 }
 
@@ -1008,7 +1043,7 @@ async function fetchSearchSource(q) {
   };
 }
 
-async function runSearch(q, cacheKey, stale) {
+async function runSearch(q, cacheKey, stale, opts = {}) {
   q = normalizeQuery(q);
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
@@ -1037,13 +1072,20 @@ async function runSearch(q, cacheKey, stale) {
       if (localZh && localZh.en) {
         addLocalCandidate({ zh: localZh.zh || rawQuery, en: localZh.en, sourceName: 'MC百科', explicitEn: localZh.explicitEn });
       }
+      const altFor = (cand) => {
+        const en = String(cand && cand.en || '').trim();
+        if (!en || en.toLowerCase() === rawQuery.toLowerCase()) return Promise.resolve(null);
+        return fetchSearchSource({ ...q, query: en, offset: 0, limit: span }).catch(() => null);
+      };
       const aliasPromise = localCandidates.length
         ? Promise.resolve([])
         : chineseAlias(rawQuery, { fast: true }).catch(() => []);
-      const [base, online] = await Promise.all([
-        fetchSearchSource({ ...q, offset: 0, limit: span }),
-        aliasPromise,
-      ]);
+      const basePromise = fetchSearchSource({ ...q, offset: 0, limit: span });
+      // 本地内置词典已知英文名时，原词搜索与英文译名搜索并行发起，少等一轮网络。
+      const localAltPromise = localCandidates.length
+        ? Promise.all(localCandidates.slice(0, 2).map(altFor))
+        : null;
+      const [base, online] = await Promise.all([basePromise, aliasPromise]);
       const candidates = localCandidates.slice(0, 2);
       for (const item of online) {
         if (!item || !item.en) continue;
@@ -1059,11 +1101,7 @@ async function runSearch(q, cacheKey, stale) {
         const aliasHits = [];
         const used = [];
         let total = Number(base.total) || 0;
-        const altResults = await Promise.all(candidates.map((cand) => {
-          const en = String(cand.en || '').trim();
-          if (!en || en.toLowerCase() === rawQuery.toLowerCase()) return null;
-          return fetchSearchSource({ ...q, query: en, offset: 0, limit: span }).catch(() => null);
-        }));
+        const altResults = await (localAltPromise || Promise.all(candidates.map(altFor)));
         candidates.forEach((cand, index) => {
           const alt = altResults[index];
           if (!alt) return;
@@ -1094,7 +1132,15 @@ async function runSearch(q, cacheKey, stale) {
         }
       }
     }
-    // 中文译名随搜索结果一起返回；列表采用并发短超时，避免逐个抓取阻塞搜索。
+    // 当前页结果返回前，后台并行预取并翻译下一页；用户翻页时直接命中缓存。
+    if (opts && opts.autoPrefetch && result && Number(result.total) > offset + limit) {
+      const nextQ = { ...q, offset: offset + limit };
+      const timer = setTimeout(() => {
+        search(nextQ, { autoPrefetch: false }).catch(() => {});
+      }, 0);
+      if (timer.unref) timer.unref();
+    }
+    // 译名随当前页一起返回；列表并发短超时，已经在后台预取的下一页无需再次等待。
     try {
       const hits = result.hits || [];
       const titles = [...new Set(hits.map((hit) => hit && hit.title).filter(Boolean))];
@@ -1126,7 +1172,7 @@ async function runSearch(q, cacheKey, stale) {
   }
 }
 
-async function search(q) {
+async function search(q, opts = {}) {
   ensureDiskCache();
   q = normalizeQuery(q);
   const found = findSearchCache(q);
@@ -1137,7 +1183,7 @@ async function search(q) {
     return found.hit.value;
   }
   if (inflightSearch.has(cacheKey)) return inflightSearch.get(cacheKey);
-  const pending = runSearch(q, cacheKey, found ? found.hit.value : null)
+  const pending = runSearch(q, cacheKey, found ? found.hit.value : null, opts)
     .finally(() => inflightSearch.delete(cacheKey));
   inflightSearch.set(cacheKey, pending);
   return pending;
@@ -1326,7 +1372,7 @@ async function projectMeta(source, projectId) {
     };
   }
   try {
-    const locs = await localizeProjects({ titles: [result.title], fast: true });
+    const locs = await localizeProjects({ titles: [result.title], fast: true, localOnly: true });
     const loc = locs[result.title];
     if (loc) {
       result.titleZh = loc.zh || '';
