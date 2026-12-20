@@ -1,27 +1,27 @@
 {
-  "version": "1.0.2-beta.3",
-  "notes": "1.0.2-beta.3 测试版：资源详情仅 Mod 显示「转到 MC百科」，修复 I18nUpdateMod 等模组无法直达 MC百科条目；补充「时装盔甲 / Cosmetic Armor」等中文译名，中文搜索即使原词已有结果也合并正确英文模组；优化资源搜索与翻页速度，后台自动预取并翻译下一页，翻页直接命中缓存。",
+  "version": "1.0.2",
+  "notes": "1.0.2 正式版：资源下载改为 PCL 风格（大版本分类、版本分组折叠、前置展示与外部链接），中文译名与简介随搜索加载并支持中文搜索与 MC百科直链；资源详情仅 Mod 显示 MC百科按钮，只下载主文件并移除关注数量；适配活动插件报名截止取消与不限名额；优化搜索与翻页预取速度。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.2-beta.3.zip",
-      "size": 125218159,
-      "sha256": "979c05ae2c940acaee5b6f717e3dbc6a58a8003c00d161ab61ac8438879c4b98",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.3/app-1.0.2-beta.3.zip"
+      "name": "app-1.0.2.zip",
+      "size": 125218195,
+      "sha256": "7bc0ca28080428c284292a47dbc78f4a94e810bb133194a0eb486e80f2fd0e32",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2/app-1.0.2.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.2-beta.3-win-x64.zip",
-      "size": 125220703,
-      "sha256": "f2b08a8739da95a7b40414417c016b49657780473ad7aa469f5940580d82882c",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.3/STMCL-1.0.2-beta.3-win-x64.zip"
+      "name": "STMCL-1.0.2-win-x64.zip",
+      "size": 125220739,
+      "sha256": "b9cd47a95617a6049fef8d50b294cadd305fbe14fab5206823c0818bb5e30ca4",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2/STMCL-1.0.2-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.2-beta.3-Setup-x64.exe",
-      "size": 94694485,
-      "sha256": "c417f4387725bc866ad61c492eeaa648484893cfbba8420760eb1941d842ea40",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2-beta.3/STMCL-1.0.2-beta.3-Setup-x64.exe"
+      "name": "STMCL-1.0.2-Setup-x64.exe",
+      "size": 94695080,
+      "sha256": "f185c76cb6b15b403baaf7134690a8b95d760ce2b0819c90701937d7362517f6",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.2/STMCL-1.0.2-Setup-x64.exe"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "name": "stmcl",
   "productName": "STMCL",
-  "version": "1.0.2-beta.3",
+  "version": "1.0.2",
   "description": "STMCL — 西南科技大学 Minecraft 启动器",
   "main": "main/main.js",
   "author": "STMCL Contributors",
