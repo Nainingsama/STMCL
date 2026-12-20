@@ -1255,6 +1255,13 @@ body.theme-light .srv-addr-row { background: rgba(20, 30, 50, 0.05); }
 .res-vname { font-size: 13px; font-weight: 600; }
 .res-vmeta { font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .res-vrow .btn { flex: none; }
+.res-title-orig { margin-left: 6px; font-size: 11px; font-weight: 500; opacity: 0.55; }
+.res-dep-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow: auto; margin-top: 8px; padding-right: 2px; }
+.res-dep-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border: 1px solid var(--card-border); border-radius: 10px; cursor: pointer; }
+.res-dep-item:hover { border-color: var(--card-border-strong); background: rgba(255, 255, 255, 0.03); }
+.res-dep-item input { margin-top: 3px; accent-color: var(--accent); flex: none; }
+.res-dep-name { font-size: 13px; font-weight: 600; line-height: 1.4; }
+.res-dep-file { margin-top: 2px; font-size: 11px; color: var(--text-faint); word-break: break-all; line-height: 1.45; }
 .res-vchevron { color: var(--text-faint); }
 body.theme-light .res-vgroup { background: rgba(255, 255, 255, 0.65); }
 
