@@ -63,22 +63,6 @@ function lookup(zh) {
   return norm(u) || norm(b) || null;
 }
 
-/** 英文名 → 中文名反向查询：用于把资源英文标题显示为中文译名。 */
-function reverseLookup(en) {
-  const key = String(en || '').trim().toLowerCase();
-  if (!key) return null;
-  const scan = (o) => {
-    for (const [zh, raw] of Object.entries(o)) {
-      if (!zh || !raw) continue;
-      const name = String(raw).trim();
-      if (!name || /[?？]\s*$/.test(name)) continue;
-      if (name.toLowerCase() === key) return zh;
-    }
-    return null;
-  };
-  return scan(user().map) || scan(builtin().map) || null;
-}
-
 /** 学习：在线桥接成功后调用 */
 function learn(zh, en) {
   const k = String(zh || '').trim();
@@ -99,4 +83,4 @@ function stats() {
   };
 }
 
-module.exports = { lookup, reverseLookup, learn, stats, builtin };
+module.exports = { lookup, learn, stats, builtin };

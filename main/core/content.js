@@ -36,7 +36,6 @@ let searchCache = new Map();
 let versionsCache = new Map();
 let metaCache = new Map();
 let aliasCache = new Map();
-let localizeCache = new Map();
 let diskCacheLoaded = false;
 const persistTimers = new Map();
 
@@ -111,7 +110,6 @@ function clearCache() {
   versionsCache.clear();
   metaCache.clear();
   aliasCache.clear();
-  localizeCache.clear();
   diskCacheLoaded = true; // 保持空缓存，避免重新读回旧文件
   const dir = cacheDir();
   if (!isSafeCacheDir(dir)) throw new Error('缓存目录不可用或路径不安全，已取消清除');
@@ -167,7 +165,6 @@ function ensureDiskCache() {
     versionsCache = loadDiskCache('content-versions.json', 7 * 24 * 60 * 60 * 1000, 30);
     metaCache = loadDiskCache('content-meta.json', 7 * 24 * 60 * 60 * 1000, 60);
     aliasCache = loadDiskCache('content-alias.json', 7 * 24 * 60 * 60 * 1000, 300);
-    localizeCache = loadDiskCache('content-localize.json', 7 * 24 * 60 * 60 * 1000, 600);
   } catch {
     // 用户数据目录不可用时退回纯内存缓存
   }
@@ -259,149 +256,33 @@ function searchCached(q) {
   return { ...found.hit.value, __stale: found.stale, __cachedAt: found.hit.at };
 }
 
-const MCMOD_SEARCH_BASE = 'https://search.mcmod.cn/s?key=';
-
-function decodeHtmlEntities(text) {
-  return String(text || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&#x27;/gi, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n) || 0));
-}
-
-function stripHtmlText(text) {
-  return decodeHtmlEntities(String(text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
-}
-
-/** 解析 search.mcmod.cn 结果页：标题形如「中文名 (English Name)」，附带一段简介。 */
-function parseMcmodResults(html) {
-  const source = String(html || '');
-  const anchorRe = /<a[^>]+href="https?:\/\/www\.mcmod\.cn\/class\/(\d+)\.html"[^>]*>([\s\S]*?)<\/a>/g;
-  const out = [];
-  const seen = new Set();
-  let m;
-  while ((m = anchorRe.exec(source)) && out.length < 12) {
-    const mcmodId = m[1];
-    const title = stripHtmlText(m[2]);
-    const pair = title.match(/^(.*?)\s*[（(]([^()（）]{2,90})[)）]\s*$/);
-    if (!pair) continue;
-    const zh = pair[1].trim();
-    const en = pair[2].trim();
-    if (!zh || !en || !/[a-zA-Z]{2,}/.test(en)) continue;
-    const key = mcmodId + '|' + en.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const tail = source.slice(anchorRe.lastIndex, Math.min(source.length, anchorRe.lastIndex + 900));
-    const bodyMatch = tail.match(/^[\s\S]{0,80}?<div class="body">([\s\S]*?)<\/div>/);
-    let desc = '';
-    if (bodyMatch) {
-      desc = stripHtmlText(bodyMatch[1])
-        .replace(/\[[^\]]{1,40}\]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (desc.length > 120) desc = desc.slice(0, 120) + '…';
-    }
-    out.push({ mcmodId, zh, en, desc });
-  }
-  return out;
-}
-
-/** 按英文原标题在 MC百科结果中找精确对应项，避免搜索关键词被误配到其他模组。 */
-function matchMcmodByEnglish(results, title) {
-  const target = String(title || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!target) return null;
-  for (const item of results) {
-    if (String(item.en || '').trim().toLowerCase().replace(/\s+/g, ' ') === target) return item;
-  }
-  return null;
-}
-
-function aliasMatchesQuery(query, zh) {
-  const norm = (s) => String(s || '').toLowerCase().replace(/[\s\-_:：·・()（）\[\]]/g, '');
-  const q = norm(query);
-  const z = norm(zh);
-  return Boolean(q && z && (z === q || z.includes(q) || q.includes(z)));
-}
-
 async function chineseAlias(query) {
   ensureDiskCache();
-  const q = String(query || '').trim();
   // 离线译名库：命中直接返回（零延迟），未命中走 MC百科 在线并学习
-  const local = translation.lookup(q);
+  const local = translation.lookup(query);
   if (local) {
-    return [{ mcmodId: '', zh: q, en: local, offline: true }];
+    return [{ mcmodId: '', zh: query, en: local, offline: true }];
   }
-  const cached = cacheGet(aliasCache, q, 7 * 24 * 60 * 60 * 1000);
+  const cached = cacheGet(aliasCache, query, 7 * 24 * 60 * 60 * 1000);
   if (cached) return cached;
-  const url = MCMOD_SEARCH_BASE + encodeURIComponent(q);
+  const url = `https://search.mcmod.cn/s?key=${encodeURIComponent(query)}&filter=mod`;
   const html = await net.fetchJson(url, { raw: true, timeout: 4000, retries: 0, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' } });
   const out = [];
-  const seenEn = new Set();
-  for (const item of parseMcmodResults(html)) {
-    const enKey = item.en.toLowerCase();
-    if (!item.en || seenEn.has(enKey)) continue;
-    seenEn.add(enKey);
-    out.push({ mcmodId: item.mcmodId, zh: item.zh, en: item.en });
-    if (out.length >= 5) break;
-  }
-  cacheSet(aliasCache, q, out, 300, 'content-alias.json');
-  return out;
-}
-
-/**
- * 为英文资源标题/简介补充中文展示（离线反向译名优先，缺失项按英文原标题查 MC百科）。
- * 仅作为界面显示层缓存，不修改搜索结果本身。
- */
-async function localizeProjects(payload) {
-  ensureDiskCache();
-  const titles = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.titles) ? payload.titles : []);
-  const list = [];
-  const seen = new Set();
-  for (const raw of titles) {
-    const title = String(raw || '').trim();
-    const key = title.toLowerCase();
-    if (!title || seen.has(key)) continue;
-    seen.add(key);
-    list.push(title);
-    if (list.length >= 24) break;
-  }
-  const result = {};
-  const queue = list.slice();
-  const worker = async () => {
-    while (queue.length) {
-      const title = queue.shift();
-      const key = title.toLowerCase();
-      const localZh = translation.reverseLookup(title);
-      if (localZh && localZh.toLowerCase() !== key) {
-        result[title] = { zh: localZh, desc: '', source: 'offline' };
-        continue;
-      }
-      const cached = cacheGet(localizeCache, key, 7 * 24 * 60 * 60 * 1000);
-      if (cached !== null) {
-        if (cached && cached.zh) result[title] = cached;
-        continue;
-      }
-      let value = null;
-      try {
-        const html = await net.fetchJson(MCMOD_SEARCH_BASE + encodeURIComponent(title), {
-          raw: true, timeout: 2800, retries: 0, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' },
-        });
-        const hit = matchMcmodByEnglish(parseMcmodResults(html), title);
-        if (hit && hit.zh && hit.zh.toLowerCase() !== key) {
-          value = { zh: hit.zh, desc: hit.desc || '', source: 'mcmod' };
-          translation.learn(hit.zh, hit.en || title);
-        }
-      } catch {}
-      const stored = value || { zh: '', desc: '' };
-      cacheSet(localizeCache, key, stored, 600, 'content-localize.json');
-      if (value) result[title] = value;
+  const re = /<a[^>]+href="https:\/\/www\.mcmod\.cn\/class\/(\d+)\.html"[^>]*>([\s\S]*?)<\/a>/g;
+  let m;
+  while ((m = re.exec(String(html))) && out.length < 5) {
+    const title = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const en = (title.match(/[(（]([^)）]{2,60})[)）]/) || [])[1] || '';
+    if (en && /[a-zA-Z]{2,}/.test(en)) {
+      out.push({
+        mcmodId: m[1],
+        zh: title.replace(/[(（][^)）]*[)）]\s*$/, '').trim(),
+        en: en.trim(),
+      });
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, () => worker()));
-  return result;
+  }
+  cacheSet(aliasCache, query, out, 300, 'content-alias.json');
+  return out;
 }
 
 // projectId → 标题缓存（前置依赖显示用，避免重复请求）
@@ -554,143 +435,77 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
  */
 const inflightSearch = new Map();
 
-/** 单次接口请求（不含缓存/别名合并）。 */
-async function fetchSearchSource(q) {
+async function runSearch(q, cacheKey, stale) {
   q = normalizeQuery(q);
   const type = PROJECT_TYPES[q.type] || PROJECT_TYPES.mod;
   const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
   const offset = Math.max(0, Number(q.offset) || 0);
-  if (q.source !== 'curseforge') {
-    const facets = [
-      [`project_type:${type.modrinth}`],
-    ];
-    if (q.gameVersion) facets.push([`versions:${q.gameVersion}`]);
-    if (q.loader && q.type === 'mod') facets.push([`categories:${q.loader.toLowerCase()}`]);
+  try {
+    if (q.source !== 'curseforge') {
+      const facets = [
+        [`project_type:${type.modrinth}`],
+      ];
+      if (q.gameVersion) facets.push([`versions:${q.gameVersion}`]);
+      if (q.loader && q.type === 'mod') facets.push([`categories:${q.loader.toLowerCase()}`]);
+      const params = new URLSearchParams({
+        query: q.query || '',
+        limit: String(limit),
+        offset: String(offset),
+        index: 'downloads',
+        facets: JSON.stringify(facets),
+      });
+      const data = await net.fetchJson(`${MODRINTH}/search?${params}`, { timeout: 15000 });
+      const result = {
+        source: 'modrinth',
+        total: data.total_hits || 0,
+        hits: (data.hits || []).map((h) => ({
+          id: h.project_id,
+          slug: h.slug,
+          title: h.title,
+          description: h.description,
+          author: h.author,
+          downloads: h.downloads,
+          follows: h.follows,
+          iconUrl: h.icon_url || '',
+          dateModified: h.date_modified,
+          versions: (h.versions || []).slice(-3),
+          categories: (h.categories || []).slice(0, 4),
+        })),
+      };
+      cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
+      return result;
+    }
+
+    // CurseForge
     const params = new URLSearchParams({
-      query: q.query || '',
-      limit: String(limit),
-      offset: String(offset),
-      index: 'downloads',
-      facets: JSON.stringify(facets),
+      gameId: '432', // Minecraft
+      classId: String(type.cf),
+      searchFilter: q.query || '',
+      gameVersion: q.gameVersion || '',
+      sortField: '6', // TotalDownloads
+      sortOrder: 'desc',
+      pageSize: String(limit),
+      index: String(offset),
     });
-    const data = await net.fetchJson(`${MODRINTH}/search?${params}`, { timeout: 15000 });
-    return {
-      source: 'modrinth',
-      total: data.total_hits || 0,
-      hits: (data.hits || []).map((h) => ({
-        id: h.project_id,
-        slug: h.slug,
-        title: h.title,
-        description: h.description,
-        author: h.author,
-        downloads: h.downloads,
-        follows: h.follows,
-        iconUrl: h.icon_url || '',
-        dateModified: h.date_modified,
-        versions: (h.versions || []).slice(-3),
-        categories: (h.categories || []).slice(0, 4),
+    const data = await cfFetch('/mods/search', params, { timeout: 25000, retries: 1 });
+    const result = {
+      source: 'curseforge',
+      // CurseForge 的总数在 pagination 里；data.data.length 只是当前页数量
+      total: Number(data.pagination && data.pagination.totalCount) || (data.data && data.data.length) || 0,
+      hits: (data.data || []).map((m) => ({
+        id: String(m.id),
+        slug: m.slug,
+        title: m.name,
+        description: m.summary || '',
+        author: (m.authors && m.authors[0] && m.authors[0].name) || '',
+        downloads: m.downloadCount,
+        follows: m.thumbsUpCount || 0,
+        iconUrl: (m.logo && m.logo.thumbnailUrl) || '',
+        dateModified: m.dateModified,
+        versions: (m.latestFilesIndexes || []).slice(0, 3).map((f) => f.gameVersion),
+        categories: (m.categories || []).slice(0, 4).map((c) => c.name),
       })),
     };
-  }
-
-  // CurseForge
-  const params = new URLSearchParams({
-    gameId: '432', // Minecraft
-    classId: String(type.cf),
-    searchFilter: q.query || '',
-    gameVersion: q.gameVersion || '',
-    sortField: '6', // TotalDownloads
-    sortOrder: 'desc',
-    pageSize: String(limit),
-    index: String(offset),
-  });
-  const data = await cfFetch('/mods/search', params, { timeout: 25000, retries: 1 });
-  return {
-    source: 'curseforge',
-    // CurseForge 的总数在 pagination 里；data.data.length 只是当前页数量
-    total: Number(data.pagination && data.pagination.totalCount) || (data.data && data.data.length) || 0,
-    hits: (data.data || []).map((m) => ({
-      id: String(m.id),
-      slug: m.slug,
-      title: m.name,
-      description: m.summary || '',
-      author: (m.authors && m.authors[0] && m.authors[0].name) || '',
-      downloads: m.downloadCount,
-      follows: m.thumbsUpCount || 0,
-      iconUrl: (m.logo && m.logo.thumbnailUrl) || '',
-      dateModified: m.dateModified,
-      versions: (m.latestFilesIndexes || []).slice(0, 3).map((f) => f.gameVersion),
-      categories: (m.categories || []).slice(0, 4).map((c) => c.name),
-    })),
-  };
-}
-
-async function runSearch(q, cacheKey, stale) {
-  q = normalizeQuery(q);
-  const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
-  const offset = Math.max(0, Number(q.offset) || 0);
-  const rawQuery = String(q.query || '').trim();
-  try {
-    let result;
-    // 中文关键词：保留原词直接搜索，再用离线译名/MC百科候选补充；
-    // 只有原词无结果时才查 MC百科，且绝不修改用户输入。
-    if (!rawQuery || !/[\u4e00-\u9fa5]/.test(rawQuery)) {
-      result = await fetchSearchSource(q);
-    } else {
-      const span = Math.min(50, offset + limit);
-      const base = await fetchSearchSource({ ...q, offset: 0, limit: span });
-      const candidates = [];
-      const localEn = translation.lookup(rawQuery);
-      if (localEn) candidates.push({ zh: rawQuery, en: localEn, sourceName: '离线译名库' });
-      if (!base.total && !candidates.length) {
-        let online = [];
-        try { online = await chineseAlias(rawQuery); } catch {}
-        for (const item of online) {
-          if (!item || !item.en) continue;
-          if (!aliasMatchesQuery(rawQuery, item.zh)) continue;
-          if (candidates.some((x) => x.en.toLowerCase() === String(item.en).toLowerCase())) continue;
-          candidates.push({ zh: item.zh, en: item.en, sourceName: 'MC百科' });
-          if (candidates.length >= 2) break;
-        }
-      }
-      if (!candidates.length) {
-        result = { ...base, hits: base.hits.slice(offset, offset + limit) };
-      } else {
-        const seen = new Set(base.hits.map((h) => String(h.id)));
-        const aliasHits = [];
-        const used = [];
-        let total = Number(base.total) || 0;
-        for (const cand of candidates) {
-          const en = String(cand.en || '').trim();
-          if (!en || en.toLowerCase() === rawQuery.toLowerCase()) continue;
-          const alt = await fetchSearchSource({ ...q, query: en, offset: 0, limit: span }).catch(() => null);
-          if (!alt) continue;
-          for (const h of alt.hits || []) {
-            const id = String(h.id);
-            if (seen.has(id)) continue;
-            seen.add(id);
-            aliasHits.push(h);
-          }
-          if ((alt.hits || []).length || alt.total) {
-            used.push(`${cand.zh} → ${en}`);
-            total = Math.max(total, Number(alt.total) || 0);
-          }
-        }
-        if (used.length) {
-          const combined = aliasHits.concat(base.hits);
-          // 合并后总条数以当前可合并范围为准，避免分页栏出现无法翻到的页。
-          result = {
-            source: base.source,
-            total: Math.min(Math.max(total, combined.length), Math.max(combined.length, span)),
-            hits: combined.slice(offset, offset + limit),
-            alias: { from: rawQuery, to: used.join('；') },
-            aliasNote: `已同时按译名搜索：${used.join('；')}（原文=${base.source === 'curseforge' ? 'CurseForge' : 'Modrinth'}）`,
-          };
-        } else {
-          result = { ...base, hits: base.hits.slice(offset, offset + limit) };
-        }
-      }
-    }
     cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
     return result;
   } catch (error) {
@@ -875,25 +690,9 @@ async function projectMeta(source, projectId) {
   return result;
 }
 
-/** Fabric API 属于几乎所有 Fabric 模组的通用前置，默认直接带上且不弹选择提示。 */
-function isFabricApiProject(title, slug, projectId) {
-  const s = String(slug || '').trim().toLowerCase();
-  const t = String(title || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
-  return String(projectId || '') === 'P7dR8mSH' || s === 'fabric-api' || t === 'fabric api';
-}
-
-function parseCfFileHashes(file) {
-  let sha1 = '';
-  for (const h of (file && file.hashes) || []) {
-    if (!h || !h.value) continue;
-    if (h.algo === 1 || String(h.algo).toLowerCase() === 'sha1') { sha1 = String(h.value).toLowerCase(); break; }
-  }
-  return sha1;
-}
-
 /**
- * 计算安装清单：主文件 + 可选必需前置（已装则跳过，Fabric API 自动归类）。
- * @returns {{main:object, items:object[], dependencies:object[], autoDependencies:object[], missingDeps:object[], gameVersion:string, installedAlready:boolean}}
+ * 计算安装清单：主文件 + 缺失依赖（依赖已装则跳过）。
+ * @returns {{items:[{url, filename, size, sha1, dir, dep}], missingDeps:[{projectId, reason}]}}
  */
 async function planInstall(payload) {
   const { source, projectId, versionId, instance, dir: mcDirIn, type = 'mod' } = payload;
@@ -908,25 +707,21 @@ async function planInstall(payload) {
       const ver = await net.fetchJson(`${MODRINTH}/version/${encodeURIComponent(versionId)}`, { timeout: 15000 });
       const file = (ver.files || []).find((f) => f.primary) || (ver.files || [])[0];
       if (!file) throw new Error('该版本没有可用文件');
-      const main = {
-        url: file.url, filename: file.filename, size: file.size, sha1: (file.hashes && file.hashes.sha1) || '',
-        dir: targetDir, dep: false, key: `main:${String(file.filename).toLowerCase()}`, projectId: String(projectId || ''), versionId: String(versionId || ''),
-      };
       return {
-        main, items: [main], dependencies: [], autoDependencies: [], missingDeps: [],
-        gameVersion: '', installedAlready: false, customDir: targetDir,
+        items: [{ url: file.url, filename: file.filename, size: file.size, sha1: (file.hashes && file.hashes.sha1) || '', dir: targetDir, dep: false }],
+        gameVersion: '',
+        installedAlready: false,
+        customDir: targetDir,
       };
     }
     const f = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(versionId)}`);
     const file = f.data || {};
     if (!file.downloadUrl) throw new Error('该文件没有直链（CF 限制），请改用 Modrinth 源');
-    const main = {
-      url: file.downloadUrl, filename: file.fileName, size: file.fileLength || 0, sha1: '',
-      dir: targetDir, dep: false, key: `main:${String(file.fileName).toLowerCase()}`, projectId: String(projectId || ''), versionId: String(versionId || ''),
-    };
     return {
-      main, items: [main], dependencies: [], autoDependencies: [], missingDeps: [],
-      gameVersion: '', installedAlready: false, customDir: targetDir,
+      items: [{ url: file.downloadUrl, filename: file.fileName, size: file.fileLength || 0, sha1: '', dir: targetDir, dep: false }],
+      gameVersion: '',
+      installedAlready: false,
+      customDir: targetDir,
     };
   }
 
@@ -967,33 +762,15 @@ async function planInstall(payload) {
   } catch {}
 
   const gameVersion = versionLib.guessMcVersion(instance, meta);
-  const dependencies = [];
-  const autoDependencies = [];
-  const missingDeps = [];
-  let main = null;
 
-  const pushDependency = (entry, auto) => {
-    if (!entry) return;
-    if (main && String(entry.filename).toLowerCase() === String(main.filename).toLowerCase()) return;
-    const key = String(entry.key || `${entry.source || source}:${entry.projectId || ''}:${entry.filename}`).toLowerCase();
-    const exists = [...autoDependencies, ...dependencies].some((x) =>
-      String(x.key).toLowerCase() === key
-      || String(x.filename).toLowerCase() === String(entry.filename).toLowerCase());
-    if (exists) return;
-    const item = { ...entry, dep: true, key, auto: Boolean(auto) };
-    if (auto) autoDependencies.push(item);
-    else dependencies.push(item);
-  };
+  let items = [];
+  const missingDeps = [];
 
   if (source !== 'curseforge') {
     const ver = (await net.fetchJson(`${MODRINTH}/version/${encodeURIComponent(versionId)}`, { timeout: 15000 }));
     const file = (ver.files || []).find((f) => f.primary) || (ver.files || [])[0];
     if (!file) throw new Error('该版本没有可用文件');
-    main = {
-      url: file.url, filename: file.filename, size: file.size, sha1: (file.hashes && file.hashes.sha1) || '',
-      dir: targetDir, dep: false, key: `main:${String(file.filename).toLowerCase()}`, projectId: String(projectId || ''), versionId: String(versionId || ''),
-      source: 'modrinth',
-    };
+    items.push({ url: file.url, filename: file.filename, size: file.size, sha1: (file.hashes && file.hashes.sha1) || '', dir: targetDir, dep: false });
     for (const d of ver.dependencies || []) {
       if (d.dependency_type !== 'required' || !d.project_id) continue;
       const depMeta = await net.fetchJson(`${MODRINTH}/project/${d.project_id}`, { timeout: 15000 }).catch(() => null);
@@ -1006,112 +783,34 @@ async function planInstall(payload) {
         // 精确版本没有：放宽到仅按游戏版本找（前置版本号常滞后）
         depVers = await net.fetchJson(`${MODRINTH}/project/${d.project_id}/version?game_versions=${gvFacet}`, { timeout: 15000 }).catch(() => []);
       }
-      const dv = Array.isArray(depVers) ? depVers[0] : null;
-      const depFile = dv && ((dv.files || []).find((f) => f.primary) || (dv.files || [])[0]);
-      if (!depFile) {
+      if (!Array.isArray(depVers) || !depVers.length) {
         log.warn(`前置 ${depMeta.title || d.project_id} 没有适配 ${gameVersion} 的版本，跳过自动安装`);
-        missingDeps.push({ projectId: d.project_id, title: depMeta.title || d.project_id, reason: `没有适配 ${gameVersion || '当前版本'} 的文件` });
-        continue;
       }
-      if (installed.has(String(depFile.filename).toLowerCase())) continue;
-      const auto = isFabricApiProject(depMeta.title, depMeta.slug, d.project_id);
-      pushDependency({
-        url: depFile.url,
-        filename: depFile.filename,
-        size: depFile.size,
-        sha1: (depFile.hashes && depFile.hashes.sha1) || '',
-        dir: targetDir,
-        projectId: String(d.project_id),
-        title: depMeta.title || String(d.project_id),
-        slug: depMeta.slug || '',
-        versionId: String(dv.id || ''),
-        versionNumber: String(dv.version_number || dv.name || ''),
-        source: 'modrinth',
-      }, auto);
+      const dv = (depVers || [])[0];
+      const depFile = dv && ((dv.files || []).find((f) => f.primary) || (dv.files || [])[0]);
+      if (!depFile) continue;
+      const isInstalled = installed.has(depFile.filename.toLowerCase());
+      if (isInstalled) continue;
+      items.push({ url: depFile.url, filename: depFile.filename, size: depFile.size, sha1: (depFile.hashes && depFile.hashes.sha1) || '', dir: targetDir, dep: true });
     }
   } else {
     const f = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(versionId)}`);
     const file = f.data || {};
     if (!file.downloadUrl) throw new Error('该文件没有直链（CF 限制），请改用 Modrinth 源');
-    main = {
-      url: file.downloadUrl, filename: file.fileName, size: file.fileLength || 0, sha1: parseCfFileHashes(file),
-      dir: targetDir, dep: false, key: `main:${String(file.fileName).toLowerCase()}`, projectId: String(projectId || ''), versionId: String(versionId || ''),
-      source: 'curseforge',
-    };
-    const CF_LOADER = { forge: '1', fabric: '4', quilt: '5', neoforge: '6' };
-    const mainLoaders = (file.gameVersions || []).filter((g) => /^(forge|fabric|quilt|neoforge)$/i.test(String(g)));
-    const cfLoader = mainLoaders.length ? CF_LOADER[String(mainLoaders[0]).toLowerCase()] : '';
-    const depGv = gameVersion || ((file.gameVersions || []).find((g) => /^\d/.test(String(g))) || '');
-    const required = (file.dependencies || []).filter((d) => Number(d.relationType) === 3 && d.modId).slice(0, 12);
-    for (const d of required) {
-      const depId = String(d.modId);
-      try {
-        const depModRes = await cfFetch(`/mods/${encodeURIComponent(depId)}`, undefined, { timeout: 12000, retries: 1 }).catch(() => null);
-        const depMod = (depModRes && depModRes.data) || depModRes || {};
-        const depTitle = depMod.name || depId;
-        const slug = depMod.slug || '';
-        const params = { index: '0', pageSize: '50' };
-        if (depGv) params.gameVersion = String(depGv);
-        if (cfLoader && String(type) === 'mod') params.modLoaderType = cfLoader;
-        const depFilesRes = await cfFetch(`/mods/${encodeURIComponent(depId)}/files`, params, { timeout: 12000, retries: 1 }).catch(() => null);
-        const depFiles = (depFilesRes && depFilesRes.data) || [];
-        const depFile = depFiles
-          .filter((x) => x && x.fileName && (x.downloadUrl || cfFileCdnUrl(x.id, x.fileName)))
-          .sort((a, b) => (Date.parse(b.fileDate) || 0) - (Date.parse(a.fileDate) || 0))[0];
-        if (!depFile) {
-          missingDeps.push({ projectId: depId, title: depTitle, reason: `没有适配 ${depGv || '当前版本'} 的文件` });
-          continue;
-        }
-        if (installed.has(String(depFile.fileName).toLowerCase())) continue;
-        const auto = isFabricApiProject(depTitle, slug, depId);
-        pushDependency({
-          url: depFile.downloadUrl || cfFileCdnUrl(depFile.id, depFile.fileName),
-          filename: depFile.fileName,
-          size: depFile.fileLength || 0,
-          sha1: parseCfFileHashes(depFile),
-          dir: targetDir,
-          projectId: depId,
-          title: depTitle,
-          slug,
-          versionId: String(depFile.id || ''),
-          versionNumber: String(depFile.displayName || depFile.fileName || ''),
-          source: 'curseforge',
-        }, auto);
-      } catch (e) {
-        log.warn(`解析 CurseForge 前置 ${depId} 失败：${e.message}`);
-        missingDeps.push({ projectId: depId, title: depId, reason: String(e.message || e) });
-      }
-    }
+    items.push({ url: file.downloadUrl, filename: file.fileName, size: file.fileLength || 0, sha1: '', dir: targetDir, dep: false });
   }
 
-  const allDeps = [...autoDependencies, ...dependencies];
-  const items = [main, ...allDeps].filter(Boolean);
-  return {
-    main,
-    items,
-    dependencies,
-    autoDependencies,
-    missingDeps,
-    gameVersion,
-    installedAlready: items.every((i) => installed.has(String(i.filename).toLowerCase())),
-  };
+  return { items, gameVersion, installedAlready: items.every((i) => installed.has(String(i.filename).toLowerCase())) };
 }
 
 /** 执行安装（下载到实例目录），onProgress 汇报；整合包走下载到缓存待导入 */
 async function install(payload, onProgress, opts = {}) {
   if (payload && payload.type === 'modpack') return installModpack(payload, onProgress, opts);
   const plan = await planInstall(payload);
-  const selected = Array.isArray(payload && payload.selectedDependencies)
-    ? new Set(payload.selectedDependencies.map((x) => String(x).toLowerCase()))
-    : null;
-  const chosenDeps = selected
-    ? (plan.dependencies || []).filter((d) => selected.has(String(d.key).toLowerCase()))
-    : (plan.dependencies || []);
-  const items = [plan.main, ...(plan.autoDependencies || []), ...chosenDeps].filter(Boolean);
   const report = (p) => onProgress && onProgress(p);
   const results = [];
-  for (const [i, item] of items.entries()) {
-    report({ stage: 'download', message: `下载 ${item.filename}（${i + 1}/${items.length}）`, percent: Math.round((i / Math.max(1, items.length)) * 100) });
+  for (const [i, item] of plan.items.entries()) {
+    report({ stage: 'download', message: `下载 ${item.filename}（${i + 1}/${plan.items.length}）`, percent: Math.round((i / Math.max(1, plan.items.length)) * 100) });
     const dest = safe.safeJoin(item.dir, item.filename);
     if (opts.signal && opts.signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
     await net.download(item.url, dest, {
@@ -1121,7 +820,7 @@ async function install(payload, onProgress, opts = {}) {
       retries: 2,
       signal: opts.signal,
     });
-    results.push({ filename: item.filename, dep: Boolean(item.dep), path: dest });
+    results.push({ filename: item.filename, dep: item.dep, path: dest });
   }
   report({ stage: 'done', message: '安装完成', percent: 100 });
   log.info(`资源安装完成：${results.map((r) => r.filename).join('、')}`);
@@ -1341,4 +1040,4 @@ async function resolveCurseforgeFile(projectId, fileId) {
   }
 }
 
-module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, localizeProjects, hasCfKey, resolveCurseforgeFile, cacheDir, cacheInfo, clearCache, isSafeCacheDir };
+module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile, cacheDir, cacheInfo, clearCache, isSafeCacheDir };

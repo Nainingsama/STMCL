@@ -6,7 +6,7 @@ const path = require('path');
 
 fs.mkdirSync(path.join(__dirname, '.tmp'), { recursive: true }); // 各测试的临时根目录
 
-const tests = ['nbt.test.js', 'safe.test.js', 'net.test.js', 'launch.test.js', 'domains.test.js', 'compat.test.js', 'updater.test.js', 'loaders.test.js', 'palette.test.js', 'theme.test.js', 'preset-theme.test.js', 'store.test.js', 'settings.test.js', 'releasenotes.test.js', 'modpack-prism.test.js', 'content.test.js', 'core-load.test.js'];
+const tests = ['nbt.test.js', 'safe.test.js', 'net.test.js', 'launch.test.js', 'domains.test.js', 'compat.test.js', 'updater.test.js', 'loaders.test.js', 'palette.test.js', 'theme.test.js', 'preset-theme.test.js', 'store.test.js', 'settings.test.js', 'releasenotes.test.js', 'modpack-prism.test.js', 'core-load.test.js'];
 let failed = 0;
 
 for (const t of tests) {

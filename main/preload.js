@@ -93,8 +93,6 @@ contextBridge.exposeInMainWorld('smcl', {
   translationStats: () => ipcRenderer.invoke('translation:stats'),
   contentVersions: (payload) => ipcRenderer.invoke('content:versions', payload),
   contentProjectMeta: (payload) => ipcRenderer.invoke('content:projectMeta', payload),
-  contentPlan: (payload) => ipcRenderer.invoke('content:plan', payload),
-  contentLocalize: (payload) => ipcRenderer.invoke('content:localize', payload),
   contentInstall: (payload) => ipcRenderer.invoke('content:install', payload),
   onContentProgress: (cb) => on('content:progress', cb),
 

@@ -36,36 +36,6 @@
 
   const TYPE_LABEL = { mod: '模组', shader: '光影', resourcepack: '材质包', datapack: '数据包', modpack: '整合包' };
   const FORCED_LABEL = { mod: 'Mod', shader: '光影包', resourcepack: '资源包', datapack: '数据包', modpack: '整合包' };
-  const CATEGORY_ZH = {
-    adventure: '冒险', cursed: '诅咒', decoration: '装饰', economy: '经济', equipment: '装备',
-    food: '食物', 'game-mechanics': '游戏机制', library: '前置库', magic: '魔法',
-    management: '管理', minigame: '小游戏', mobs: '生物', optimization: '优化', social: '社交',
-    storage: '存储', technology: '科技', transportation: '交通', utility: '实用',
-    worldgen: '世界生成', shaders: '光影', resourcepacks: '材质包', mods: '模组',
-    blocks: '方块', items: '物品', entities: '实体', gui: '界面', models: '模型',
-    audio: '音效', fonts: '字体', tweaks: '微调', colorful: '彩色', simplistic: '简约',
-    realistic: '写实', themed: '主题', cartoon: '卡通', lighting: '光照', bloom: '泛光',
-    'vanilla-like': '原版风格', 'api and library': '前置与库', armor: '盔甲', tools: '工具',
-    'food and drink': '食物与饮品', 'world gen': '世界生成', 'player transport': '玩家交通',
-    'cosmetic': '外观', 'misc': '杂项', 'performance': '性能', 'adventure and rpg': '冒险与 RPG',
-    'server utility': '服务器实用', 'map and information': '地图与信息', 'redstone': '红石',
-    'energy': '能源', 'genetics': '基因', 'science': '科学', 'create': '机械动力',
-  };
-
-  function categoryZh(name) {
-    const raw = String(name || '').trim();
-    return CATEGORY_ZH[raw.toLowerCase()] || raw;
-  }
-
-  function titleChildren(hit) {
-    const zh = hit && hit.__zhTitle;
-    if (!zh || zh === hit.title) return hit ? hit.title : '';
-    return [zh, h('span.res-title-orig', null, hit.title)];
-  }
-
-  function displayDescription(hit) {
-    return (hit && (hit.__zhDesc || hit.description)) || '';
-  }
 
   function render(root, opts) {
     rootEl = root;
@@ -395,8 +365,21 @@
       const gv = state.effectiveGv !== undefined && page > 1 ? state.effectiveGv : filters.gameVersion;
 
       const jobs = [];
+      // 中文关键词：先经 MC百科 译名桥接换成英文名再搜
+      if (/[\u4e00-\u9fa5]/.test(state.query)) {
+        try {
+          const aliases = await window.smcl.contentChineseAlias(state.query);
+          if (aliases.length) {
+            state.effectiveGv = '';
+            state.query = aliases[0].en;
+            const src = aliases[0].offline ? '离线译名库' : 'MC百科';
+            aliasNote = `经 ${src} 译名：「${aliases[0].zh}」→ ${aliases[0].en}`;
+            if (hint2El) hint2El.innerHTML = '✓ ' + aliasNote;
+          }
+        } catch {}
+      }
+      // 译名后 state.query 已是英文原名；req 第二个参数是版本过滤（gv），不能传查询词
       // 按所选源查询：CurseForge 需要 Key（发布版内置/域中转），Modrinth 恒可用
-      // 中文关键词不再改写输入框或 state.query：后端会直接搜索原文并在需要时合并译名候选
       if (state.source === 'curseforge') {
         const cfCtx = cfDomain();
         if (!window.Store.get('cfReady')) {
@@ -415,7 +398,6 @@
         const src = state.source === 'curseforge' ? 'curseforge' : 'modrinth';
         state.hits = cached.hits.map((x) => ({ ...x, __src: src }));
         state.total = cached.total || 0;
-        aliasNote = cached.aliasNote || '';
         state.effectiveGv = filters.gameVersion || '';
         drawHits();
         showingCache = true;
@@ -435,7 +417,6 @@
       else jobs.push(req('modrinth', gv, offset));
       const [first] = await Promise.all(jobs);
       if (mySeq !== searchSeq) return; // 已切换到别的源/更新的关键词，丢弃本次结果
-      aliasNote = (first && first.aliasNote) || '';
       const mr = state.source === 'curseforge' ? { hits: [], total: 0 } : (first || { hits: [], total: 0 });
       const cf = state.source === 'curseforge' ? (first || { hits: [], total: 0 }) : null;
 
@@ -456,15 +437,13 @@
       }
       drawHits();
       const hint2 = rootEl.querySelector('#resFilterHint');
-      if (hint2 && aliasNote) {
-        hint2.textContent = '✓ ' + aliasNote;
-      } else if (hint2 && state.query && /[\u4e00-\u9fa5]/.test(state.query) && !state.total) {
-        hint2.textContent = `没有找到「${state.query}」相关资源，可以换更短的关键词或常见英文名`;
-      } else if (hint2 && !state.query && !window.Store.get('cfReady') && state.source === 'curseforge') {
+      if (hint2 && !state.query && !window.Store.get('cfReady') && state.source === 'curseforge') {
         const cfCtx = cfDomain();
-        hint2.textContent = cfCtx
+        hint2.innerHTML = cfCtx
           ? '提示：当前域尚未配置 CurseForge API Key，请联系域管理员'
-          : '提示：CurseForge 未启用（请在设置里填写自己的 API Key）';
+          : '提示：CurseForge 未启用（请在设置里填写自己的 API Key）—— CurseForge 资源以英文索引，中文资源请用英文名搜索';
+      } else if (hint2 && state.query && /[\u4e00-\u9fa5]/.test(state.query)) {
+        hint2.innerHTML = '提示：Modrinth / CurseForge 都以英文索引资源，中文一般搜不到 —— 请使用英文名（中文译名可在 MC百科 查询）';
       }
     } catch (e) {
       if (mySeq !== searchSeq) return;
@@ -509,43 +488,6 @@
     }
   }
 
-  function scheduleLocalization() {
-    if (!window.smcl || typeof window.smcl.contentLocalize !== 'function') return;
-    const pending = state.hits.filter((h) => h && h.title && !h.__locTried).slice(0, 24);
-    if (!pending.length) return;
-    for (const hit of pending) hit.__locTried = true;
-    const titles = [...new Set(pending.map((h) => h.title))];
-    Promise.resolve(window.smcl.contentLocalize({ titles })).then((map) => {
-      let changed = false;
-      for (const hit of state.hits) {
-        const item = map && map[hit.title];
-        if (!item || !item.zh) continue;
-        if (hit.__zhTitle !== item.zh) {
-          hit.__zhTitle = item.zh;
-          if (item.desc) hit.__zhDesc = item.desc;
-          changed = true;
-        }
-      }
-      if (changed && rootEl) {
-        const grid = rootEl.querySelector('#resGrid');
-        if (grid) drawHits();
-      }
-    }).catch(() => {});
-  }
-
-  function hitTitleAttr(hit) {
-    return hit.__zhTitle ? `${hit.__zhTitle} (${hit.title})` : hit.title;
-  }
-
-  function applyTitleTo(el, hit) {
-    if (!el) return;
-    window.Dom.clear(el);
-    const parts = titleChildren(hit);
-    const add = (c) => el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-    if (Array.isArray(parts)) parts.forEach(add); else add(parts);
-    el.title = hitTitleAttr(hit);
-  }
-
   function drawHits() {
     const grid = rootEl.querySelector('#resGrid');
     if (!grid) return;
@@ -553,7 +495,7 @@
     window.Dom.clear(grid);
     if (!state.hits.length) {
       grid.append(h('div.empty', { style: { gridColumn: '1/-1' } }, h('div.empty-icon', null, '🈳'),
-        state.query ? `没有找到「${state.query}」相关资源 —— 试试更短的词或换英文名` : '没有结果'));
+        state.query ? `没有找到「${state.query}」相关资源 —— 试试更长的关键词或换英文名` : '没有结果'));
       return;
     }
     for (const hit of state.hits) {
@@ -568,7 +510,6 @@
       h('button.btn.btn-sm.pressable', { disabled: page >= totalPages ? true : null, onclick: () => { doSearch(page + 1); document.getElementById('main').scrollTo(0, 0); } }, '下一页 ›'),
     );
     grid.append(pager);
-    scheduleLocalization();
   }
 
   function resTableHead() {
@@ -602,10 +543,10 @@
     },
       img,
       h('div.res-main', { style: { minWidth: 0 } },
-        h('div.res-title.ellipsis', { title: hitTitleAttr(hit) }, titleChildren(hit)),
-        h('div.res-desc.res-row-desc', { title: hit.description || '' }, displayDescription(hit)),
+        h('div.res-title.ellipsis', { title: hit.title }, hit.title),
+        h('div.res-desc.res-row-desc', { title: hit.description || '' }, hit.description || ''),
         h('div.res-tags', null,
-          tags.map((c) => h('span.badge', { title: c }, categoryZh(c))),
+          tags.map((c) => h('span.badge', null, c)),
           hit.author ? h('span.faint.ellipsis', { title: hit.author, style: { minWidth: 0, flex: '1' } }, hit.author) : null,
         ),
       ),
@@ -631,8 +572,8 @@
       onclick: () => showVersions(hit, hit.__src || state.source),
     },
       img,
-      h('div.res-title', { title: hitTitleAttr(hit) }, titleChildren(hit)),
-      h('div.res-desc', { title: hit.description || '' }, displayDescription(hit)),
+      h('div.res-title', null, hit.title),
+      h('div.res-desc', null, hit.description || ''),
       h('div.res-meta', null,
         hit.__src ? h('span.badge.' + (hit.__src === 'curseforge' ? 'badge-orange' : 'badge-green'), null, hit.__src === 'curseforge' ? 'CF' : 'MR') : null,
         h('span', null, `⬇ ${fmtNum(hit.downloads)}`),
@@ -640,7 +581,7 @@
         h('span.ellipsis.grow', null, hit.author || ''),
       ),
       h('div.row.row-wrap', { style: { gap: '4px' } },
-        (hit.categories || []).slice(0, 3).map((c) => h('span.badge', { title: c }, categoryZh(c))),
+        (hit.categories || []).slice(0, 3).map((c) => h('span.badge', null, c)),
         h('span.badge.badge-blue', null, hit.versions && hit.versions.length ? hit.versions[hit.versions.length - 1] : ''),
       ),
     );
@@ -724,101 +665,9 @@
     });
   }
 
-  /** 展示必需前置选择弹窗；返回 { selected: [key...] } 或 null（取消）。 */
-  function chooseDependencies(plan, hit) {
-    return new Promise((resolve) => {
-      const deps = Array.isArray(plan && plan.dependencies) ? plan.dependencies : [];
-      const autoDeps = Array.isArray(plan && plan.autoDependencies) ? plan.autoDependencies : [];
-      const missing = Array.isArray(plan && plan.missingDeps) ? plan.missingDeps : [];
-      const checks = [];
-      let modal = null;
-      const updateLabel = () => {
-        const count = checks.filter((c) => c.checked).length;
-        if (!confirmBtn) return;
-        confirmBtn.textContent = count ? `安装（含 ${count} 个前置）` : '确认安装（不含前置）';
-      };
-      const confirmBtn = h('button.btn.btn-primary.pressable', {
-        onclick: () => {
-          if (!modal) return;
-          modal.close({ selected: checks.filter((c) => c.checked).map((c) => c.dataset.key) });
-        },
-      }, '安装');
-      modal = window.Modal.open({
-        title: `选择前置 · ${hit.__zhTitle || hit.title}`,
-        size: 'lg',
-        body: (el) => {
-          el.append(h('div.muted', { style: { marginBottom: '4px' } },
-            `即将安装主文件「${plan && plan.main ? plan.main.filename : ''}」，请选择要一起下载的前置：`));
-          if (autoDeps.length) {
-            el.append(h('div.faint', { style: { marginBottom: '4px' } },
-              `自动附带（无需选择）：${autoDeps.map((d) => d.title || d.filename).join('、')}`));
-          }
-          if (missing.length) {
-            el.append(h('div.faint', { style: { marginBottom: '4px', color: 'var(--warning, #d79a3b)' } },
-              `未找到适配版本：${missing.map((d) => d.title || d.projectId).join('、')}，将跳过`));
-          }
-          const tools = h('div.row', { style: { gap: '6px', marginTop: '8px' } },
-            h('button.btn.btn-ghost.btn-xs', { onclick: () => { checks.forEach((c) => { c.checked = true; }); updateLabel(); } }, '全选'),
-            h('button.btn.btn-ghost.btn-xs', { onclick: () => { checks.forEach((c) => { c.checked = false; }); updateLabel(); } }, '全不选'),
-            h('span.spacer'),
-            h('span.faint', null, 'Fabric API 已自动跳过提示'),
-          );
-          const list = h('div.res-dep-list');
-          const nameEls = [];
-          for (const d of deps) {
-            const cb = h('input', {
-              type: 'checkbox',
-              checked: true,
-              dataset: { key: String(d.key || d.filename || '') },
-              onchange: updateLabel,
-            });
-            cb.checked = true;
-            const nameEl = h('div.res-dep-name', { title: d.title || d.projectId || '' }, d.title || d.projectId || d.filename || '');
-            const sub = [d.versionNumber, d.filename, d.size ? window.Dom.fmtSize(d.size) : '']
-              .filter(Boolean).join(' · ');
-            nameEls.push({ el: nameEl, title: d.title || '' });
-            checks.push(cb);
-            list.append(h('label.res-dep-item', null,
-              cb,
-              h('div.grow', { style: { minWidth: 0 } },
-                nameEl,
-                sub ? h('div.res-dep-file', { title: sub }, sub) : null,
-              ),
-            ));
-          }
-          el.append(tools, list);
-          updateLabel();
-          if (window.smcl && typeof window.smcl.contentLocalize === 'function') {
-            const titles = [...new Set(deps.map((d) => d.title).filter(Boolean))];
-            if (titles.length) {
-              Promise.resolve(window.smcl.contentLocalize({ titles })).then((map) => {
-                if (!map) return;
-                for (const { el: nameEl, title } of nameEls) {
-                  const item = map[title];
-                  if (!item || !item.zh) continue;
-                  nameEl.title = `${item.zh} (${title})`;
-                  window.Dom.clear(nameEl);
-                  nameEl.append(item.zh);
-                  if (item.zh !== title) nameEl.append(h('span.res-title-orig', null, title));
-                }
-              }).catch(() => {});
-            }
-          }
-        },
-        footer: [
-          h('button.btn', { onclick: () => { if (modal) modal.close({ selected: [] }); } }, '仅安装主文件'),
-          h('span.spacer'),
-          h('button.btn', { onclick: () => { if (modal) modal.close(null); } }, '取消'),
-          confirmBtn,
-        ],
-      });
-      modal.then((result) => resolve(result && Array.isArray(result.selected) ? result : null)).catch(() => resolve(null));
-    });
-  }
-
   async function showVersions(hit, sourceOverride) {
     const source = sourceOverride || state.source;
-    const modal = window.Modal.open({ title: hit.__zhTitle || hit.title, size: 'lg' });
+    const modal = window.Modal.open({ title: hit.title, size: 'lg' });
     const body = modal.bodyEl;
     body.append(h('div.skeleton', { style: { height: '160px' } }));
     const PAGE = 50;
@@ -885,13 +734,11 @@
       src: hit.iconUrl || 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
       onerror: (e) => { e.target.style.visibility = 'hidden'; },
     });
-    const headerTitle = h('div.res-title', { title: hitTitleAttr(hit) }, titleChildren(hit));
-    const headerDesc = h('div.res-desc', { title: hit.description || '' }, displayDescription(hit));
     body.append(h('div.res-vhead', null,
       icon,
       h('div.grow', { style: { minWidth: 0 } },
-        headerTitle,
-        headerDesc,
+        h('div.res-title', null, hit.title),
+        h('div.res-desc', null, hit.description || ''),
         h('div.res-meta', null,
           h('span.badge.' + (source === 'curseforge' ? 'badge-orange' : 'badge-green'), null, sourceLabel),
           h('span', null, '⬇ ' + fmtNum(hit.downloads)),
@@ -899,19 +746,6 @@
         ),
       ),
     ));
-    // 弹窗打开时若标题尚未翻译，后台补一次中文展示（不阻塞版本列表）
-    if (!hit.__zhTitle && !hit.__locTried && window.smcl && typeof window.smcl.contentLocalize === 'function') {
-      hit.__locTried = true;
-      Promise.resolve(window.smcl.contentLocalize({ titles: [hit.title] })).then((map) => {
-        const item = map && map[hit.title];
-        if (!item || !item.zh) return;
-        hit.__zhTitle = item.zh;
-        if (item.desc) hit.__zhDesc = item.desc;
-        applyTitleTo(headerTitle, hit);
-        headerDesc.textContent = displayDescription(hit);
-        if (item.desc) headerDesc.title = item.desc;
-      }).catch(() => {});
-    }
 
     const loaderNames = { neoforge: 'NeoForge', forge: 'Forge', fabric: 'Fabric', quilt: 'Quilt' };
     const loaderOrder = { NeoForge: 0, Forge: 1, Fabric: 2, Quilt: 3, '原版': 4 };
@@ -1100,8 +934,8 @@
                 ? { id: filters.instance, dir: filters.instanceDir }
                 : null);
               if (!pick) { btn.disabled = false; btn.textContent = '安装'; return; }
+              btn.textContent = '安装中…';
               if (pick.custom) {
-                btn.textContent = '安装中…';
                 const r = await window.smcl.contentInstall({
                   source, projectId: hit.id, versionId: v.id, customDir: pick.dir, dir: pick.dir, type: state.type,
                 });
@@ -1111,30 +945,11 @@
               }
               const target = (window.Store.get('installed') || []).find((x) => x.id === pick.id && (!pick.dir || x.dir === pick.dir))
                 || (window.Store.get('installed') || []).find((x) => x.id === pick.id);
-              const installBase = {
+              const r = await window.smcl.contentInstall({
                 source, projectId: hit.id, versionId: v.id, instance: pick.id,
                 dir: (target && target.dir) || pick.dir, type: state.type,
-              };
-              let selectedDependencies;
-              if (typeof window.smcl.contentPlan === 'function') {
-                btn.textContent = '检查前置…';
-                const plan = await window.smcl.contentPlan(installBase);
-                if (plan && Array.isArray(plan.dependencies) && plan.dependencies.length) {
-                  btn.textContent = '选择前置…';
-                  const chosen = await chooseDependencies(plan, hit);
-                  if (!chosen) { btn.disabled = false; btn.textContent = '安装'; return; }
-                  selectedDependencies = chosen.selected;
-                }
-              }
-              btn.textContent = '安装中…';
-              const r = await window.smcl.contentInstall({
-                ...installBase,
-                ...(selectedDependencies ? { selectedDependencies } : {}),
               });
-              const depCount = r.files.filter((f) => f.dep).length;
-              const mainFiles = r.files.filter((f) => !f.dep).map((f) => f.filename).join('、')
-                || (r.files[0] && r.files[0].filename) || '';
-              window.Toast.success(`已安装 ${mainFiles}${depCount ? `（含 ${depCount} 个前置）` : ''}`);
+              window.Toast.success(`已安装 ${r.files.map((f) => f.filename).join('、')}${r.files.length > 1 ? '（含依赖）' : ''}`);
               modal.close(true);
             } catch (err) {
               window.Toast.error(err.message.replace(/^Error: /, ''));
