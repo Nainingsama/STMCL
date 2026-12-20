@@ -35,6 +35,8 @@
 
   const locCache = new Map(); // title -> { zh, desc }
   const locPending = new Set();
+  const projectInfoCache = new Map();
+  const projectInfoPending = new Map();
 
   let rootEl = null;
   let searchInput = null;
@@ -134,12 +136,57 @@
     return el;
   }
 
+  function refreshLocalizedNodes() {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('[data-loc-title]').forEach((el) => {
+      const title = el.dataset.locTitle;
+      if (title) fillTitleEl(el, { title });
+    });
+    rootEl.querySelectorAll('[data-loc-desc]').forEach((el) => {
+      const title = el.dataset.locDesc;
+      const loc = locOf(title);
+      if (loc && loc.desc) el.textContent = loc.desc;
+      else if (el.dataset.origDesc) el.textContent = el.dataset.origDesc;
+    });
+  }
+
+  function projectInfoKey(source, projectId) {
+    return `${source || 'modrinth'}:${projectId}`;
+  }
+
+  function getProjectInfo(source, projectId) {
+    return projectInfoCache.get(projectInfoKey(source, projectId)) || null;
+  }
+
+  function loadProjectInfo(source, projectId) {
+    const key = projectInfoKey(source, projectId);
+    if (projectInfoCache.has(key)) return Promise.resolve(projectInfoCache.get(key));
+    if (projectInfoPending.has(key)) return projectInfoPending.get(key);
+    if (!window.smcl || typeof window.smcl.contentProjectMeta !== 'function') return Promise.resolve(null);
+    const pending = Promise.resolve(window.smcl.contentProjectMeta({ source, projectId }))
+      .then((info) => {
+        if (!info) return null;
+        const normalized = {
+          ...info,
+          id: String(info.id || projectId),
+          source: info.source || source,
+          title: info.title || String(projectId),
+        };
+        projectInfoCache.set(key, normalized);
+        return normalized;
+      })
+      .catch(() => null)
+      .finally(() => projectInfoPending.delete(key));
+    projectInfoPending.set(key, pending);
+    return pending;
+  }
+
   function requestLocalization(hits) {
     if (!window.smcl || typeof window.smcl.contentLocalize !== 'function') return;
     const titles = [];
     for (const hit of hits || []) {
       const title = hit && hit.title;
-      if (!title || locCache.has(title) || locPending.has(title)) continue;
+      if (!title || /^\d+$/.test(String(title)) || locCache.has(title) || locPending.has(title)) continue;
       locPending.add(title);
       titles.push(title);
       if (titles.length >= 24) break;
@@ -151,6 +198,7 @@
         const item = map && map[title];
         locCache.set(title, item && item.zh ? { zh: item.zh, desc: item.desc || '' } : { zh: '', desc: '' });
       }
+      refreshLocalizedNodes();
       if (state.view === 'list') {
         if (!state.loading && resultsHost) {
           const scroller = scrollParent();
@@ -640,7 +688,6 @@
     if (!hit) return;
     const scroller = scrollParent();
     if (scroller) listScrollTop = scroller.scrollTop;
-    const activeGv = filters.gameVersion && filters.gameVersion !== '' ? String(filters.gameVersion) : 'all';
     state.view = 'detail';
     state.detail = {
       hit,
@@ -648,8 +695,8 @@
       meta: null,
       versions: [],
       knownGv: new Set(),
-      activeGv,
-      loaderFilter: state.type === 'mod' ? String(filters.loader || '') : '',
+      series: 'all',
+      openKey: null,
       loading: true,
       loadingMore: false,
       error: '',
@@ -735,8 +782,6 @@
     }
     drawDetailBody();
     try {
-      const gv = d.activeGv && d.activeGv !== 'all' ? d.activeGv : undefined;
-      const loader = d.loaderFilter || undefined;
       const offset = append ? d.versions.length : 0;
       const metaPromise = d.meta
         ? Promise.resolve(d.meta)
@@ -747,7 +792,7 @@
         metaPromise,
         window.smcl.contentVersions({
           source: d.source, projectId: d.hit.id, type: state.type,
-          gameVersion: gv, loader, offset, limit: 50,
+          offset, limit: 100,
         }),
       ]);
       if (!state.detail || state.detail !== d || seq !== d.seq) return;
@@ -773,7 +818,7 @@
       } else {
         d.versions = arr;
       }
-      d.hasMore = arr.length >= 50;
+      d.hasMore = arr.length >= 100;
       d.loading = false;
       d.loadingMore = false;
       d.error = '';
@@ -786,43 +831,222 @@
     if (state.detail === d) drawDetailBody();
   }
 
+  function parseMc(v) {
+    const m = String(v || '').match(/^(\d+)\.(\d+)/);
+    if (!m) return null;
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    return { major, minor, series: major === 1 ? `1.${minor}` : `${major}.${minor}` };
+  }
+
+  function mcSeries(v) {
+    const p = parseMc(v);
+    return p ? p.series : '';
+  }
+
+  function isOldMc(v) {
+    const p = parseMc(v);
+    if (!p) return true;
+    if (p.major >= 26) return false;
+    return p.major === 1 && p.minor < 12;
+  }
+
+  function primaryMcOf(v) {
+    const gvs = (v.gameVersions || []).map(String).filter((g) => /^\d/.test(g));
+    return gvs.find((g) => /^\d+\.\d+/.test(g)) || gvs[0] || '其他';
+  }
+
+  function loaderKeyOf(v) {
+    const lds = (v.loaders || []).map((x) => String(x).toLowerCase());
+    return ['neoforge', 'forge', 'fabric', 'quilt'].find((x) => lds.includes(x)) || '';
+  }
+
+  function loaderOrderIndex(key) {
+    const order = ['neoforge', 'forge', 'fabric', 'quilt', ''];
+    const i = order.indexOf(key);
+    return i < 0 ? 9 : i;
+  }
+
+  function buildSeriesTabs(d) {
+    const modern = new Set();
+    let hasOld = false;
+    const add = (raw) => {
+      const v = String(raw || '');
+      const p = parseMc(v);
+      if (p) {
+        if (isOldMc(v)) hasOld = true;
+        else modern.add(p.series);
+      } else if (/^\d/.test(v)) {
+        hasOld = true;
+      }
+    };
+    for (const g of d.knownGv) add(g);
+    for (const v of d.versions) {
+      for (const g of v.gameVersions || []) add(g);
+    }
+    const list = [...modern].sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }));
+    const tabs = [{ key: 'all', label: '全部' }, ...list.map((s) => ({ key: s, label: s }))];
+    if (hasOld) tabs.push({ key: '__old__', label: '远古版' });
+    return tabs;
+  }
+
+  function buildVersionGroups(versions, source) {
+    const map = new Map();
+    for (const v of versions) {
+      const gv = primaryMcOf(v);
+      const loaderKey = loaderKeyOf(v);
+      const key = `${loaderKey || 'vanilla'}|${gv}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          gv,
+          loaderKey,
+          label: state.type === 'mod' ? `${LOADER_LABEL[loaderKey] || '原版'} ${gv}` : gv,
+          items: [],
+          depMap: new Map(),
+        });
+      }
+      const g = map.get(key);
+      g.items.push(v);
+      for (const dep of v.dependencies || []) {
+        if (String(dep.type || '').toLowerCase() !== 'required' || !dep.projectId) continue;
+        const id = String(dep.projectId);
+        if (!g.depMap.has(id)) {
+          g.depMap.set(id, { projectId: id, title: dep.title || '', source });
+        }
+      }
+    }
+    const groups = [...map.values()];
+    for (const g of groups) {
+      g.items.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+      g.deps = [...g.depMap.values()];
+      delete g.depMap;
+    }
+    groups.sort((a, b) => String(b.gv).localeCompare(String(a.gv), 'zh-CN', { numeric: true })
+      || loaderOrderIndex(a.loaderKey) - loaderOrderIndex(b.loaderKey));
+    return groups;
+  }
+
+  function prereqCard(dep, source) {
+    const card = h('button.pcl-prereq-card', { type: 'button', title: '查看前置资源详情' });
+    const fill = (data) => {
+      const hit = data || {
+        id: String(dep.projectId),
+        title: dep.title || String(dep.projectId),
+        description: '',
+        author: '',
+        downloads: 0,
+        follows: 0,
+        iconUrl: '',
+        dateModified: '',
+        categories: [],
+        source,
+      };
+      const title = hit.title || dep.title || String(dep.projectId);
+      window.Dom.clear(card);
+      const icon = h('div.pcl-prereq-icon');
+      if (hit.iconUrl) {
+        const img = h('img', {
+          src: hit.iconUrl,
+          alt: '',
+          loading: 'lazy',
+          onerror: () => { img.style.display = 'none'; },
+        });
+        icon.append(img);
+      } else {
+        icon.append(h('span.pcl-res-icon-letter', null, String(title || '?').trim().slice(0, 1).toUpperCase()));
+      }
+      const nameEl = h('div.pcl-prereq-name', { dataset: { locTitle: title } });
+      fillTitleEl(nameEl, { title });
+      const origDesc = hit.description || '';
+      const descEl = h('div.pcl-prereq-desc', { dataset: { locDesc: title, origDesc } },
+        descOf({ title, description: origDesc }) || '暂无简介');
+      const updatedMs = Date.parse(hit.dateModified || '');
+      card.append(
+        icon,
+        h('div.pcl-prereq-main', null,
+          nameEl,
+          descEl,
+          h('div.pcl-prereq-meta', null,
+            (hit.categories || []).slice(0, 1).map((c) => h('span.badge', { title: c }, categoryZh(c))),
+            hit.downloads ? h('span', null, `⬇ ${fmtNum(hit.downloads)}`) : null,
+            updatedMs ? h('span', null, `更新 ${fmtDate(updatedMs)}`) : null,
+            h('span', null, source === 'curseforge' ? 'CurseForge' : 'Modrinth'),
+          ),
+        ),
+      );
+      const openHit = {
+        ...hit,
+        id: String(hit.id || dep.projectId),
+        title,
+        source: hit.source || source,
+      };
+      card.onclick = () => showDetail(openHit, openHit.source);
+      requestLocalization([openHit]);
+    };
+    const cached = getProjectInfo(source, dep.projectId);
+    fill(cached);
+    if (!cached) {
+      loadProjectInfo(source, dep.projectId).then((info) => {
+        if (card.isConnected && info) fill(info);
+      });
+    }
+    return card;
+  }
+
+  function versionGroupNode(group, d) {
+    const open = d.openKey === group.key;
+    const head = h('button.pcl-vgroup-head', {
+      type: 'button',
+      'aria-expanded': open ? 'true' : 'false',
+      onclick: () => {
+        d.openKey = open ? '' : group.key;
+        drawDetailBody();
+      },
+    },
+      h('span.pcl-vgroup-title', null, group.label),
+      h('span.pcl-vgroup-count', null, `${group.items.length} 个版本`),
+      h('span.pcl-vgroup-chev', null, open ? '⌃' : '⌄'),
+    );
+    const wrap = h('div.card.pcl-vgroup' + (open ? '.open' : ''), null, head);
+    if (open) {
+      const body = h('div.pcl-vgroup-body');
+      if (group.deps.length) {
+        body.append(h('div.pcl-vgroup-sec', null, '前置资源'));
+        const prereqList = h('div.pcl-prereq-list');
+        for (const dep of group.deps) prereqList.append(prereqCard(dep, d.source));
+        body.append(prereqList);
+      }
+      body.append(h('div.pcl-vgroup-sec', null, '版本列表'));
+      const list = h('div.pcl-version-list');
+      for (const v of group.items) {
+        const row = versionRow(v, d.hit, d.source);
+        if (row) list.append(row);
+      }
+      body.append(list);
+      wrap.append(body);
+    }
+    return wrap;
+  }
+
   function drawDetailBody() {
     if (!detailBodyHost || !state.detail) return;
     const d = state.detail;
     window.Dom.clear(detailBodyHost);
-    const gvTabs = [...d.knownGv].sort((a, b) => b.localeCompare(a, 'zh-CN', { numeric: true }));
-    const tabBtn = (value, label) => h('button.pcl-vtab' + (d.activeGv === value ? '.active' : ''), {
-      type: 'button',
-      onclick: () => {
-        if (d.activeGv === value) return;
-        d.activeGv = value;
-        d.versions = [];
-        d.hasMore = false;
-        d.error = '';
-        fetchDetailVersions({ reset: true });
-      },
-    }, label);
-    const tabs = h('div.pcl-vtabs', null, tabBtn('all', '全部版本'), ...gvTabs.map((g) => tabBtn(g, g)));
-    const loaderSel = state.type === 'mod' ? h('select.select.pcl-filter-select', {
-      onchange: () => {
-        d.loaderFilter = loaderSel.value || '';
-        d.versions = [];
-        d.hasMore = false;
-        d.error = '';
-        fetchDetailVersions({ reset: true });
-      },
-    }) : null;
-    if (loaderSel) {
-      loaderSel.append(h('option', { value: '' }, '全部加载器'));
-      for (const key of LOADER_ORDER.slice(1)) loaderSel.append(h('option', { value: key }, LOADER_LABEL[key]));
-      loaderSel.value = d.loaderFilter || '';
+    const tabs = h('div.pcl-vtabs');
+    for (const tab of buildSeriesTabs(d)) {
+      tabs.append(h('button.pcl-vtab' + (d.series === tab.key ? '.active' : ''), {
+        type: 'button',
+        onclick: () => {
+          if (d.series === tab.key) return;
+          d.series = tab.key;
+          d.openKey = null;
+          drawDetailBody();
+        },
+      }, tab.label));
     }
     detailBodyHost.append(h('div.pcl-detail-controls', null,
       h('div.pcl-detail-vtabs-wrap', null, tabs),
-      loaderSel ? h('label.pcl-filter.pcl-detail-loader', null,
-        h('span.pcl-filter-label', null, '加载器'),
-        loaderSel,
-      ) : null,
     ));
 
     if (d.error && !d.versions.length) {
@@ -836,32 +1060,38 @@
       return;
     }
     if (d.loading && !d.versions.length) {
-      const box = h('div.pcl-version-table');
-      box.append(h('div.pcl-version-head', null,
-        h('span'), h('span', null, '版本'), h('span', null, '游戏版本'),
-        h('span', null, '加载器'), h('span', null, '大小'), h('span', null, '更新'), h('span'),
-      ));
-      for (let i = 0; i < 5; i += 1) box.append(h('div.skeleton.pcl-vskel'));
-      detailBodyHost.append(box);
+      const host = h('div.pcl-vgroups');
+      for (let i = 0; i < 3; i += 1) host.append(h('div.skeleton.pcl-vgroup-skel'));
+      detailBodyHost.append(host);
       return;
     }
-    if (!d.versions.length) {
-      detailBodyHost.append(h('div.empty', null,
-        h('div.empty-icon', null, '📦'),
-        d.activeGv !== 'all' ? `游戏版本 ${d.activeGv} 没有可用文件` : '该资源没有可用版本',
-      ));
-      return;
+
+    const allGroups = buildVersionGroups(d.versions, d.source);
+    const groups = allGroups.filter((g) => {
+      if (d.series === 'all') return true;
+      if (d.series === '__old__') return isOldMc(g.gv);
+      return mcSeries(g.gv) === d.series;
+    });
+    if (groups.length) {
+      if (d.openKey === null || (d.openKey && !groups.some((g) => g.key === d.openKey))) {
+        d.openKey = groups[0].key;
+      }
     }
     if (d.error) {
       detailBodyHost.append(h('div.pcl-detail-warn', null, `加载更多失败：${d.error}`));
     }
-    const table = h('div.pcl-version-table');
-    table.append(h('div.pcl-version-head', null,
-      h('span'), h('span', null, '版本'), h('span', null, '游戏版本'),
-      h('span', null, '加载器'), h('span', null, '大小'), h('span', null, '更新'), h('span'),
-    ));
-    for (const v of d.versions) table.append(versionRow(v, d.hit, d.source));
-    detailBodyHost.append(table);
+    if (!groups.length) {
+      detailBodyHost.append(h('div.empty', null,
+        h('div.empty-icon', null, '📦'),
+        d.versions.length
+          ? (d.hasMore ? '该 MC 版本分类下暂无已加载版本，可点击下方加载更多' : '该 MC 版本分类下没有可用版本')
+          : '该资源没有可用版本',
+      ));
+    } else {
+      const host = h('div.pcl-vgroups');
+      for (const g of groups) host.append(versionGroupNode(g, d));
+      detailBodyHost.append(host);
+    }
     if (d.hasMore) {
       detailBodyHost.append(h('div.pcl-detail-more', null,
         h('button.btn.btn-ghost.btn-sm.pressable', {
@@ -879,31 +1109,28 @@
     if (!file) return null;
     const type = String(v.versionType || 'release').toLowerCase();
     const beta = type === 'beta' || type === 'alpha';
-    const gvs = (v.gameVersions || []).filter((g) => /^\d/.test(String(g)));
     const loaders = (v.loaders || []).map((x) => LOADER_LABEL[String(x).toLowerCase()] || String(x));
     const deps = (v.dependencies || []).filter((dep) => String(dep.type || '').toLowerCase() === 'required');
     const dateMs = Date.parse(v.date || '');
+    const metaParts = [
+      loaders.length ? loaders.join(' / ') : '原版',
+      file.filename,
+      deps.length ? `${deps.length} 项前置` : '',
+      Number.isFinite(dateMs) ? `更新于 ${fmtRelative(dateMs)}` : '',
+      beta ? (type === 'alpha' ? 'Alpha' : '测试版') : '',
+    ].filter(Boolean);
     const btn = h('button.btn.btn-primary.btn-sm.pressable.pcl-vdownload', { type: 'button' }, '下载');
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       startInstall(v, hit, source, btn);
     });
-    return h('div.pcl-version-row', null,
+    return h('div.pcl-vrow', null,
       h('span.pcl-vbadge' + (beta ? '.beta' : ''), { title: type === 'alpha' ? 'Alpha' : type === 'beta' ? 'Beta' : 'Release' },
         beta ? (type === 'alpha' ? 'A' : 'B') : 'R'),
-      h('div.pcl-vmain', null,
+      h('div.pcl-vrow-main', null,
         h('div.pcl-vname.ellipsis', { title: v.versionNumber || v.name || file.filename }, v.versionNumber || v.name || file.filename),
-        h('div.pcl-vfile.ellipsis', { title: file.filename }, file.filename),
-        deps.length ? h('div.pcl-vdeps.ellipsis', { title: deps.map((x) => x.title || x.projectId).join('、') },
-          '前置：' + deps.map((x) => x.title || x.projectId).join('、')) : null,
+        h('div.pcl-vmeta', { title: metaParts.join(' · ') }, metaParts.join(' · ')),
       ),
-      h('div.pcl-vgvs', null,
-        gvs.slice(0, 3).map((g) => h('span.badge', null, g)),
-        gvs.length > 3 ? h('span.faint', null, `+${gvs.length - 3}`) : null,
-      ),
-      h('div.pcl-vloaders', null, loaders.length ? loaders.join(' / ') : '原版'),
-      h('div.pcl-vsize.tnum', null, fmtSize(file.size)),
-      h('div.pcl-vdate', null, Number.isFinite(dateMs) ? fmtDate(dateMs) : '—'),
       btn,
     );
   }

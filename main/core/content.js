@@ -260,6 +260,51 @@ function searchCached(q) {
 }
 
 const MCMOD_SEARCH_BASE = 'https://search.mcmod.cn/s?key=';
+const MCMOD_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+let mcmodQueueTail = Promise.resolve();
+let mcmodLastAt = 0;
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * MC百科搜索页会限流（「搜索太频繁，请稍后再试」），这里串行排队并保留间隔，
+ * 遇到限流页自动等待重试，避免并发查询导致整批译名失败。
+ */
+function mcmodFetchHtml(url) {
+  const run = async () => {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const wait = mcmodLastAt + 180 - Date.now();
+      if (wait > 0) await sleepMs(wait);
+      mcmodLastAt = Date.now();
+      try {
+        const html = String(await net.fetchJson(url, {
+          raw: true,
+          timeout: 6000,
+          retries: 0,
+          headers: {
+            'User-Agent': MCMOD_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+          },
+        }));
+        if (/搜索太频繁|请稍后再试/.test(html) && !/class\/\d+\.html/.test(html)) {
+          mcmodLastAt = Date.now() + 800 + attempt * 400;
+          continue;
+        }
+        return html;
+      } catch (e) {
+        if (attempt === 3) throw e;
+        await sleepMs(500 + attempt * 400);
+      }
+    }
+    return '';
+  };
+  const pending = mcmodQueueTail.then(run, run);
+  mcmodQueueTail = pending.catch(() => {});
+  return pending;
+}
 
 function decodeHtmlEntities(text) {
   return String(text || '')
@@ -276,6 +321,11 @@ function stripHtmlText(text) {
   return decodeHtmlEntities(String(text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
 }
 
+/** MC百科标题常用「[缩写] 中文名」格式，展示时去掉前置缩写标签，与 PCL 保持一致。 */
+function cleanZhModName(text) {
+  return String(text || '').replace(/^\s*(?:\[[^\]]{1,24}\]\s*)+/, '').trim();
+}
+
 /** 解析 search.mcmod.cn 结果页：标题形如「中文名 (English Name)」，附带一段简介。 */
 function parseMcmodResults(html) {
   const source = String(html || '');
@@ -287,10 +337,17 @@ function parseMcmodResults(html) {
     const mcmodId = m[1];
     const title = stripHtmlText(m[2]);
     const pair = title.match(/^(.*?)\s*[（(]([^()（）]{2,90})[)）]\s*$/);
-    if (!pair) continue;
-    const zh = pair[1].trim();
-    const en = pair[2].trim();
-    if (!zh || !en || !/[a-zA-Z]{2,}/.test(en)) continue;
+    let zh = '';
+    let en = '';
+    if (pair) {
+      zh = cleanZhModName(pair[1]);
+      en = pair[2].trim();
+      if (!zh || !en || !/[a-zA-Z]{2,}/.test(en)) continue;
+    } else {
+      // MC百科没有中文名时标题本身就是英文名，保留该条用于判断「已查询到但无中文译名」。
+      en = title.trim();
+      if (!en || !/[a-zA-Z]{2,}/.test(en)) continue;
+    }
     const key = mcmodId + '|' + en.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -337,12 +394,13 @@ async function chineseAlias(query) {
   const cached = cacheGet(aliasCache, q, 7 * 24 * 60 * 60 * 1000);
   if (cached) return cached;
   const url = MCMOD_SEARCH_BASE + encodeURIComponent(q);
-  const html = await net.fetchJson(url, { raw: true, timeout: 4000, retries: 0, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' } });
+  const html = await mcmodFetchHtml(url);
   const out = [];
   const seenEn = new Set();
   for (const item of parseMcmodResults(html)) {
+    if (!item.en || !item.zh) continue;
     const enKey = item.en.toLowerCase();
-    if (!item.en || seenEn.has(enKey)) continue;
+    if (seenEn.has(enKey)) continue;
     seenEn.add(enKey);
     out.push({ mcmodId: item.mcmodId, zh: item.zh, en: item.en });
     if (out.length >= 5) break;
@@ -352,7 +410,7 @@ async function chineseAlias(query) {
 }
 
 /**
- * 为英文资源标题/简介补充中文展示（离线反向译名优先，缺失项按英文原标题查 MC百科）。
+ * 为英文资源标题/简介补充中文展示：以 MC百科 为准，未命中时再回退离线译名库。
  * 仅作为界面显示层缓存，不修改搜索结果本身。
  */
 async function localizeProjects(payload) {
@@ -374,33 +432,52 @@ async function localizeProjects(payload) {
     while (queue.length) {
       const title = queue.shift();
       const key = title.toLowerCase();
-      const localZh = translation.reverseLookup(title);
-      if (localZh && localZh.toLowerCase() !== key) {
-        result[title] = { zh: localZh, desc: '', source: 'offline' };
-        continue;
-      }
-      const cached = cacheGet(localizeCache, key, 7 * 24 * 60 * 60 * 1000);
+      const fallbackLocal = () => {
+        const localZh = translation.reverseLookup(title);
+        if (localZh && localZh.toLowerCase() !== key) {
+          return { zh: localZh, desc: '', source: 'offline' };
+        }
+        return null;
+      };
+      const cacheKey = 'v2:' + key;
+      const cached = cacheGet(localizeCache, cacheKey, 7 * 24 * 60 * 60 * 1000);
       if (cached !== null) {
         if (cached && cached.zh) result[title] = cached;
+        else {
+          const fb = fallbackLocal();
+          if (fb) result[title] = fb;
+        }
         continue;
       }
       let value = null;
+      let networkOk = false;
       try {
-        const html = await net.fetchJson(MCMOD_SEARCH_BASE + encodeURIComponent(title), {
-          raw: true, timeout: 2800, retries: 0, headers: { 'User-Agent': 'Mozilla/5.0 (SWUSTMCL)' },
-        });
-        const hit = matchMcmodByEnglish(parseMcmodResults(html), title);
-        if (hit && hit.zh && hit.zh.toLowerCase() !== key) {
-          value = { zh: hit.zh, desc: hit.desc || '', source: 'mcmod' };
-          translation.learn(hit.zh, hit.en || title);
+        const html = await mcmodFetchHtml(MCMOD_SEARCH_BASE + encodeURIComponent(title));
+        if (html && !/搜索太频繁|请稍后再试/.test(html)) {
+          networkOk = true;
+          const hit = matchMcmodByEnglish(parseMcmodResults(html), title);
+          if (hit && hit.zh && hit.zh.toLowerCase() !== key) {
+            value = { zh: hit.zh, desc: hit.desc || '', source: 'mcmod' };
+            translation.learn(hit.zh, hit.en || title);
+          }
         }
       } catch {}
-      const stored = value || { zh: '', desc: '' };
-      cacheSet(localizeCache, key, stored, 600, 'content-localize.json');
-      if (value) result[title] = value;
+      if (value) {
+        cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
+        result[title] = value;
+      } else {
+        // 成功访问 MC百科但无中文译名（或名称本身是英文）时以 MC百科为准，
+        // 只有网络失败时才回退离线译名库，避免内置译名与 MC百科不一致。
+        if (networkOk) {
+          cacheSet(localizeCache, cacheKey, { zh: '', desc: '' }, 600, 'content-localize.json');
+        } else {
+          const fb = fallbackLocal();
+          if (fb) result[title] = fb;
+        }
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, () => worker()));
   return result;
 }
 
@@ -828,7 +905,9 @@ async function versions(source, projectId, q = {}) {
           hashSha1: '',
           primary: true,
         }],
-        dependencies: [],
+        dependencies: (f.dependencies || [])
+          .filter((dep) => dep && Number(dep.relationType) === 3 && dep.modId)
+          .map((dep) => ({ projectId: String(dep.modId), title: '', type: 'required' })),
       });
     }
   }
@@ -844,19 +923,30 @@ async function versions(source, projectId, q = {}) {
   return result;
 }
 
-/** 项目支持的游戏版本/加载器，用于在版本弹窗里先展示完整标签，再按需加载文件。 */
+/** 项目信息：支持完整展示（前置资源卡片）以及项目支持的游戏版本/加载器。 */
 async function projectMeta(source, projectId) {
   ensureDiskCache();
   const cacheKey = ['meta', source || 'modrinth', projectId].join('\u0000');
   const cached = cacheGet(metaCache, cacheKey, VERSIONS_TTL);
-  if (cached) return cached;
+  if (cached && cached.title) return cached;
 
   let result;
   if (source !== 'curseforge') {
     const data = await net.fetchJson(`${MODRINTH}/project/${encodeURIComponent(projectId)}`, { timeout: 15000 });
     result = {
+      id: String(data.id || projectId),
+      slug: data.slug || '',
+      title: data.title || String(projectId),
+      description: data.description || '',
+      author: '',
+      downloads: Number(data.downloads) || 0,
+      follows: Number(data.followers) || 0,
+      iconUrl: data.icon_url || '',
+      dateModified: data.updated || data.date_modified || '',
+      categories: data.categories || [],
       gameVersions: (data.game_versions || []).filter((g) => /^\d/.test(String(g))),
       loaders: data.loaders || [],
+      source: 'modrinth',
     };
   } else {
     const data = await cfFetch(`/mods/${encodeURIComponent(projectId)}`, undefined, { timeout: 15000, retries: 1 });
@@ -867,8 +957,19 @@ async function projectMeta(source, projectId) {
       if (/^\d/.test(gv)) gvs.add(gv);
     }
     result = {
+      id: String(mod.id || projectId),
+      slug: mod.slug || '',
+      title: mod.name || String(projectId),
+      description: mod.summary || '',
+      author: (mod.authors && mod.authors[0] && mod.authors[0].name) || '',
+      downloads: Number(mod.downloadCount) || 0,
+      follows: Number(mod.thumbsUpCount) || 0,
+      iconUrl: (mod.logo && (mod.logo.thumbnailUrl || mod.logo.url)) || '',
+      dateModified: mod.dateModified || '',
+      categories: (mod.categories || []).slice(0, 6).map((c) => c.name).filter(Boolean),
       gameVersions: [...gvs].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse(),
       loaders: [],
+      source: 'curseforge',
     };
   }
   cacheSet(metaCache, cacheKey, result, 60, 'content-meta.json');

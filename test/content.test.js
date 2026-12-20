@@ -134,7 +134,7 @@ async function run() {
       const decoded = decodeURIComponent(text);
       queries.push(text);
       if (decoded.includes('key=TestModZZ')) {
-        return '<div class="result-item"><div class="head"><a target="_blank" href="https://www.mcmod.cn/class/9999.html">测试模组ZZ (<em>TestModZZ</em>)</a></div><div class="body">[h1=概述]这是一个&nbsp;中文简介，用于测试。</div></div>';
+        return '<div class="result-item"><div class="head"><a target="_blank" href="https://www.mcmod.cn/class/9999.html">[测试] 测试模组ZZ (<em>TestModZZ</em>)</a></div><div class="body">[h1=概述]这是一个&nbsp;中文简介，用于测试。</div></div>';
       }
       if (decoded.endsWith('key=红石测试')) {
         return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/123.html">红石测试 (<em>Redstone Test</em>)</a></div><div class="body">红石测试简介</div></div>';
@@ -151,6 +151,65 @@ async function run() {
     const alias2 = await content.chineseAlias('红石测试');
     assert.equal(alias2[0].en, 'Redstone Test');
     assert.ok(queries.every((q) => !/[?&]filter=mod/.test(q)), 'MC百科查询不应带 filter=mod');
+  });
+
+  await test('译名以 MC百科 为准，不混用离线内置译名', async () => {
+    const queries = [];
+    net.fetchJson = async (url) => {
+      const decoded = decodeURIComponent(String(url));
+      queries.push(decoded);
+      if (decoded.includes('key=Iris Shaders')) {
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/3697.html">Iris光影 (<em>Iris Shaders</em>)</a></div><div class="body">光影模组简介</div></div>';
+      }
+      if (decoded.includes('key=Just Enough Items')) {
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/459.html">[JEI] JEI物品管理器 (<em>Just Enough Items</em>)</a></div><div class="body">物品管理器简介</div></div>';
+      }
+      if (decoded.includes('key=Create')) {
+        return '<div class="result-item"><div class="head"><a href="https://www.mcmod.cn/class/2021.html"><em>Create</em></a></div><div class="body">纯英文标题</div></div>';
+      }
+      return '';
+    };
+    const loc = await content.localizeProjects({ titles: ['Iris Shaders', 'Just Enough Items', 'Create'] });
+    assert.equal(loc['Iris Shaders'].zh, 'Iris光影', '不能优先使用内置离线译名');
+    assert.equal(loc['Just Enough Items'].zh, 'JEI物品管理器', '应去掉 MC百科标题前缀');
+    assert.ok(!loc.Create || !loc.Create.zh, 'MC百科仅有英文名时不回退内置译名');
+    assert.ok(queries.some((q) => q.includes('key=Iris Shaders')));
+  });
+
+  await test('项目详情信息与 CurseForge 版本前置', async () => {
+    settings.save({ cfApiKey: 'test-key' });
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      if (text.includes('/mods/555/files')) {
+        return {
+          data: [{
+            id: 1, fileName: 'demo.jar', displayName: 'Demo 1', fileDate: '2026-01-01T00:00:00Z',
+            gameVersions: ['26.4.1', 'NeoForge'], fileLength: 10, downloadUrl: 'https://x/demo.jar',
+            releaseType: 1, dependencies: [{ modId: 777, relationType: 3 }, { modId: 888, relationType: 2 }],
+          }],
+        };
+      }
+      if (text.includes('/mods/555')) {
+        return {
+          data: {
+            id: 555, name: 'CF Demo', slug: 'cf-demo', summary: '摘要', authors: [{ name: 'Author' }],
+            downloadCount: 10, thumbsUpCount: 2, logo: { thumbnailUrl: 'https://img/logo.png' },
+            dateModified: '2026-01-01T00:00:00Z', categories: [{ name: 'Library' }],
+            latestFilesIndexes: [{ gameVersion: '26.4.1' }],
+          },
+        };
+      }
+      throw new Error('unexpected url ' + text);
+    };
+    const meta = await content.projectMeta('curseforge', '555');
+    assert.equal(meta.title, 'CF Demo');
+    assert.equal(meta.description, '摘要');
+    assert.equal(meta.iconUrl, 'https://img/logo.png');
+    assert.ok(meta.gameVersions.includes('26.4.1'));
+    const vers = await content.versions('curseforge', '555', { type: 'mod', offset: 0, limit: 50 });
+    assert.equal(vers[0].dependencies.length, 1);
+    assert.equal(vers[0].dependencies[0].projectId, '777');
+    assert.equal(vers[0].dependencies[0].type, 'required');
   });
 
   await test('Modrinth 前置计划区分普通前置与 Fabric API，并按选择安装', async () => {
