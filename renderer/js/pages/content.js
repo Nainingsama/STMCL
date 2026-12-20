@@ -130,8 +130,14 @@
     if (!url || !window.smcl || typeof window.smcl.openUrl !== 'function') return;
     try {
       const pending = window.smcl.openUrl(url);
-      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
-    } catch {}
+      if (pending && typeof pending.catch === 'function') {
+        pending.catch((e) => {
+          if (window.Toast) window.Toast.error(errorMsg(e).replace(/^.*链接不在允许范围内.*$/, '无法打开外部链接'));
+        });
+      }
+    } catch (e) {
+      if (window.Toast) window.Toast.error(errorMsg(e));
+    }
   }
 
   function sourcePageUrl(hit, source) {

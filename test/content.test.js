@@ -253,8 +253,13 @@ async function run() {
 
     const downloads = [];
     net.download = async (url, dest) => { downloads.push(path.basename(dest)); };
+    const r0 = await content.install(base);
+    assert.deepEqual(downloads, ['main.jar'], '默认安装不应自动下载任何前置');
+    assert.equal(r0.files.filter((f) => f.dep).length, 0);
+
+    downloads.length = 0;
     const r1 = await content.install({ ...base, selectedDependencies: [] });
-    assert.deepEqual(downloads, ['main.jar'], '未选择时不下载普通前置');
+    assert.deepEqual(downloads, ['main.jar'], '未选择时不下载前置');
     assert.equal(r1.files.filter((f) => f.dep).length, 0);
 
     downloads.length = 0;

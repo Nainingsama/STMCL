@@ -1003,6 +1003,7 @@ function parseCfFileHashes(file) {
 async function planInstall(payload) {
   const { source, projectId, versionId, instance, dir: mcDirIn, type = 'mod' } = payload;
   const kind = PROJECT_TYPES[type] || PROJECT_TYPES.mod;
+  const skipDependencies = payload && payload.skipDependencies === true;
 
   // 自定义安装位置：直接把所选文件放进用户选择的目录，不自动补前置。
   const customDir = String(payload.customDir || '').trim();
@@ -1099,7 +1100,8 @@ async function planInstall(payload) {
       dir: targetDir, dep: false, key: `main:${String(file.filename).toLowerCase()}`, projectId: String(projectId || ''), versionId: String(versionId || ''),
       source: 'modrinth',
     };
-    for (const d of ver.dependencies || []) {
+    const depsList = skipDependencies ? [] : (ver.dependencies || []);
+    for (const d of depsList) {
       if (d.dependency_type !== 'required' || !d.project_id) continue;
       const depMeta = await net.fetchJson(`${MODRINTH}/project/${d.project_id}`, { timeout: 15000 }).catch(() => null);
       if (!depMeta) continue;
@@ -1147,7 +1149,7 @@ async function planInstall(payload) {
     const mainLoaders = (file.gameVersions || []).filter((g) => /^(forge|fabric|quilt|neoforge)$/i.test(String(g)));
     const cfLoader = mainLoaders.length ? CF_LOADER[String(mainLoaders[0]).toLowerCase()] : '';
     const depGv = gameVersion || ((file.gameVersions || []).find((g) => /^\d/.test(String(g))) || '');
-    const required = (file.dependencies || []).filter((d) => Number(d.relationType) === 3 && d.modId).slice(0, 12);
+    const required = skipDependencies ? [] : (file.dependencies || []).filter((d) => Number(d.relationType) === 3 && d.modId).slice(0, 12);
     for (const d of required) {
       const depId = String(d.modId);
       try {
@@ -1205,14 +1207,15 @@ async function planInstall(payload) {
 /** 执行安装（下载到实例目录），onProgress 汇报；整合包走下载到缓存待导入 */
 async function install(payload, onProgress, opts = {}) {
   if (payload && payload.type === 'modpack') return installModpack(payload, onProgress, opts);
-  const plan = await planInstall(payload);
-  const selected = Array.isArray(payload && payload.selectedDependencies)
+  const hasSelection = Boolean(payload && Array.isArray(payload.selectedDependencies));
+  const plan = await planInstall(hasSelection ? payload : { ...payload, skipDependencies: true });
+  const selected = hasSelection
     ? new Set(payload.selectedDependencies.map((x) => String(x).toLowerCase()))
     : null;
   const chosenDeps = selected
     ? (plan.dependencies || []).filter((d) => selected.has(String(d.key).toLowerCase()))
-    : (plan.dependencies || []);
-  const items = [plan.main, ...(plan.autoDependencies || []), ...chosenDeps].filter(Boolean);
+    : [];
+  const items = [plan.main, ...(selected ? (plan.autoDependencies || []) : []), ...chosenDeps].filter(Boolean);
   const report = (p) => onProgress && onProgress(p);
   const results = [];
   for (const [i, item] of items.entries()) {
