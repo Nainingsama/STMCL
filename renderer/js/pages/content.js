@@ -223,6 +223,13 @@
           source: info.source || source,
           title: info.title || String(projectId),
         };
+        if (normalized.localized || normalized.titleZh || normalized.mcmodId) {
+          locCache.set(normalized.title, {
+            zh: normalized.titleZh || '',
+            desc: normalized.descriptionZh || '',
+            mcmodId: String(normalized.mcmodId || ''),
+          });
+        }
         projectInfoCache.set(key, normalized);
         return normalized;
       })
@@ -230,6 +237,22 @@
       .finally(() => projectInfoPending.delete(key));
     projectInfoPending.set(key, pending);
     return pending;
+  }
+
+  function absorbHitLocalization(hits) {
+    for (const hit of hits || []) {
+      if (!hit || !hit.title) continue;
+      if (hit.localized === false) continue;
+      const hasFields = hit.localized === true
+        || Object.prototype.hasOwnProperty.call(hit, 'titleZh')
+        || Object.prototype.hasOwnProperty.call(hit, 'mcmodId');
+      if (!hasFields) continue;
+      locCache.set(hit.title, {
+        zh: hit.titleZh || '',
+        desc: hit.descriptionZh || '',
+        mcmodId: String(hit.mcmodId || ''),
+      });
+    }
   }
 
   function requestLocalization(hits) {
@@ -247,8 +270,8 @@
       for (const title of titles) {
         locPending.delete(title);
         const item = map && map[title];
-        locCache.set(title, item && item.zh
-          ? { zh: item.zh, desc: item.desc || '', mcmodId: item.mcmodId || '' }
+        locCache.set(title, item
+          ? { zh: item.zh || '', desc: item.desc || '', mcmodId: String(item.mcmodId || '') }
           : { zh: '', desc: '', mcmodId: '' });
       }
       refreshLocalizedNodes();
@@ -558,6 +581,7 @@
       if (mySeq !== searchSeq) return;
       if (cached && Array.isArray(cached.hits) && cached.hits.length) {
         state.hits = cached.hits.map((x) => ({ ...x, __src: source }));
+        absorbHitLocalization(state.hits);
         state.total = cached.total || 0;
         state.aliasNote = cached.aliasNote || '';
         state.loading = false;
@@ -573,6 +597,7 @@
       const first = await window.smcl.contentSearch(payload);
       if (mySeq !== searchSeq) return;
       state.hits = ((first && first.hits) || []).map((x) => ({ ...x, __src: source }));
+      absorbHitLocalization(state.hits);
       state.total = (first && first.total) || 0;
       state.aliasNote = (first && first.aliasNote) || '';
       state.loading = false;
