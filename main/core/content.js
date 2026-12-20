@@ -352,6 +352,27 @@ function cfUrl(pathname, params) {
 }
 
 /** CurseForge 查询统一入口：有域走站点中转并保留站点错误文案。 */
+let cfRelayTail = Promise.resolve();
+let cfRelayLastAt = 0;
+
+/** 站点 CurseForge 中转有频率限制：串行排队并留出间隔，避免一次导入几十个模组瞬间触发 429。 */
+function cfRelayRequest(url, timeout) {
+  const run = async () => {
+    const wait = cfRelayLastAt + 220 - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    cfRelayLastAt = Date.now();
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'SWUSTMCL' },
+      signal: AbortSignal.timeout(timeout),
+    });
+    const body = await response.text();
+    return { response, body };
+  };
+  const next = cfRelayTail.then(run, run);
+  cfRelayTail = next.catch(() => {});
+  return next;
+}
+
 async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retries: retryOption = 2 } = {}) {
   const relay = domainCurseforge();
   if (relay && !relay.configured) {
@@ -369,17 +390,23 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      const response = await fetch(url, {
-        headers: { Accept: 'application/json', 'User-Agent': 'SWUSTMCL' },
-        signal: AbortSignal.timeout(timeout),
-      });
-      const body = await response.text();
+      const { response, body } = await cfRelayRequest(url, timeout);
       let payload = null;
       try { payload = body ? JSON.parse(body) : null; } catch {}
       if (!response.ok) {
-        const message = payload && payload.error && payload.error.message;
+        const message = payload && ((payload.error && payload.error.message) || payload.message);
         const error = new Error(message || `CurseForge 中转返回 HTTP ${response.status}`);
-        error.noRetry = response.status < 500;
+        const retryable = response.status === 429 || response.status === 408 || response.status >= 500;
+        error.status = response.status;
+        error.noRetry = !retryable;
+        const retryAfter = Number(response.headers.get('retry-after'));
+        if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfterMs = Math.min(20000, retryAfter * 1000);
+        throw error;
+      }
+      if (payload && payload.ok === false) {
+        const message = (payload.error && payload.error.message) || payload.message || 'CurseForge 中转返回失败';
+        const error = new Error(message);
+        error.noRetry = true;
         throw error;
       }
       if (payload && payload.ok === true && Object.prototype.hasOwnProperty.call(payload, 'data')) {
@@ -389,7 +416,11 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
     } catch (error) {
       lastError = error;
       if (error.noRetry) throw error;
-      if (attempt < retries) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      if (attempt < retries) {
+        const base = Math.min(12000, 800 * Math.pow(2, attempt));
+        const delay = Math.min(20000, Math.max(base, Number(error.retryAfterMs) || 0));
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
     }
   }
   let timedOut = false;
@@ -891,7 +922,7 @@ async function cfProjectDir(projectId) {
   if (cfProjectDirCache.has(key)) return cfProjectDirCache.get(key);
   let dir = 'mods';
   try {
-    const r = await cfFetch(`/mods/${encodeURIComponent(projectId)}`);
+    const r = await cfFetch(`/mods/${encodeURIComponent(projectId)}`, undefined, { timeout: 15000, retries: 3 });
     const p = (r && r.data) ? r.data : r;
     const cls = Number(p && p.classId);
     if (cls === 6552) dir = 'shaderpacks';
@@ -901,34 +932,112 @@ async function cfProjectDir(projectId) {
   return dir;
 }
 
-async function resolveCurseforgeFile(projectId, fileId) {
-  const f = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`);
+function cfFileCdnUrl(fileId, fileName) {
+  const n = String(Number(fileId) || fileId || '');
+  if (!n || !fileName) return '';
+  const prefix = n.slice(0, Math.max(1, n.length - 3));
+  const suffix = n.slice(-3);
+  return `https://edge.forgecdn.net/files/${prefix}/${suffix}/${encodeURIComponent(fileName)}`;
+}
+
+let cfWidgetTail = Promise.resolve();
+let cfWidgetLastAt = 0;
+
+/** 备用 cfwidget 查询也排一下队，避免主中转限流后备用源又被并发打满。 */
+function cfWidgetProject(projectId) {
+  const run = async () => {
+    const wait = cfWidgetLastAt + 180 - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    cfWidgetLastAt = Date.now();
+    return net.fetchJson(`https://api.cfwidget.com/${encodeURIComponent(projectId)}`, {
+      timeout: 15000,
+      retries: 2,
+      headers: { Accept: 'application/json' },
+    });
+  };
+  const next = cfWidgetTail.then(run, run);
+  cfWidgetTail = next.catch(() => {});
+  return next;
+}
+
+/** 中转持续限流时的备用解析：cfwidget 公开项目信息含文件名，可按 CF CDN 规则拼出下载地址。 */
+async function resolveCurseforgeViaWidget(projectId, fileId) {
+  const list = await cfWidgetProject(projectId);
+  const files = Array.isArray(list && list.files) ? list.files : [];
+  const hit = files.find((x) => x && String(x.id) === String(fileId));
+  if (!hit || !hit.name) throw new Error('备用信息源中找不到该文件');
+  const fileName = safe.safeEntryName(String(hit.name));
+  const url = cfFileCdnUrl(hit.id || fileId, fileName);
+  if (!url) throw new Error('备用信息源文件名为空');
+  return {
+    fileName,
+    dir: 'mods',
+    urls: [url],
+    hashes: {},
+    size: Number(hit.filesize) || 0,
+  };
+}
+
+const cfResolveCache = new Map();
+const cfResolveInflight = new Map();
+
+async function doResolveCurseforgeFile(projectId, fileId) {
+  let f;
+  try {
+    f = await cfFetch(`/mods/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`, undefined, {
+      timeout: 15000,
+      retries: 3,
+    });
+  } catch (e) {
+    try {
+      const viaWidget = await resolveCurseforgeViaWidget(projectId, fileId);
+      log.warn(`CurseForge 文件解析失败，已切换备用源：${projectId}/${fileId}`);
+      return viaWidget;
+    } catch {
+      throw e;
+    }
+  }
   const file = (f && f.data) ? f.data : f;
   if (!file || !file.fileName) throw new Error('CurseForge 文件信息不完整');
+  const fileName = safe.safeEntryName(String(file.fileName));
   const urls = [];
-  if (file.downloadUrl) urls.push(file.downloadUrl);
+  if (file.downloadUrl) urls.push(String(file.downloadUrl));
   // 作者关闭第三方下载时 API 不返直链；按 CF 文件 CDN 规则补一个（与 PCL 相同）
-  const id = Number(file.id || fileId);
-  if (id && file.fileName) {
-    const n = String(id);
-    const prefix = n.slice(0, Math.max(1, n.length - 3));
-    const suffix = n.slice(-3);
-    const fallback = `https://edge.forgecdn.net/files/${prefix}/${suffix}/${encodeURIComponent(file.fileName)}`;
-    if (!urls.includes(fallback)) urls.push(fallback);
-  }
+  const fallback = cfFileCdnUrl(file.id || fileId, file.fileName);
+  if (fallback && !urls.includes(fallback)) urls.push(fallback);
   const hashes = {};
   for (const h of file.hashes || []) {
     if (!h || !h.value) continue;
     if (h.algo === 1 || String(h.algo).toLowerCase() === 'sha1') hashes.sha1 = String(h.value).toLowerCase();
     if (h.algo === 2 || String(h.algo).toLowerCase() === 'md5') hashes.md5 = String(h.value).toLowerCase();
   }
+  // 模组 jar 直接放 mods，省掉每个模组额外一次项目信息查询，降低中转触发限流的概率
+  const dir = /\.jar$/i.test(fileName) ? 'mods' : await cfProjectDir(projectId);
   return {
-    fileName: safe.safeEntryName(file.fileName),
-    dir: await cfProjectDir(projectId),
+    fileName,
+    dir,
     urls,
     hashes,
     size: Number(file.fileLength) || 0,
   };
+}
+
+async function resolveCurseforgeFile(projectId, fileId) {
+  const key = `${projectId}/${fileId}`;
+  if (cfResolveCache.has(key)) return cfResolveCache.get(key);
+  if (cfResolveInflight.has(key)) return cfResolveInflight.get(key);
+  const p = (async () => {
+    const result = await doResolveCurseforgeFile(projectId, fileId);
+    if (cfResolveCache.size >= 400) cfResolveCache.delete(cfResolveCache.keys().next().value);
+    cfResolveCache.set(key, result);
+    return result;
+  })();
+  cfResolveInflight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    cfResolveInflight.delete(key);
+  }
 }
 
 module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, hasCfKey, resolveCurseforgeFile, cacheDir, cacheInfo, clearCache, isSafeCacheDir };

@@ -466,8 +466,14 @@ async function importPack(file, info, hooks = {}) {
     needBase = (() => {
       try { versionLib.loadVersionJson(mcDir, info.mcVersion); return false; } catch { return true; }
     })();
+    const baseDir = path.join(mcDir, 'versions', info.mcVersion);
+    const baseMarker = path.join(baseDir, '.swustmcl-import-base');
     if (needBase) {
       report({ stage: 'base', message: `安装原版 ${info.mcVersion}`, percent: 2 });
+      try {
+        fs.mkdirSync(baseDir, { recursive: true });
+        fs.writeFileSync(baseMarker, new Date().toISOString(), 'utf8');
+      } catch {}
       if (hooks.installVanilla) {
         const r = await hooks.installVanilla(info.mcVersion, (p) => report({ ...p, stage: 'base', percent: Math.min(45, Math.round((p.percent || 0) * 0.45)) }));
         if (!r.ok) throw new Error(`原版底座安装失败：${r.error}`);
@@ -547,10 +553,19 @@ async function importPack(file, info, hooks = {}) {
           fs.writeFileSync(metaFile, JSON.stringify(meta, null, 2), 'utf8');
         } catch {}
         log.info(`已合并底座 ${parentId} → ${instanceId}${usedByOthers ? '（保留底座）' : ''}`);
-        if (!usedByOthers && needBase) {
+        // 合并后导入实例已自带完整 JSON/依赖，若底座只是纯原版骨架（仅 json + jar，或旧导入残留）
+        // 且没有其它实例继承，则清理掉，避免 versions 下残留一堆依赖目录。
+        const parentDir = path.join(mcDir, 'versions', parentId);
+        let pureBase = false;
+        try {
+          const names = fs.readdirSync(parentDir);
+          const allowed = new Set([`${parentId}.json`, `${parentId}.jar`, '.swustmcl-import-base', '.swustmcl-prism-base']);
+          pureBase = names.length > 0 && names.every((n) => allowed.has(n));
+        } catch {}
+        if (!usedByOthers && pureBase) {
           try {
-            fs.rmSync(path.join(mcDir, 'versions', parentId), { recursive: true, force: true });
-            log.info(`已移除临时底座目录：${parentId}`);
+            fs.rmSync(parentDir, { recursive: true, force: true });
+            log.info(`已移除导入临时底座目录：${parentId}`);
           } catch (e) { log.warn('移除底座目录失败：' + e.message); }
         }
       }

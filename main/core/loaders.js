@@ -283,6 +283,15 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     steps.push('写入 launcher_profiles.json 失败：' + e.message);
   }
 
+  // 记录安装器运行前已有的版本目录，避免清理时误删用户原本就有的同名实例
+  const preexistingDirs = new Set();
+  try {
+    const vr = path.join(mcDir, 'versions');
+    for (const ent of fs.readdirSync(vr, { withFileTypes: true })) {
+      if (ent.isDirectory()) preexistingDirs.add(ent.name);
+    }
+  } catch {}
+
   const result = await new Promise((resolve) => {
     const { spawn } = require('child_process');
     const child = spawn(jvm.java, ['-jar', tmp, '--installClient', mcDir], {
@@ -378,16 +387,44 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
       instanceId = versionLib.uniqueInstanceId(mcDir, instanceId);
     }
     safe.assertVersionId(instanceId);
-    const from = path.join(mcDir, 'versions', installedId);
+    const sourceId = installedId;
+    const from = path.join(mcDir, 'versions', sourceId);
     const to = path.join(mcDir, 'versions', instanceId);
     await copyDir(from, to);
     // 安装器生成的 JSON 以 Forge/NeoForge 版本号命名，复制后必须改成实例名，
     // 否则 loadVersionJson / modpack 都会报「没有生成实例配置」
-    const oldJson = path.join(to, `${installedId}.json`);
+    const oldJson = path.join(to, `${sourceId}.json`);
     const newJson = path.join(to, `${instanceId}.json`);
-    if (installedId !== instanceId && oldJson !== newJson && fs.existsSync(oldJson)) {
+    if (sourceId !== instanceId && oldJson !== newJson && fs.existsSync(oldJson)) {
       try { await fsp.rename(oldJson, newJson); } catch {
         try { await fsp.copyFile(oldJson, newJson); await fsp.unlink(oldJson); } catch {}
+      }
+    }
+    // 清理安装器产生的临时版本目录（如 1.20.1-forge-47.4.21），只保留复制后的实例目录；
+    // 若其它版本仍继承该临时版本，或它是用户原本就有的同名实例，则保留。
+    if (sourceId !== instanceId) {
+      const cleanupTemp = importing || Boolean(opts.exact) || !preexistingDirs.has(sourceId);
+      let inheritedByOther = false;
+      if (cleanupTemp) {
+        try {
+          const vr = path.join(mcDir, 'versions');
+          for (const ent of fs.readdirSync(vr, { withFileTypes: true })) {
+            if (!ent.isDirectory() || ent.name === sourceId || ent.name === instanceId) continue;
+            try {
+              const j = JSON.parse(fs.readFileSync(path.join(vr, ent.name, `${ent.name}.json`), 'utf8'));
+              if (j && j.inheritsFrom === sourceId) { inheritedByOther = true; break; }
+            } catch {}
+          }
+        } catch {}
+      }
+      if (cleanupTemp && !inheritedByOther) {
+        try {
+          await fsp.rm(from, { recursive: true, force: true });
+          steps.push(`已清理临时加载器目录：${sourceId}`);
+          log.info(`加载器安装后清理临时目录：${sourceId}`);
+        } catch (e) {
+          steps.push(`清理临时加载器目录失败：${sourceId}（${e.message}）`);
+        }
       }
     }
     installedId = instanceId;

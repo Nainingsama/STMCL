@@ -1,27 +1,27 @@
 {
-  "version": "1.0.1-beta.4",
-  "notes": "1.0.1-beta.4 测试版：外观新增液态玻璃效果与增强对比度开关并支持深色/浅色/OLED；版本管理、账户角色栏与各页面左侧栏统一玻璃材质与 184px 宽度；优化顶栏、侧栏与启动面板材质并去除窗口原生左/上浅色边框与头像外框；修复域内容页重启后首次显示个人信息未绑定及切换域请求状态问题。",
+  "version": "1.0.1-beta.5",
+  "notes": "1.0.1-beta.5 测试版：域整合包发布携带本地依赖库并在安装时恢复到 libraries；修复整合包导入时 CurseForge 中转 HTTP 429（串行排队、退避重试、缓存与备用源）、ForgeCDN 大文件分片 HTTP 404（先跟随重定向并支持整文件回退），以及导入后 versions 目录残留临时加载器和原版底座文件夹的问题。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.1-beta.4.zip",
-      "size": 125195313,
-      "sha256": "a16c1a8031e9f806b31564cf05dfe89aa5ac8c21e8f7ae132db4d7b8d413d5e1",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.4/app-1.0.1-beta.4.zip"
+      "name": "app-1.0.1-beta.5.zip",
+      "size": 125198850,
+      "sha256": "14c91007e054c7bacbe4c7eb63930aab9d4c260624f514edb603a0f431badc08",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/app-1.0.1-beta.5.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.1-beta.4-win-x64.zip",
-      "size": 125197845,
-      "sha256": "fff3e068e24c75e78ecc694bb55c4d46d8ab2f04f2da0c837ed10c1be3072649",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.4/STMCL-1.0.1-beta.4-win-x64.zip"
+      "name": "STMCL-1.0.1-beta.5-win-x64.zip",
+      "size": 125201382,
+      "sha256": "1113638803eaba908fd30fd905e99459cdd19baeea7d92154247755ba2ff5b7e",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/STMCL-1.0.1-beta.5-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.1-beta.4-Setup-x64.exe",
-      "size": 94766140,
-      "sha256": "7a7adcbb7be242f795d3037479b4c4eb223e8987d8299fd97b10404879c10299",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.4/STMCL-1.0.1-beta.4-Setup-x64.exe"
+      "name": "STMCL-1.0.1-beta.5-Setup-x64.exe",
+      "size": 94767723,
+      "sha256": "b31949df0d62876ff9dfb7cf508bfa38bde745ef5c17b5faf5ab9610b87e174e",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.1-beta.5/STMCL-1.0.1-beta.5-Setup-x64.exe"
     }
   ]
 }

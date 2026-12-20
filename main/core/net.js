@@ -365,6 +365,25 @@ async function download(url, dest, opts = {}) {
 }
 
 /**
+ * ForgeCDN 的 edge 域名会先 302 到媒体域名，但直接带 Range 请求 edge 会返回 404；
+ * 分片前先用不带 Range 的 HEAD 跟随重定向，拿到真正支持 Range 的最终地址。
+ */
+async function resolveRangeTarget(url) {
+  try {
+    const u = new URL(String(url));
+    if (u.hostname.toLowerCase() !== 'edge.forgecdn.net') return url;
+    const res = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'follow',
+      headers: { 'User-Agent': UA },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res && /^https?:\/\//i.test(res.url || '')) return res.url;
+  } catch {}
+  return url;
+}
+
+/**
  * 大文件分片下载：>8MB 时按 Range 并行拉取再合并，突破单连接限速。
  * 依赖 expectedSize（版本元数据里有）；任一分片失败整体抛错交给上层换源。
  */
@@ -375,6 +394,8 @@ async function downloadLarge(url, dest, opts = {}) {
   if (extSignal && extSignal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
 
   await fsp.mkdir(path.dirname(dest), { recursive: true }); // 目录可能还不存在（新库目录）
+  const targetUrl = await resolveRangeTarget(url);
+  if (extSignal && extSignal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
 
   const parts = Math.min(6, Math.max(2, Math.ceil(total / (4 * 1024 * 1024))));
   const slice = Math.ceil(total / parts);
@@ -416,7 +437,7 @@ async function downloadLarge(url, dest, opts = {}) {
         let idle = null;
         connectTimer = setTimeout(() => controller.abort(new Error('connect timeout')), 15000);
         const from = start + got;
-        const res = await fetch(url, {
+        const res = await fetch(targetUrl, {
           headers: { 'User-Agent': UA, Range: `bytes=${from}-${end}`, ...(opts.headers || {}) },
           signal: controller.signal,
         });
@@ -425,6 +446,11 @@ async function downloadLarge(url, dest, opts = {}) {
         // 服务器不支持 Range（返回 200 全量）：放弃分片，整体重下
         if (res.status === 200) { rangeUnsupported = true; throw new Error('服务器不支持 Range'); }
         if (res.status === 416) break; // 已下完
+        // 部分 CDN 对 Range 请求直接返回 403/404/405/501（普通整文件 GET 正常）：立即退回单连接
+        if ([403, 404, 405, 410, 501].includes(res.status)) {
+          rangeUnsupported = true;
+          throw new Error(`HTTP ${res.status}`);
+        }
         if (res.status !== 206) throw new Error(`HTTP ${res.status}`);
         const reader = res.body.getReader();
         const handle = await fsp.open(partPath, got > 0 ? 'a' : 'w');
@@ -463,7 +489,12 @@ async function downloadLarge(url, dest, opts = {}) {
 
   if (rangeUnsupported) {
     await cleanup();
-    return download(url, dest, opts);
+    try {
+      return await download(targetUrl, dest, opts);
+    } catch (e) {
+      if (targetUrl !== url) return download(url, dest, opts);
+      throw e;
+    }
   }
   if (errors.length) {
     await cleanup();
