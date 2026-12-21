@@ -1357,10 +1357,17 @@ ipcMain.handle('settings:save', (_e, patch) => {
   return next;
 });
 
-ipcMain.handle('log:dir', () => {
+ipcMain.handle('log:dir', async () => {
   const dir = path.join(app.getPath('userData'), 'logs');
   try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-  return { dir };
+  let size = 0;
+  let files = 0;
+  try {
+    const st = await require('./core/storage').walkStats(dir, { maxDepth: 8 });
+    size = st.bytes || 0;
+    files = st.files || 0;
+  } catch {}
+  return { dir, size, files };
 });
 
 ipcMain.handle('settings:reset', () => {

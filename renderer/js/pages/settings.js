@@ -1343,15 +1343,19 @@
         try { await window.smcl.clipboardWrite(cacheDir); window.Toast.success('路径已复制'); } catch {}
       },
     }, '正在读取下载缓存目录…');
+    const cacheSizeEl = h('div.faint', { style: { marginTop: '3px', fontSize: '11px' } }, '正在统计占用…');
     let cacheDir = '';
+    const formatDirUsage = (bytes, files) => `当前占用 ${fmtBytes(bytes)}${files > 0 ? ` · ${files} 个文件` : ''}`;
     const refreshCacheInfo = async () => {
       try {
         const info = await window.smcl.cacheInfo();
         cacheDir = (info && info.dir) || '';
         cachePathEl.textContent = cacheDir || '（未设置）';
         cachePathEl.title = '点击复制路径';
+        cacheSizeEl.textContent = formatDirUsage(Number(info && info.size) || 0, Number(info && info.files) || 0);
       } catch (e) {
         cachePathEl.textContent = '读取下载缓存目录失败';
+        cacheSizeEl.textContent = '';
       }
     };
     refreshCacheInfo();
@@ -1360,9 +1364,7 @@
         const dir = await window.smcl.cachePickDir();
         if (!dir) return;
         await set({ downloadCacheDir: dir });
-        cacheDir = dir;
-        cachePathEl.textContent = dir;
-        cachePathEl.title = '点击复制路径';
+        await refreshCacheInfo();
         window.Toast.success('下载缓存目录：' + dir);
         loadOverview(true);
       } catch (e) {
@@ -1416,9 +1418,7 @@
         updatePathEl.title = '点击复制路径';
         const bytes = Number(info && info.size) || 0;
         const files = Number(info && info.files) || 0;
-        updateSizeEl.textContent = bytes > 0
-          ? `当前占用 ${fmtBytes(bytes)}${files ? ' · ' + files + ' 个文件' : ''}`
-          : '暂无缓存文件';
+        updateSizeEl.textContent = formatDirUsage(bytes, files);
       } catch (e) {
         updatePathEl.textContent = '读取更新缓存目录失败';
         updateSizeEl.textContent = '';
@@ -1462,14 +1462,17 @@
         try { await window.smcl.clipboardWrite(logDir); window.Toast.success('路径已复制'); } catch {}
       },
     }, '正在读取日志目录…');
+    const logSizeEl = h('div.faint', { style: { marginTop: '3px', fontSize: '11px' } }, '正在统计占用…');
     let logDir = '';
     const refreshLogDirInfo = async () => {
       try {
         const info = await window.smcl.logDir();
         logDir = (info && info.dir) || '';
         logDirEl.textContent = logDir || '（日志目录不可用）';
+        logSizeEl.textContent = formatDirUsage(Number(info && info.size) || 0, Number(info && info.files) || 0);
       } catch {
         logDirEl.textContent = '读取日志目录失败';
+        logSizeEl.textContent = '';
       }
     };
     refreshLogDirInfo();
@@ -1528,6 +1531,7 @@
             h('div.set-row-main', null,
               h('div.set-row-label', null, '下载缓存目录'),
               cachePathEl,
+              cacheSizeEl,
             ),
             h('div.set-row-ctl', { style: { maxWidth: '100%' } },
               h('button.btn.btn-sm.pressable', { onclick: changeCacheDir }, '修改'),
@@ -1557,6 +1561,7 @@
             h('div.set-row-main', null,
               h('div.set-row-label', null, '启动器日志目录'),
               logDirEl,
+              logSizeEl,
             ),
             h('div.set-row-ctl', { style: { maxWidth: '100%' } },
               h('button.btn.btn-ghost.btn-sm.pressable', { onclick: openLogDir }, '打开'),

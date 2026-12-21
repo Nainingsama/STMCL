@@ -1094,9 +1094,13 @@
     pane.append(h('div.skeleton', { style: { height: '120px' } }));
     window.smcl.instanceGetSettings(v.dir, v.id).then((cfg) => {
       window.Dom.clear(pane);
+      const settings = window.Store.get('settings') || {};
+      const fileName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
+      const pathLabel = (p) => {
+        const parts = String(p || '').split(/[\\/]/).filter(Boolean);
+        return parts.slice(-3).join('\\') || fileName(p);
+      };
       const nameInput = h('input.input', { value: cfg.displayName || '', placeholder: '留空则使用实例目录名' });
-      const javaInput = h('input.input.mono', { value: cfg.javaPath || '', placeholder: '留空则使用全局设置（javaw.exe）' });
-      const memInput = h('input.input.tnum', { value: cfg.memory ? String(cfg.memory) : '', placeholder: '留空则使用全局设置', min: '256', step: '512' });
       const jvmInput = h('input.input.mono', { value: cfg.jvmArgs || '', placeholder: '留空则使用全局设置' });
       const renameInput = h('input.input', { value: v.id });
       const isolateSel = h('select.select', null,
@@ -1104,19 +1108,95 @@
         h('option', { value: 'true', selected: cfg.isolate === true }, '版本隔离'),
         h('option', { value: 'false', selected: cfg.isolate === false }, '共享目录'),
       );
-      pane.append(
+
+      // Java：下拉选择（跟随全局 / 已检测列表），不再手填路径
+      const javaSel = h('select.select.inst-java-select');
+      const javaHint = h('div.field-hint');
+      const fillJavaOptions = (preferred) => {
+        const want = preferred !== undefined ? preferred : javaSel.value;
+        const list = Array.isArray(window.Store.get('javaList')) ? window.Store.get('javaList') : [];
+        const gPath = String(settings.javaPath || '').trim();
+        window.Dom.clear(javaSel);
+        javaSel.append(h('option', { value: '' }, gPath ? `跟随全局设置（全局指定：${pathLabel(gPath)}）` : '跟随全局设置（自动选择）'));
+        const seen = new Set();
+        for (const j of list) {
+          if (!j || !j.path || seen.has(j.path)) continue;
+          seen.add(j.path);
+          const bits = [`Java ${j.major || '?'}`];
+          if (j.version) bits.push(String(j.version));
+          if (j.vendor) bits.push(String(j.vendor));
+          if (j.source) bits.push(String(j.source));
+          const tail = pathLabel(j.path);
+          if (tail && !bits.includes(tail)) bits.push(tail);
+          javaSel.append(h('option', { value: j.path, title: j.path }, bits.join(' · ')));
+        }
+        if (cfg.javaPath && !seen.has(cfg.javaPath)) {
+          javaSel.append(h('option', { value: cfg.javaPath, title: cfg.javaPath }, `当前实例 Java · ${pathLabel(cfg.javaPath)}`));
+        }
+        const options = [...javaSel.options];
+        const has = options.some((o) => o.value === want);
+        if (has) javaSel.value = want;
+        else if (want && want !== cfg.javaPath) {
+          javaSel.append(h('option', { value: want, title: want }, `当前 Java · ${pathLabel(want)}`));
+          javaSel.value = want;
+        } else {
+          javaSel.value = '';
+        }
+        javaHint.textContent = list.length
+          ? `已检测到 ${list.length} 个 Java；实例专用设置优先于全局设置`
+          : '未检测到 Java；可跟随全局设置，或到「设置 → Java 与性能」检测/下载';
+      };
+      fillJavaOptions(cfg.javaPath || '');
+      if (!(Array.isArray(window.Store.get('javaList')) && window.Store.get('javaList').length)) {
+        try {
+          window.smcl.detectJava().then((list) => {
+            window.Store.set({ javaList: Array.isArray(list) ? list : [] });
+          }).catch(() => {});
+        } catch {}
+      }
+      const stopJavaWatch = window.Store.on('javaList', () => {
+        if (!javaSel.isConnected) { if (typeof stopJavaWatch === 'function') stopJavaWatch(); return; }
+        fillJavaOptions();
+      });
+
+      // 内存：下拉选择（跟随全局 / 预设档位），不再手填
+      const physMB = Math.max(2048, Math.floor(((window.Store.state && window.Store.state.sysMemory) || 8 * 1073741824) / 1048576));
+      const memCap = Math.max(2048, Math.min(65536, Math.floor((physMB * 0.9) / 512) * 512));
+      const globalMem = Math.max(256, Number(settings.memory) || 4096);
+      const memSel = h('select.select.inst-memory-select');
+      memSel.append(h('option', { value: '' }, settings.autoMemory ? '跟随全局设置（自动分配）' : `跟随全局设置（当前 ${globalMem} MB）`));
+      const memValues = new Set();
+      for (let mb = 1024; mb <= memCap;) {
+        memValues.add(mb);
+        if (mb < 4096) mb += 512;
+        else if (mb < 8192) mb += 1024;
+        else if (mb < 16384) mb += 2048;
+        else mb += 4096;
+      }
+      memValues.add(memCap);
+      const customMem = Number(cfg.memory) || 0;
+      if (customMem > 0) memValues.add(customMem);
+      for (const mb of [...memValues].sort((a, b) => a - b)) {
+        const gb = (mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1);
+        memSel.append(h('option', { value: String(mb) }, `${mb} MB（${gb} GB）`));
+      }
+      memSel.value = customMem > 0 ? String(customMem) : '';
+      const memHint = h('div.field-hint', null, `建议不超过物理内存的 60%（本机约 ${(physMB / 1024).toFixed(0)} GB）`);
+
+      pane.append(h('div.card.inst-settings-card', null,
         h('div.field', null, h('span.field-label', null, '显示名'), nameInput),
-        h('div.field.mt-8', null,
-          h('div.row', null,
-            h('span.field-label.grow', null, 'Java（此实例专用）'),
-            h('button.btn.btn-ghost.btn-xs', { onclick: () => window.JavaPicker.open(javaInput.value, (p) => { javaInput.value = p; }) }, svgIcon('list', 14), '从列表选择'),
-            h('button.btn.btn-ghost.btn-xs', { onclick: async () => { try { const p = await window.smcl.pickJava(); if (p) javaInput.value = p; } catch (e) { window.Toast.error(e.message); } } }, '浏览…'),
-          ),
-          javaInput,
+        h('div.field', null,
+          h('span.field-label', null, 'Java（此实例专用）'),
+          javaSel,
+          javaHint,
         ),
-        h('div.field.mt-8', null, h('span.field-label', null, '内存（MB，留空跟随全局；建议不超过物理内存的 60%）'), memInput),
-        h('div.field.mt-8', null, h('span.field-label', null, 'JVM 参数'), jvmInput),
-        h('div.field.mt-8', null, h('span.field-label', null, '版本隔离'), isolateSel),
+        h('div.field', null,
+          h('span.field-label', null, '内存（此实例专用）'),
+          memSel,
+          memHint,
+        ),
+        h('div.field', null, h('span.field-label', null, 'JVM 参数'), jvmInput),
+        h('div.field', null, h('span.field-label', null, '版本隔离'), isolateSel),
         h('hr.divider'),
         h('div.field', null, h('span.field-label', null, '重命名实例（目录与文件同步改名）'), renameInput),
         h('div.row.mt-12', null,
@@ -1136,8 +1216,8 @@
             try {
               await window.smcl.instanceSaveSettings(v.dir, v.id, {
                 displayName: nameInput.value.trim(),
-                javaPath: javaInput.value.trim(),
-                memory: memInput.value.trim() === '' ? 0 : Number(memInput.value),
+                javaPath: javaSel.value,
+                memory: memSel.value === '' ? 0 : Number(memSel.value),
                 jvmArgs: jvmInput.value,
                 isolate: isolateSel.value === 'auto' ? 'auto' : isolateSel.value === 'true',
               });
@@ -1147,7 +1227,7 @@
             } catch (e) { window.Toast.error(e.message.replace(/^Error: /, '')); }
           } }, '保存设置'),
         ),
-      );
+      ));
     }).catch((e) => { window.Dom.clear(pane).append(h('div.empty', null, e.message)); });
     return pane;
   }

@@ -350,12 +350,32 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     }
   });
 
+  // Forge/NeoForge 安装器会在工作目录（.minecraft）写出 installer-<时间戳>.jar.log；
+  // 每次安装都保留会让游戏目录堆积大量日志，读取失败日志尾部后清理本次及历史安装器日志。
+  const installerLogPath = path.join(mcDir, `${path.basename(tmp)}.log`);
+  const installerLogTail = [];
+  try {
+    const text = await fsp.readFile(installerLogPath, 'utf8');
+    installerLogTail.push(...text.split(/\r?\n/).filter(Boolean).slice(-6));
+  } catch {}
+  try { await fsp.unlink(installerLogPath); } catch {}
+  try {
+    const entries = await fsp.readdir(mcDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isFile() || !/^installer-\d+\.jar\.log$/i.test(ent.name)) continue;
+      const full = path.join(mcDir, ent.name);
+      if (full === installerLogPath) continue;
+      try { await fsp.unlink(full); } catch {}
+    }
+  } catch {}
+
   if (result.aborted || (opts.signal && opts.signal.aborted)) {
     const err = new Error('已取消安装');
     err.aborted = true;
     throw err;
   }
 
+  if (result.code !== 0 && installerLogTail.length) steps.push(...installerLogTail);
   steps.push(...result.out.split(/\r?\n/).filter(Boolean).slice(-12));
 
   // 按「产物是否存在」判断成败，不依赖退出码（部分版本安装器退出码不可靠）

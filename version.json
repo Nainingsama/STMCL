@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3-beta.2",
-  "notes": "1.0.3-beta.2 测试版：发布到域支持共享 libraries 依赖库并默认勾选必装内容，隐私项默认不勾选；修复删除较大整合包后版本列表左右不一致，修复域整合包下载后缺少图标。",
+  "version": "1.0.3-beta.3",
+  "notes": "1.0.3-beta.3 测试版：实例设置页 Java 与内存改为下拉选择并支持跟随全局，优化设置页亮壁纸下的可读性；下载/更新缓存与日志目录显示当前占用；修复 Forge/NeoForge 安装器日志残留。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3-beta.2.zip",
-      "size": 125221828,
-      "sha256": "6d319b917c82ee986a744e468c384d97a8926b04cec088cc0b476e2cdd0994ff",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.2/app-1.0.3-beta.2.zip"
+      "name": "app-1.0.3-beta.3.zip",
+      "size": 125224163,
+      "sha256": "b07abe81c013af703613e4745ceeaffb8680c041e3042bb19181cc500afa6555",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.3/app-1.0.3-beta.3.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-beta.2-win-x64.zip",
-      "size": 125224372,
-      "sha256": "93190d8cf7d91c8ebc6e247a653ba218c3aed873b24d88a1cd752197efb1c204",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.2/STMCL-1.0.3-beta.2-win-x64.zip"
+      "name": "STMCL-1.0.3-beta.3-win-x64.zip",
+      "size": 125226707,
+      "sha256": "0d1686094d12ccc3738468d1531a9c853061c6bf66f241142203ca84f2efe5da",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.3/STMCL-1.0.3-beta.3-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-beta.2-Setup-x64.exe",
-      "size": 94783908,
-      "sha256": "a798f134d7f5b359f75c896ae0c2ff68b01e92e7123703d8925d49e267f999c4",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.2/STMCL-1.0.3-beta.2-Setup-x64.exe"
+      "name": "STMCL-1.0.3-beta.3-Setup-x64.exe",
+      "size": 94785707,
+      "sha256": "01cbd2b85a58fb095347c1fcc8c3d3beaf484a252324cb625aa536ce295d362f",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.3/STMCL-1.0.3-beta.3-Setup-x64.exe"
     }
   ]
 }

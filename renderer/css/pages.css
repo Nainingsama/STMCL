@@ -4319,3 +4319,19 @@ body.theme-light .pcl-prereq-icon { background: rgba(20, 30, 50, 0.055); }
   .pcl-version-head > span:nth-child(5),
   .pcl-version-head > span:nth-child(6) { display: none; }
 }
+
+/* ------------------------------------------------------------ 实例设置卡片：独立底色保证亮壁纸下可读 */
+.inst-settings-card { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.inst-settings-card .field { gap: 7px; }
+.inst-settings-card .field-label { color: var(--text); opacity: .86; font-weight: 600; }
+.inst-settings-card .field-hint { color: var(--text-dim); opacity: .88; }
+.inst-settings-card .divider { margin: 2px 0; }
+.inst-settings-card .row.mt-12 { margin-top: 2px; }
+body .inst-settings-card .input,
+body .inst-settings-card .select { background: rgba(10, 15, 24, 0.8); border-color: var(--card-border-strong); color: var(--text); }
+body .inst-settings-card .input::placeholder { color: var(--text-dim); opacity: .78; }
+body.theme-light .inst-settings-card .input,
+body.theme-light .inst-settings-card .select { background: rgba(255, 255, 255, 0.95); border-color: rgba(20, 30, 50, 0.18); color: #1c2330; }
+body.theme-light .inst-settings-card .field-label { color: #1c2330; opacity: .88; }
+body.theme-light .inst-settings-card .field-hint { color: rgba(28, 35, 48, 0.68); opacity: 1; }
+body.enhance-contrast .inst-settings-card .field-label { opacity: 1; }

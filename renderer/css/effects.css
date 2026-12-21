@@ -513,3 +513,20 @@ body.liquid-glass.enhance-contrast .ver-dir-path {
   color: rgba(240, 244, 250, 0.78) !important;
 }
 
+/* 实例设置页：液态玻璃下输入框使用实底，避免亮壁纸透出导致看不清 */
+body.liquid-glass .inst-settings-card .input,
+body.liquid-glass .inst-settings-card .select {
+  background: rgba(10, 15, 24, 0.8) !important;
+  border-color: var(--lg-item-border) !important;
+  color: var(--text) !important;
+}
+body.theme-light.liquid-glass .inst-settings-card .input,
+body.theme-light.liquid-glass .inst-settings-card .select {
+  background: rgba(255, 255, 255, 0.95) !important;
+  border-color: rgba(20, 30, 50, 0.18) !important;
+  color: #1c2330 !important;
+}
+body.theme-light.liquid-glass .inst-settings-card .field-label { color: #121a28 !important; opacity: .92; }
+body.theme-light.liquid-glass .inst-settings-card .field-hint { color: rgba(18, 26, 40, 0.72) !important; }
+body.liquid-glass .inst-settings-card .field-label { color: var(--text) !important; opacity: .92; }
+body.liquid-glass .inst-settings-card .field-hint { color: var(--text-dim) !important; }
