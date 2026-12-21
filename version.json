@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3-beta.9",
-  "notes": "1.0.3-beta.9 测试版：域整合包更新改为按玩家本地文件与新旧清单比对，只替换必要的模组/包文件，保留玩家本地光影、地图、投影、资源包及个人修改内容；包含 beta.8 的资源搜索双源合并与回到第一页按钮。",
+  "version": "1.0.3-beta.10",
+  "notes": "1.0.3-beta.10 测试版：修复从已下载整合包实例发布更新后本地实例被误判为未安装的问题；加固发布弹窗服务器选择与接管确认，避免误覆盖其他服务器整合包。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3-beta.9.zip",
-      "size": 125630686,
-      "sha256": "f976cb00f91150da0050e39acb96059223b68ff7121b01bd60b5d46bbcc43ee2",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.9/app-1.0.3-beta.9.zip"
+      "name": "app-1.0.3-beta.10.zip",
+      "size": 125631290,
+      "sha256": "c761fc7de748f743b69a7c98ae5470e1befff8c2bb8a2c5a8d1f86c3232fd98d",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.10/app-1.0.3-beta.10.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-beta.9-win-x64.zip",
-      "size": 125635630,
-      "sha256": "b89606d150adf009e827105e3f104c6819d796be947ee525bab3002c8c03b3ba",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.9/STMCL-1.0.3-beta.9-win-x64.zip"
+      "name": "STMCL-1.0.3-beta.10-win-x64.zip",
+      "size": 125636234,
+      "sha256": "aba52e3d1e53e012bff5c50706485d58f25105b4b8cf3b435ad3eb74e0419e14",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.10/STMCL-1.0.3-beta.10-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-beta.9-Setup-x64.exe",
-      "size": 95003403,
-      "sha256": "14eb9bda5aabe499d114814a3cf0dacd55363b225791167e389a56f6f8b4ec29",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.9/STMCL-1.0.3-beta.9-Setup-x64.exe"
+      "name": "STMCL-1.0.3-beta.10-Setup-x64.exe",
+      "size": 95003798,
+      "sha256": "5c802dd969483c0677e71edf261c1d5c5b43c26b495c5cdcb1712baa8096611e",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.10/STMCL-1.0.3-beta.10-Setup-x64.exe"
     }
   ]
 }

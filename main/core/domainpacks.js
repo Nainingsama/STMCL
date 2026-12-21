@@ -500,6 +500,9 @@ async function publish({
   const publishSize = publishFiles.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
   const marker = readMarker(instanceDir);
   const existing = markerPack(marker, domain.id, serverId);
+  // 从“已下载安装”的实例更新发布同一服务器整合包时，保留 install 来源：
+  // 否则服务器列表会把发布者自己的客户端误判为“未安装整合包”，只显示下载按钮。
+  const keepInstallOrigin = Boolean(existing && existing.origin === 'install');
   let targetPackId = String(packIdOverride || (existing ? existing.packId : ''));
   const payload = {
     packId: targetPackId,
@@ -588,7 +591,7 @@ async function publish({
     version: Number(result.latestVersion) || 0,
     policy: payload.policy,
     minJava: payload.minJava,
-    origin: 'publish',
+    origin: keepInstallOrigin ? 'install' : 'publish',
   });
   writeMarker(instanceDir, {
     domainId: domain.id,

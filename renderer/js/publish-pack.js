@@ -204,18 +204,23 @@
       const markerPacks = (scan.marker && Array.isArray(scan.marker.packs)) ? scan.marker.packs : [];
       const existingFor = (serverId) => markerPacks.find((entry) => entry.serverId === serverId) || null;
       const boundServers = new Set(markerPacks.map((entry) => entry.serverId));
-      const initialServer = servers.find((server) => boundServers.has(server.id)) || servers[0] || null;
+      const markerBoundServer = servers.find((server) => boundServers.has(server.id)) || null;
+      const markerBindingMissing = markerPacks.length > 0 && !markerBoundServer;
+      // 绝不静默回退到第一个服务器：否则会把其他服务器的整合包当成当前实例的发布目标。
+      const initialServer = markerBoundServer;
       const initialExisting = initialServer ? existingFor(initialServer.id) : null;
       const defaultName = (initialExisting && initialExisting.packName) || instance.displayName || instance.id;
 
       const name = h('input.input', { value: defaultName, maxlength: '80' });
       const desc = h('input.input', { placeholder: '整合包介绍（可选）' });
-      const serverSel = h('select.select', { style: { width: '100%' } },
-        ...servers.map((server) => h('option', {
+      const serverSel = h('select.select', { style: { width: '100%' } });
+      if (!initialServer) serverSel.append(h('option', { value: '', selected: true }, '请选择要绑定的服务器'));
+      for (const server of servers) {
+        serverSel.append(h('option', {
           value: server.id,
-          selected: initialServer && initialServer.id === server.id,
-        }, server.name + (server.pack ? `（已绑定：${server.pack.name}）` : ''))),
-      );
+          selected: Boolean(initialServer && initialServer.id === server.id),
+        }, server.name + (server.pack ? `（已绑定：${server.pack.name}）` : '')));
+      }
       let policy = initialExisting && initialExisting.policy === 'required' ? 'required' : 'optional';
       let minJava = Number(initialExisting && initialExisting.minJava) || 0;
       if (!MIN_JAVA_OPTIONS.includes(Number(minJava))) minJava = 0;
@@ -298,14 +303,22 @@
         const selectedServer = servers.find((server) => server.id === serverSel.value) || null;
         const bound = selectedServer && selectedServer.pack;
         takeoverWrap.style.display = !existing && bound ? 'flex' : 'none';
-        takeover.checked = Boolean(!existing && bound);
+        // 接管其他服务器已绑定的整合包必须由用户明确勾选，绝不默认勾选。
+        takeover.checked = false;
+        if (!selectedServer) {
+          serverInfo.textContent = markerBindingMissing
+            ? '当前实例原先绑定的服务器已不存在，请手动选择要发布到的服务器（不会自动覆盖其他服务器）。'
+            : '请先选择要绑定到的服务器。';
+          loadRemote('');
+          return;
+        }
         if (existing) {
           serverInfo.textContent = `将更新该服务器上的「${existing.packName || existing.packId}」。发布前会先与站点最新版本对比。`;
           if (!nameTouched) name.value = existing.packName || instance.displayName || instance.id;
           setPolicy(existing.policy === 'required' ? 'required' : 'optional');
           minJavaSel.value = MIN_JAVA_OPTIONS.includes(Number(existing.minJava)) ? String(existing.minJava) : '0';
         } else if (bound) {
-          serverInfo.textContent = `该服务器已绑定「${bound.name}」；勾选“接管”会用当前实例更新它，不勾选则新建一个包。`;
+          serverInfo.textContent = `该服务器已绑定「${bound.name}」；默认不会修改它。如需用当前实例覆盖更新，请手动勾选下方“接管”选项；否则请选择其他服务器。`;
           if (!nameTouched) name.value = bound.name || instance.displayName || instance.id;
           setPolicy(bound.policy === 'required' ? 'required' : 'optional');
           minJavaSel.value = MIN_JAVA_OPTIONS.includes(Number(bound.minJava)) ? String(bound.minJava) : '0';
@@ -912,6 +925,9 @@
         try {
           const selectedServer = servers.find((server) => server.id === serverSel.value) || null;
           const existingLocal = existingFor(serverSel.value);
+          if (selectedServer && selectedServer.pack && !existingLocal && !takeover.checked) {
+            return window.Toast.warn(`该服务器已绑定整合包「${selectedServer.pack.name}」，请先手动勾选“接管”，或选择其他服务器`);
+          }
           const packId = !existingLocal && takeover.checked && selectedServer && selectedServer.pack
             ? selectedServer.pack.id : '';
           const manifestFiles = buildManifestFiles();
