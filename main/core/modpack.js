@@ -1034,4 +1034,4 @@ async function exportPack(mcDir, instanceId, destZip, onProgress, dirOverride, f
   return { file: destZip, count: total, bytes: plan.totalBytes };
 }
 
-module.exports = { inspect, importPack, exportPlan, exportPack, parseExportConfig };
+module.exports = { inspect, importPack, exportPlan, exportPack, parseExportConfig, persistInstancePackMeta };

@@ -4,18 +4,55 @@
  * 首次发布需要皮肤站「域管理」生成的发布令牌；之后按文件哈希做增量上传。
  * 发布前会与站点上已发布版本对比：默认只显示新增/修改项目，
  * 旧版本文件的去留放到单独的「旧版本文件管理」里选择。
+ * 默认勾选必装内容，隐私项默认不勾选。
  */
 (function () {
   const { h, fmtSize } = window.Dom;
 
   const MIN_JAVA_OPTIONS = [0, 8, 11, 16, 17, 21, 25, 26];
-  const ESSENTIAL_TOP = new Set(['mods', 'config', 'defaultconfigs', 'kubejs', 'scripts', 'patchouli_books']);
+  const ESSENTIAL_TOP = new Set(['mods', 'config', 'defaultconfigs', 'kubejs', 'scripts', 'patchouli_books', 'libraries', 'confluxmap', 'data']);
+  const ESSENTIAL_FILES = new Set(['servers.dat', 'servers.dat_old']);
+  const PRIVATE_DEFAULT_DIRS = ['config/dangomusic/', 'config/confluxmap/'];
+  const PRIVATE_DEFAULT_FILES = new Set(['command_history.txt', 'usercache.json', 'hotbar.nbt']);
+  const PRIVATE_DEFAULT_RE = /(?:^|\/)[^/]*(?:qq_session|netease_cookie|credential|password|passwd|secret|token|cookie|session|account|login|authlib)[^/]*\.(?:json|json5|txt|toml|ya?ml|properties|ini|cfg)$/i;
   let publishScanning = false;
+
+  function normalizeRelPath(value) {
+    return String(value || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  }
+
+  /** 个人隐私项：默认不自动勾选（用户仍可手动单独勾选）。 */
+  function isPrivateDefaultPath(path) {
+    const rel = normalizeRelPath(path);
+    if (!rel) return false;
+    if (PRIVATE_DEFAULT_FILES.has(rel)) return true;
+    const lower = rel.toLowerCase();
+    if (PRIVATE_DEFAULT_DIRS.some((prefix) => lower.startsWith(prefix))) return true;
+    return PRIVATE_DEFAULT_RE.test(rel);
+  }
+
+  /** 必装内容：默认勾选，但隐私项除外。 */
+  function isEssentialPath(path) {
+    const rel = normalizeRelPath(path);
+    if (!rel || isPrivateDefaultPath(rel)) return false;
+    const top = rel.split('/')[0];
+    return ESSENTIAL_TOP.has(top) || ESSENTIAL_FILES.has(rel);
+  }
+
+  function defaultEssentialSelection(files) {
+    return new Set((files || []).filter((file) => isEssentialPath(file && file.path)).map((file) => file.path));
+  }
 
   function messageOf(error) {
     return String((error && error.message) || error || '')
       .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
       .replace(/^Error:\s*/, '');
+  }
+
+  function instanceMetaSignature(instance) {
+    const v = instance && typeof instance === 'object' ? instance : {};
+    return [v.name || '', v.mcVersion || '', v.loader || '', v.loaderVersion || '', Number(v.javaMajor) || 0, v.icon || '']
+      .map((x) => String(x)).join('\u0000');
   }
 
   function promptToken(domain) {
@@ -73,11 +110,6 @@
     if (status && status.configured) return true;
     const token = await promptToken(domain);
     return Boolean(token);
-  }
-
-  function isEssentialPath(path) {
-    const top = String(path || '').split('/')[0];
-    return ESSENTIAL_TOP.has(top) || path === 'servers.dat';
   }
 
   /** 递归收集目录树下所有文件路径 */
@@ -237,7 +269,9 @@
       let versionsError = '';
       let compareSeq = 0;
       let compareData = { oldFiles: [], oldByPath: new Map(), added: [], modified: [], unchanged: [] };
-      let selected = new Set();
+      const instanceMetadataChanged = () => Boolean(remotePack)
+        && instanceMetaSignature(scan.instance) !== instanceMetaSignature(remotePack.instance);
+      let selected = defaultEssentialSelection(scan.files);
       let removed = new Set();
       let publishing = false;
 
@@ -322,7 +356,10 @@
           else unchanged.push(file);
         }
         compareData = { oldFiles, oldByPath, added, modified, unchanged };
-        selected = new Set([...added, ...modified].map((file) => file.path));
+        // 更新发布默认勾选新增/修改项，但隐私项默认不勾选，需要手动确认后再上传。
+        selected = new Set([...added, ...modified]
+          .filter((file) => !isPrivateDefaultPath(file.path))
+          .map((file) => file.path));
         removed = new Set();
       }
 
@@ -335,6 +372,7 @@
         const root = makeTree(files);
         const folderRecords = new Map();
         const fileRecords = new Map();
+        const selectableUnder = (node) => pathsUnder(node).filter((path) => !isPrivateDefaultPath(path));
         const syncFolders = (node) => {
           for (const child of node.dirs.values()) syncFolders(child);
           if (!node.path) return;
@@ -348,12 +386,14 @@
         const renderNode = (node, parentEl) => {
           for (const child of [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))) {
             const cb = h('input', { type: 'checkbox' });
-            const paths = pathsUnder(child);
+            const allPaths = pathsUnder(child);
+            const paths = allPaths.filter((path) => !isPrivateDefaultPath(path));
+            const hasPrivate = allPaths.length > paths.length;
             const summary = h('summary', { style: { cursor: 'pointer', padding: '2px 0' } },
               h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
                 cb,
                 h('span', null, '📁 ' + child.name),
-                h('span.faint', null, `（${paths.length} 项）`),
+                h('span.faint', null, `（${allPaths.length} 项${hasPrivate ? ' · 含隐私' : ''}）`),
               ),
             );
             const content = h('div', { style: { marginLeft: '18px' } });
@@ -378,12 +418,14 @@
             const cb = h('input', { type: 'checkbox' });
             cb.checked = options.selected.has(file.path);
             const name = String(file.path).split('/').pop();
+            const privateItem = isPrivateDefaultPath(file.path);
             const row = h('label', {
-              title: file.path,
+              title: file.path + (privateItem ? '（隐私项，默认不勾选）' : ''),
               style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 0', cursor: 'pointer' },
             },
               cb,
               h('span.ellipsis', { style: { flex: '1' } }, name),
+              privateItem ? h('span.badge.badge-orange', { title: '个人隐私项，默认不勾选；手动勾选后才会公开上传' }, '隐私') : null,
               options.badgeOf ? options.badgeOf(file.path) : null,
               h('span.faint', null, fmtSize(Number(file.size) || 0)),
             );
@@ -450,7 +492,8 @@
           if (remotePack) {
             const kept = Math.max(0, compareData.oldFiles.length - removed.size);
             mainSummary.textContent = `已选变更 ${selected.size} / ${changed.length} 项 · ${fmtSize(selectedSize())} · 旧版保留 ${kept} 项`
-              + (removed.size ? ` · 计划移除 ${removed.size} 项` : '');
+              + (removed.size ? ` · 计划移除 ${removed.size} 项` : '')
+              + (instanceMetadataChanged() ? ' · 图标/实例信息有更新' : '');
             if (removalSummaryEl) {
               const removedSize = compareData.oldFiles.reduce(
                 (sum, file) => removed.has(file.path) ? sum + (Number(file.size) || 0) : sum, 0,
@@ -476,7 +519,8 @@
         };
 
         if (remotePack) {
-          compareHint.textContent = `与已发布 v${oldVersion} 对比：新增 ${compareData.added.length} · 修改 ${compareData.modified.length} · 未变化 ${compareData.unchanged.length}。发布后版本号自动递增为 v${nextVersion}。`;
+          compareHint.textContent = `与已发布 v${oldVersion} 对比：新增 ${compareData.added.length} · 修改 ${compareData.modified.length} · 未变化 ${compareData.unchanged.length}。发布后版本号自动递增为 v${nextVersion}。`
+            + (instanceMetadataChanged() ? ' 图标或实例信息有更新，将随新版本一并保存。' : '');
           compareBox.append(
             h('div.row', { style: { gap: '6px', alignItems: 'center' } },
               h('span.field-label', null, `包内容（新增/修改）`),
@@ -484,18 +528,18 @@
             ),
             h('div.row', { style: { gap: '6px', marginTop: '4px' } },
               h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => {
-                changed.forEach((file) => selected.add(file.path));
+                changed.filter((file) => !isPrivateDefaultPath(file.path)).forEach((file) => selected.add(file.path));
                 mountMain();
-              } }, '全选'),
+              } }, '全选（不含隐私）'),
               h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => {
                 selected.clear();
                 mountMain();
               } }, '全不选'),
-              h('span.faint', { style: { marginLeft: '6px' } }, '取消勾选的变更不下发；未变化文件不显示，旧版本文件见下方管理'),
+              h('span.faint', { style: { marginLeft: '6px' } }, '默认勾选新增/修改项，隐私项默认不勾选；取消勾选的变更不会写入新版本，未变化文件不显示，旧版本文件见下方管理'),
             ),
             mainHost,
             mainSummary,
-            h('div.faint', { style: { marginTop: '4px' } }, 'MineKUmusic 的个人登录凭据（qq_session.json / netease_cookie.txt）会自动排除，不会上传。'),
+            h('div.faint', { style: { marginTop: '4px' } }, '隐私项（个人账号、令牌、隐私配置、存档等）默认不勾选；MineKUmusic 已知登录凭据、config/dangomusic、config/confluxmap 等自动排除或默认不选，手动勾选后仍会公开上传。'),
           );
 
           const oldFiles = compareData.oldFiles;
@@ -550,7 +594,7 @@
             renderRemovalTree();
           }
         } else {
-          compareHint.textContent = `首次发布：发布后版本号自动为 v1，默认勾选启动/进服所需目录，可按需增删。`;
+          compareHint.textContent = `首次发布：发布后版本号自动为 v1；默认勾选必装目录并排除隐私项，可按需增删。`;
           compareBox.append(
             h('div.row', { style: { gap: '6px', alignItems: 'center' } },
               h('span.field-label', null, '包内容（首次发布）'),
@@ -558,18 +602,18 @@
             ),
             h('div.row', { style: { gap: '6px', marginTop: '4px' } },
               h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => {
-                scan.files.forEach((file) => selected.add(file.path));
+                scan.files.filter((file) => !isPrivateDefaultPath(file.path)).forEach((file) => selected.add(file.path));
                 mountMain();
-              } }, '全选'),
+              } }, '全选（不含隐私）'),
               h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => {
                 selected.clear();
                 mountMain();
               } }, '全不选'),
-              h('span.faint', { style: { marginLeft: '6px' } }, '取消勾选的文件不会上传，也不会出现在新版本清单里'),
+              h('span.faint', { style: { marginLeft: '6px' } }, '默认勾选必装内容，隐私项默认不勾选；未勾选的文件不会上传，也不会出现在新版本清单里'),
             ),
             mainHost,
             mainSummary,
-            h('div.faint', { style: { marginTop: '4px' } }, 'MineKUmusic 的个人登录凭据（qq_session.json / netease_cookie.txt）会自动排除，不会上传。'),
+            h('div.faint', { style: { marginTop: '4px' } }, '隐私项（个人账号、令牌、隐私配置、存档等）默认不勾选；MineKUmusic 已知登录凭据、config/dangomusic、config/confluxmap 等自动排除或默认不选，手动勾选后仍会公开上传。'),
           );
         }
         mountMain();
@@ -623,14 +667,29 @@
           return;
         }
         if (versionsError) {
-          const unsupported = /请先登录|unauthorized|接口不存在|not_found|not found/i.test(versionsError);
-          const text = unsupported
-            ? '当前域皮肤站的 launcher-domain 插件版本较旧，暂不支持版本列表/撤回。'
-            : '读取已发布版本失败：' + versionsError;
+          const rawError = String(versionsError || '');
+          const packMissing = /整合包不存在|版本不存在/.test(rawError);
+          const unsupported = !packMissing
+            && (/接口不存在|not[ _-]?found|HTTP\s*404/i.test(rawError));
+          const authProblem = /请先登录|unauthorized|发布令牌.*(?:无效|过期|缺少)|令牌.*(?:无效|过期)|缺少发布令牌/i.test(rawError);
+          const text = authProblem
+            ? '发布令牌无效或已过期，无法读取已发布版本；请重新填写发布令牌。'
+            : unsupported
+              ? '当前域皮肤站的 launcher-domain 插件版本较旧（需 1.0.12+），暂不支持查看/撤回历史版本（不影响发布新版本）。'
+              : '读取已发布版本失败：' + rawError;
           versionsWrap.append(
-            h('div.faint', { style: { lineHeight: '1.7', color: '#ff8d92' } }, text),
+            h('div.faint', { style: { lineHeight: '1.7', color: authProblem ? '#ffb86c' : '' } }, text),
             h('div.row', { style: { marginTop: '4px' } },
-              h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => loadRemote(targetPackId) }, '重试')),
+              h('button.btn.btn-ghost.btn-xs', {
+                type: 'button',
+                onclick: async () => {
+                  if (authProblem) {
+                    const token = await promptToken(domain);
+                    if (!token) return;
+                  }
+                  loadRemote(targetPackId);
+                },
+              }, authProblem ? '重新填写令牌' : '重试')),
           );
           return;
         }
@@ -685,7 +744,7 @@
         versionsLoading = Boolean(targetPackId);
         compareData = { oldFiles: [], oldByPath: new Map(), added: [], modified: [], unchanged: [] };
         if (!targetPackId) {
-          selected = new Set(scan.files.filter((file) => isEssentialPath(file.path)).map((file) => file.path));
+          selected = defaultEssentialSelection(scan.files);
           removed = new Set();
           renderCompareUI();
           renderVersionsUI();
@@ -708,7 +767,7 @@
           // 站点已删除旧整合包或已撤回全部版本：按首次发布对比，保留 packId 以便同 ID 重新发布。
           if (/不存在|not found|HTTP 404/i.test(reason)) {
             remotePack = null;
-            selected = new Set(scan.files.filter((file) => isEssentialPath(file.path)).map((file) => file.path));
+            selected = defaultEssentialSelection(scan.files);
             removed = new Set();
             compareData = { oldFiles: [], oldByPath: new Map(), added: [], modified: [], unchanged: [] };
           } else {
@@ -838,7 +897,7 @@
         if (remotePack) {
           const manifestFiles = buildManifestFiles();
           if (!manifestFiles.length) return window.Toast.warn('请至少保留一个文件，或取消移除后再发布');
-          if (manifestSignature(manifestFiles) === manifestSignature(compareData.oldFiles)) {
+          if (manifestSignature(manifestFiles) === manifestSignature(compareData.oldFiles) && !instanceMetadataChanged()) {
             return window.Toast.warn('与当前已发布版本相比没有变化，无需发布新版本');
           }
         } else if (!selected.size) {
@@ -930,7 +989,7 @@
           h('div.field.mt-8', null,
             h('div.row', { style: { gap: '6px', alignItems: 'center' } },
               h('span.field-label', null, '包内容'),
-              h('span.faint', null, '先与现有整合包对比，默认只列出新增项目'),
+              h('span.faint', null, '先与现有整合包对比，仅列出新增/修改项，默认勾选可公开变更，隐私项不勾选'),
             ),
             compareHint,
             compareBox,

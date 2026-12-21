@@ -172,6 +172,9 @@
 
   /** 隐藏实例的持久化键：目录 + 实例名（Windows 路径不含 |，可安全拼接） */
   const instKey = (v) => v.dir + '|' + v.id;
+  // 正在移入回收站的大实例：按稳定键记录，避免刷新替换 installed 对象后旧对象的 __deleting 标记失效
+  const deletingKeys = new Set();
+  const isDeletingInst = (v) => deletingKeys.has(instKey(v)) || Boolean(v && v.__deleting);
   let hiddenCache = null;
   function hiddenSet() {
     if (hiddenCache) return hiddenCache;
@@ -293,7 +296,7 @@
   /** 右侧列表使用的实例（与左侧一致：滤掉底座；隐藏模式只留隐藏版本） */
   function visibleInstalled() {
     const showBases = localStorage.getItem('swustmcl.showBases') === '1';
-    const list = installedSorted().filter((v) => showBases || !isBaseVersion(v));
+    const list = installedSorted().filter((v) => !isDeletingInst(v) && (showBases || !isBaseVersion(v)));
     return hiddenOnly ? list.filter(isHiddenInst) : list.filter((v) => !isHiddenInst(v));
   }
 
@@ -318,7 +321,7 @@
         saveHiddenSet(hidden);
       }
     }
-    let all = installedSorted().filter((v) => !v.__deleting);
+    let all = installedSorted().filter((v) => !isDeletingInst(v));
     let hiddenBases = 0;
     if (!showBases) {
       hiddenBases = all.filter(isBaseVersion).length;
@@ -1673,16 +1676,31 @@
       danger: true,
     });
     if (!ok) return;
-    // 大实例移入回收站可能要几秒：先从列表隐藏并给出反馈，失败再恢复。
-    v.__deleting = true;
+    const key = instKey(v);
+    if (deletingKeys.has(key)) return;
+    // 大实例移入回收站可能要几秒：按目录+实例名隐藏并给出反馈，刷新列表不会让旧条目重新冒出来。
+    deletingKeys.add(key);
+    if (selectedId === v.id && (!selectedDir || selectedDir === v.dir)) {
+      selectedId = '';
+      selectedDir = '';
+      window.Store.set({ selectedInstance: '', selectedInstanceDir: '' });
+    }
     drawAll();
     window.Toast.info('正在移入回收站…');
     try {
       await window.smcl.deleteVersion(v.id, v.dir);
+      // 等刷新真正完成后再移除标记并重绘，避免目录监听与删除完成后的刷新互相覆盖。
+      await window.app.refreshInstalled(true);
+      const currentInstalled = window.Store.get('installed') || [];
+      if (currentInstalled.some((x) => instKey(x) === key)) {
+        window.Store.set({ installed: currentInstalled.filter((x) => instKey(x) !== key) });
+      }
+      deletingKeys.delete(key);
+      drawAll();
       window.Toast.success('已移入回收站');
-      window.app.refreshInstalled(true);
     } catch (e) {
-      v.__deleting = false;
+      deletingKeys.delete(key);
+      try { await window.app.refreshInstalled(true); } catch {}
       drawAll();
       window.Toast.error(e.message.replace(/^Error: /, ''));
     }

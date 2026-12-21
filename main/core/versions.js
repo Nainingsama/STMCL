@@ -560,6 +560,6 @@ function uniqueInstanceId(mcDir, base, options = {}) {
 
 module.exports = {
   getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson,
-  instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId,
+  instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId, packIconDataUrl,
   ymclLayout, resourceDirOf, logConfigDirOf, clientJarPath,
 };

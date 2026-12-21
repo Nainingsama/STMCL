@@ -18,6 +18,7 @@ const dirs = require('./dirs');
 const domains = require('./domains');
 const installLib = require('./install');
 const loaders = require('./loaders');
+const modpack = require('./modpack');
 const log = require('./log');
 
 const API_PREFIX = '/api/plugins/launcher-domain';
@@ -209,17 +210,42 @@ async function collectFiles(instanceDir, instanceId, extraFiles = []) {
   return { files: out, totalSize: total };
 }
 
+/** 旧格式（PCL / Fabric）library 没有 downloads.artifact，只能按 Maven 坐标推导共享 libraries 路径。 */
+function mavenRelFromName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  const [coord, extRaw] = raw.split('@');
+  const parts = coord.split(':');
+  if (parts.length < 3) return '';
+  const [group, artifact, version, ...rest] = parts;
+  if (!group || !artifact || !version) return '';
+  const classifier = rest.filter(Boolean).join('-');
+  const ext = String(extRaw || 'jar').replace(/[^a-z0-9]/gi, '') || 'jar';
+  const file = `${artifact}-${version}${classifier ? '-' + classifier : ''}.${ext}`;
+  const rel = `${group.replace(/\./g, '/')}/${artifact}/${version}/${file}`;
+  if (!rel.split('/').every((part) => part && part !== '.' && part !== '..')) return '';
+  return rel;
+}
+
 function collectLocalLibraryFiles(mcDir, meta) {
   const libRoot = path.join(versions.resourceDirOf(mcDir), 'libraries');
   const out = [];
   const seen = new Set();
   for (const lib of (meta && Array.isArray(meta.libraries) ? meta.libraries : [])) {
+    const hint = String((lib && lib['MMC-hint']) || '').toLowerCase();
     const art = lib && lib.downloads && lib.downloads.artifact;
-    if (!art || !art.path) continue;
-    const local = String(lib['MMC-hint'] || '').toLowerCase() === 'local' || !art.url;
-    if (!local) continue;
-    const rel = String(art.path).replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!rel || rel.split('/').some((part) => !part || part === '..' || part === '.')) continue;
+    let rel = '';
+    let local = false;
+    if (art && art.path) {
+      rel = String(art.path).replace(/\\/g, '/').replace(/^\/+/, '');
+      local = hint === 'local' || !art.url;
+    } else if (lib && lib.name) {
+      // PCL / Fabric 旧格式只记录 name：共享 libraries 中已经存在该依赖时也纳入可发布文件。
+      rel = mavenRelFromName(lib.name);
+      local = Boolean(rel);
+    }
+    if (!local || !rel) continue;
+    if (rel.split('/').some((part) => !part || part === '..' || part === '.')) continue;
     const packPath = `libraries/${rel}`;
     if (seen.has(packPath)) continue;
     let full;
@@ -288,9 +314,10 @@ async function scanInstance(dir, instanceId) {
     const rawJson = versions.readJson(path.join(instanceDir, `${id}.json`));
     if (rawJson && rawJson.id) originalId = rawJson.id;
   } catch {}
-  const displayName = (() => {
-    try { return JSON.parse(fs.readFileSync(path.join(instanceDir, 'swustmcl-instance.json'), 'utf8')).displayName || ''; } catch { return ''; }
-  })();
+  let instanceMeta = {};
+  try { instanceMeta = JSON.parse(fs.readFileSync(path.join(instanceDir, 'swustmcl-instance.json'), 'utf8')) || {}; } catch {}
+  const displayName = instanceMeta.displayName || '';
+  const icon = versions.packIconDataUrl(instanceDir, instanceMeta) || '';
   return {
     files,
     totalSize,
@@ -301,6 +328,7 @@ async function scanInstance(dir, instanceId) {
       loader: versions.loaderOf(id, meta),
       loaderVersion: loaderVersionOf(meta),
       javaMajor: (meta.javaVersion && meta.javaVersion.majorVersion) || 8,
+      icon,
       versionJson: merged,
     },
   };
@@ -793,6 +821,15 @@ async function installPack({ domainId, packId, serverId, mcDir, instanceId, onPr
   await syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress);
   const localLibs = await materializeLocalLibraries(targetMcDir, instanceDir, versionJson);
   if (localLibs) log.info(`已恢复 ${localLibs} 个整合包自带依赖库到 libraries`);
+  // 发布时把实例图标作为实例元数据随包保存；下载安装后写回实例目录，列表才会显示整合包图标。
+  const packInstance = pack.instance && typeof pack.instance === 'object' ? pack.instance : {};
+  if (typeof packInstance.icon === 'string' && packInstance.icon) {
+    try {
+      await modpack.persistInstancePackMeta(instanceDir, { icon: packInstance.icon });
+    } catch (e) {
+      log.warn('恢复整合包图标失败：' + ((e && e.message) || e));
+    }
+  }
   await applyExtendedAeCompat(instanceDir, pack.files);
   const installedVersion = Number(pack.version && pack.version.version) || Number(pack.latestVersion) || 0;
   const packs = markerPacks(oldMarker).filter(

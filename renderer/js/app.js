@@ -235,24 +235,46 @@
     },
 
     async refreshInstalled(silent) {
-      // 防重入：download.onShow 会再调 refreshInstalled，无条件递归会把主循环饿死
-      if (window.__refreshingInstalled) return;
-      window.__refreshingInstalled = true;
-      if (window.Pages && window.Pages.versions && window.Pages.versions.invalidateDetailCache) window.Pages.versions.invalidateDetailCache();
-      try {
-        const list = await window.smcl.installed();
-        window.Store.set({ installed: list });
-        try { localStorage.setItem('swustmcl.installed.cache', JSON.stringify(list)); } catch {}
-        // 体积后台补齐（30 秒节流，避免频繁全盘扫描）
-        if (!window.__sizesAt || Date.now() - window.__sizesAt > 30000) {
-          window.__sizesAt = Date.now();
-          window.smcl.sizes().catch(() => {});
-        }
-        const page = Pages[this.current];
-        if (!silent && page && page.onShow) page.onShow();
-      } catch {} finally {
-        window.__refreshingInstalled = false;
+      // 防重入并合并并发刷新：删除大实例时目录监听会同时触发刷新，直接丢弃后来的请求
+      // 会让 Store 停留在删除前的旧列表；改为记录“还有一次刷新”，等当前刷新结束后再抓取最新列表。
+      if (window.__refreshingInstalled) {
+        window.__refreshInstalledAgain = true;
+        if (!silent) window.__refreshInstalledAgainVisible = true;
+        try { return await (window.__refreshInstalledPromise || Promise.resolve()); } catch { return; }
       }
+      window.__refreshingInstalled = true;
+      window.__refreshInstalledAgain = false;
+      window.__refreshInstalledAgainVisible = false;
+      const run = (async () => {
+        let showNext = !silent;
+        try {
+          for (;;) {
+            window.__refreshInstalledAgain = false;
+            const visible = showNext || Boolean(window.__refreshInstalledAgainVisible);
+            window.__refreshInstalledAgainVisible = false;
+            if (window.Pages && window.Pages.versions && window.Pages.versions.invalidateDetailCache) window.Pages.versions.invalidateDetailCache();
+            try {
+              const list = await window.smcl.installed();
+              window.Store.set({ installed: list });
+              try { localStorage.setItem('swustmcl.installed.cache', JSON.stringify(list)); } catch {}
+              // 体积后台补齐（30 秒节流，避免频繁全盘扫描）
+              if (!window.__sizesAt || Date.now() - window.__sizesAt > 30000) {
+                window.__sizesAt = Date.now();
+                window.smcl.sizes().catch(() => {});
+              }
+              const page = Pages[this.current];
+              if (visible && page && page.onShow) page.onShow();
+            } catch {}
+            if (!window.__refreshInstalledAgain) break;
+            showNext = Boolean(window.__refreshInstalledAgainVisible);
+          }
+        } finally {
+          window.__refreshingInstalled = false;
+          window.__refreshInstalledPromise = null;
+        }
+      })();
+      window.__refreshInstalledPromise = run;
+      return run;
     },
 
     updateAccountCard() {
