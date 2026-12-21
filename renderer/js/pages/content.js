@@ -799,6 +799,7 @@
       source: source || (state.source === 'curseforge' ? 'curseforge' : 'modrinth'),
       meta: null,
       versions: [],
+      loadedCount: 0,
       knownGv: new Set(),
       series: 'all',
       openKey: '',
@@ -901,7 +902,9 @@
     }
     drawDetailBody();
     try {
-      const offset = append ? d.versions.length : 0;
+      // CurseForge 经站点中转每页 50 条且串行限速，首屏只取一页，展开分组/加载更多时再按需取旧版本。
+      const pageLimit = d.source === 'curseforge' ? 50 : 500;
+      const offset = append ? (d.loadedCount || 0) : 0;
       const metaPromise = d.meta
         ? Promise.resolve(d.meta)
         : (typeof window.smcl.contentProjectMeta === 'function'
@@ -911,7 +914,7 @@
         metaPromise,
         window.smcl.contentVersions({
           source: d.source, projectId: d.hit.id, type: state.type,
-          offset, limit: 500,
+          offset, limit: pageLimit,
         }),
       ]);
       if (!state.detail || state.detail !== d || seq !== d.seq) return;
@@ -934,10 +937,12 @@
           seen.add(v.id);
           d.versions.push(v);
         }
+        d.loadedCount = (d.loadedCount || 0) + arr.length;
       } else {
         d.versions = arr;
+        d.loadedCount = arr.length;
       }
-      d.hasMore = arr.length >= 500;
+      d.hasMore = arr.length >= pageLimit;
       d.loading = false;
       d.loadingMore = false;
       d.error = '';
@@ -1123,7 +1128,7 @@
           gameVersion: group.gv,
           loader: group.loaderKey || undefined,
           offset: 0,
-          limit: 100,
+          limit: d.source === 'curseforge' ? 50 : 100,
         });
         if (!state.detail || state.detail !== d) return;
         const seen = new Set(d.versions.map((v) => v.id));
