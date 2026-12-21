@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3-beta.7",
-  "notes": "1.0.3-beta.7 测试版：实例内存分配新样式与启动前优化覆盖、模组列表分类筛选/详情/打开位置及可读性优化；个人域免 Key 直连公共 CurseForge 元数据镜像且下载直连 CDN，不走皮肤站中转。",
+  "version": "1.0.3-beta.8",
+  "notes": "1.0.3-beta.8 测试版：资源搜索来源新增「全部」并设为默认，同时合并 Modrinth 与 CurseForge 搜索结果并按来源交替展示，单一来源不可用时自动回退；搜索结果分页新增「回到第一页」。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3-beta.7.zip",
-      "size": 125627270,
-      "sha256": "7890ac51b2e533fd90fa5b3bf2e5ddb6024524a0a1c6643324089d556777fa07",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.7/app-1.0.3-beta.7.zip"
+      "name": "app-1.0.3-beta.8.zip",
+      "size": 125630124,
+      "sha256": "b8b25cab4f5e93d4591a1c6885fa844833ae69d6c20e4c89589426a90795cd12",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.8/app-1.0.3-beta.8.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-beta.7-win-x64.zip",
-      "size": 125632214,
-      "sha256": "25ee6b243cb703d45e04f894db67f9948b133faefacb47ea5f0b82d6ecc67301",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.7/STMCL-1.0.3-beta.7-win-x64.zip"
+      "name": "STMCL-1.0.3-beta.8-win-x64.zip",
+      "size": 125635068,
+      "sha256": "82e223825e38412cabb1b0347f456c55d8751c20b2314f2cc76c6602cf1538ec",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.8/STMCL-1.0.3-beta.8-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-beta.7-Setup-x64.exe",
-      "size": 95000288,
-      "sha256": "431ba03aa25fcbd8b725fb09ac761fbb00fa5033dcc95891d403202dac28a98a",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.7/STMCL-1.0.3-beta.7-Setup-x64.exe"
+      "name": "STMCL-1.0.3-beta.8-Setup-x64.exe",
+      "size": 94916560,
+      "sha256": "43fa7a2584c0a84cec0643bd388f051aadff478383384b408f712c101940cd90",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.8/STMCL-1.0.3-beta.8-Setup-x64.exe"
     }
   ]
 }
