@@ -2456,7 +2456,7 @@
     const autoUpdate = h('button.switch' + (s.autoUpdateCheck ? '.on' : ''), {
       onclick: () => { autoUpdate.classList.toggle('on'); set({ autoUpdateCheck: autoUpdate.classList.contains('on') }); },
     });
-    const isBetaVersionTag = (v) => /-beta.d+$/i.test(String(v || ''));
+    const isBetaVersionTag = (v) => /-beta\.\d+$/i.test(String(v || ''));
     let selectedChannel = s.updateChannel === 'beta' ? 'beta' : 'stable';
     const channelLatest = {};
     const channelButtons = new Map();
@@ -2639,6 +2639,109 @@
   }
 
   // ------------------------------------------------------------ 关于（GitHub 仓库版式）
+  /** 用户协议与免责声明（参照皮肤站条款，适配启动器与域服务） */
+  function openLegalModal() {
+    const openUrl = (url) => window.smcl.openUrl(url).catch(() => {});
+    const SECTIONS = [
+      {
+        title: '一、服务说明与适用范围',
+        paras: [
+          '星启 STMCL 是由西南科技大学 Minecraft 星空社技术组（以下简称“星空社技术组”或“我们”）维护的校园公益 Minecraft 启动器，提供实例管理、资源下载、整合包导入、皮肤站账号认证、站点域内容与启动器更新等功能。',
+          '本启动器属于校园社团公益项目，与 Mojang Studios、Microsoft 及其关联公司不存在隶属、代理或合作关系；Minecraft 名称、商标、游戏内容及相关知识产权的权利归其各自权利人所有。',
+          '本协议适用于你使用本启动器，以及由皮肤站提供的域、认证、更新等关联服务。相关页面另有单独规则或提示的，同时适用该等规则。',
+        ],
+      },
+      {
+        title: '二、账号与本地数据安全',
+        paras: [],
+        list: [
+          '请妥善保管你的 Minecraft、微软及皮肤站账号凭据，不得出租、出借、转让账号或与他人共享账号从事违规活动。因你保管不善造成的损失，在法律法规允许的范围内由你承担。',
+          '启动器会在本机保存设置，并使用系统加密存储账号令牌等敏感信息，不会主动上传你的账号密码。请勿将包含个人隐私、令牌或凭据的配置与缓存文件分享给他人。',
+          '禁止批量注册、冒用他人身份或社团名义、绕过权限与安全验证机制，或以任何方式干扰皮肤站、启动器及游戏服务器的正常运行。',
+        ],
+      },
+      {
+        title: '三、用户行为规范',
+        paras: ['使用本启动器及相关服务时，你应遵守中华人民共和国法律法规、学校及社团管理规定，尊重他人合法权益，不得实施以下行为：'],
+        list: [
+          '发布、上传或传播违反法律法规、危害国家安全、破坏社会稳定、宣扬恐怖主义或极端主义、煽动民族仇恨或歧视、散布谣言、赌博、诈骗、毒品、淫秽色情、暴力血腥或其他违背公序良俗的内容；',
+          '侵害他人著作权、商标权、专利权、肖像权、名誉权、隐私权、个人信息权益或其他合法权益；',
+          '上传或传播病毒、木马、恶意程序、外挂、作弊工具，或利用本服务实施网络攻击、端口扫描、漏洞利用、拒绝服务攻击、批量抓取、绕过限流等危害服务安全的行为；',
+          '冒充社团管理员、技术组、其他用户或官方人员，伪造活动证明、授权文件或身份资料；',
+          '实施骚扰、辱骂、人身攻击、恶意举报、垃圾信息、引流推广等干扰他人正常使用的行为。',
+        ],
+      },
+      {
+        title: '四、用户内容与授权',
+        paras: [
+          '你导入、导出或发布到皮肤站及站点域的整合包、配置、皮肤、材质、说明文字等内容（以下统称“用户内容”）应为你本人原创或已取得合法授权，并遵守相关服务的内容规范。你保留对原创用户内容依法享有的权利。',
+          '为向你及用户提供存储、展示、预览、下载、审核、备份、游戏认证同步及域发布等服务，你同意相关服务在必要范围内对公开用户内容进行复制、缓存、展示、分发和格式转换；你自愿设为私密的内容仅用于提供相应私密功能。',
+          '我们有权对用户内容进行必要的审核、标注来源、隐藏、下架或删除；对涉嫌违法违规或侵权的内容，有权依法保存有关记录并配合有关部门处理。请勿在公开内容中上传他人身份证件、学号、手机号、住址、私人照片等个人信息。',
+        ],
+      },
+      {
+        title: '五、游戏认证、启动器与第三方服务',
+        paras: [],
+        list: [
+          '启动器内的皮肤站认证地址用于对应站点及接入的 Minecraft 服务器登录与材质同步。你不得利用认证服务从事违法活动、绕过服务器封禁、盗取他人账号或破坏服务器秩序。',
+          '启动器可能访问 Modrinth、CurseForge、MC百科、GitHub、Mojang、Microsoft 等第三方网站或接口。第三方内容、资源、下载文件与隐私做法由相应第三方负责，请遵守其条款并自行评估安全风险。',
+          '社团 Minecraft 服务器可能由不同管理员独立维护并适用其规则，启动器及皮肤站不对第三方服务器的运营行为作担保。',
+          '本启动器及相关开源代码适用仓库中载明的 MIT 许可证；本协议不排除或限制你依据该许可证享有的权利。',
+        ],
+      },
+      {
+        title: '六、服务变更、中断与免责声明',
+        paras: [],
+        list: [
+          '本启动器与皮肤站属于校园公益服务，按“现状”提供。我们会尽力维护服务稳定，但不保证服务不中断、无错误或完全满足你的特定需求。',
+          '因系统维护、升级、网络故障、设备故障、第三方服务中断、不可抗力或其他非我们可控的原因，相关功能可能变更、暂停或终止，我们会尽可能提前或以合理方式提示。',
+          '在法律允许的范围内，我们不对因使用或无法使用本服务产生的间接损失、数据丢失或第三方行为承担责任；因我们故意或重大过失造成的损失，依法承担相应责任。',
+          '请自行备份重要的存档、配置与账号资料；因你违反本协议、违规操作或终端设备安全问题造成的损失，由你自行承担。',
+        ],
+      },
+      {
+        title: '七、知识产权与投诉',
+        paras: [
+          '启动器及皮肤站的页面设计、程序代码、标识、文字和社团素材等，其知识产权归星空社技术组或相应权利人所有，未经许可不得擅自复制、改编、镜像或用于商业用途。',
+          '如你认为相关内容侵犯了你的合法权益，可通过皮肤站「问题反馈」或启动器 GitHub 仓库 Issues 提交投诉，并提供权利证明、涉嫌侵权内容的具体位置及事实说明；我们会在核实后依法处理。',
+        ],
+      },
+      {
+        title: '八、协议更新与适用法律',
+        paras: [
+          '我们可能根据法律法规变化、社团管理需要或服务调整修订本协议。修订后的内容将在启动器或皮肤站页面公布并标注更新日期；更新后你继续使用本服务，即视为接受修订后的协议。',
+          '本协议的订立、履行、解释及争议解决适用中华人民共和国法律（不含冲突法规范）。因本协议或使用本服务发生争议，双方应先友好协商；协商不成的，可向运营者所在地有管辖权的人民法院提起诉讼。',
+        ],
+      },
+      {
+        title: '九、联系我们',
+        paras: [
+          '如你对本协议、账号处理、内容审核或服务安全有疑问、意见或投诉，可通过皮肤站「问题反馈」或启动器 GitHub 仓库 Issues 联系西南科技大学 Minecraft 星空社技术组。我们会在核实身份与事实后尽快处理并反馈。',
+        ],
+      },
+    ];
+
+    const body = h('div.legal-modal-body', null,
+      h('div.legal-modal-lead', null, '欢迎使用星启 STMCL。请在使用本启动器及皮肤站提供的相关服务前仔细阅读本协议与免责声明。你开始使用本启动器，即视为已阅读、理解并同意遵守本协议；如不同意，请停止使用。'),
+      ...SECTIONS.map((sec) => h('div.legal-section', null,
+        h('h3', null, sec.title),
+        ...(sec.paras || []).map((p) => h('p', null, p)),
+        sec.list && sec.list.length ? h('ul', null, ...sec.list.map((li) => h('li', null, li))) : null,
+      )),
+      h('div.legal-modal-updated', null, '更新日期：2026-12-21 · 完整皮肤站条款可前往 www.swustmc.com 查看'),
+    );
+    const m = window.Modal.open({
+      title: '用户协议与免责声明',
+      size: 'lg',
+      body,
+      footer: [
+        h('button.btn', { type: 'button', onclick: () => openUrl('https://www.swustmc.com/#/terms') }, '打开皮肤站条款'),
+        h('span.spacer'),
+        h('button.btn.btn-primary', { type: 'button', onclick: () => m.close(true) }, '我已阅读'),
+      ],
+    });
+  }
+
   function aboutPage(s) {
     const version = window.Store.state.version || '';
     const repo = 'https://github.com/Nainingsama/STMCL';
@@ -2830,7 +2933,20 @@
     );
     syncContributorCounts();
 
-    return [repoHeader, h('div.gh-about-grid', null, h('div.gh-about-main', null, readme, developerCard), side)];
+    const legalCard = h('div.card.gh-legal-card', null,
+      h('div.card-head', null, h('div.card-title', null, '用户协议与免责声明')),
+      h('div.card-body', null,
+        h('p.gh-p', { style: { marginTop: 0 } }, '使用星启 STMCL 即表示你已阅读并同意《用户协议与免责声明》。本协议适用于启动器及皮肤站提供的域、认证、更新等关联服务；完整条款与隐私、内容规范可在皮肤站查看。'),
+        h('div.gh-legal-actions', null,
+          h('button.btn.btn-sm.btn-primary.pressable', { type: 'button', onclick: openLegalModal }, '查看用户协议与免责声明'),
+          h('button.btn.btn-sm.pressable', { type: 'button', onclick: () => open('https://www.swustmc.com/#/terms') }, '皮肤站使用条款'),
+          h('button.btn.btn-sm.pressable', { type: 'button', onclick: () => open('https://www.swustmc.com/#/privacy') }, '隐私声明'),
+          h('button.btn.btn-sm.pressable', { type: 'button', onclick: () => open('https://www.swustmc.com/#/content-policy') }, '内容规范'),
+        ),
+      ),
+    );
+
+    return [repoHeader, h('div.gh-about-grid', null, h('div.gh-about-main', null, readme, legalCard, developerCard), side)];
   }
 
   // ------------------------------------------------------------ 小部件

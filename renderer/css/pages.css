@@ -4459,3 +4459,19 @@ body.theme-light .net-target-status.fail { color: #b3261e; }
 body.theme-light .net-target-detail { background: rgba(20, 30, 50, 0.04); }
 body.liquid-glass .net-target-detail { background: rgba(5, 9, 16, 0.55) !important; border-color: var(--lg-border) !important; }
 body.theme-light.liquid-glass .net-target-detail { background: rgba(255, 255, 255, 0.86) !important; }
+
+
+/* 用户协议与免责声明 */
+.gh-legal-card .gh-p { margin: 0; line-height: 1.7; font-size: 12.5px; color: var(--text-dim); }
+.gh-legal-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.legal-modal-body { max-height: 58vh; overflow-y: auto; padding-right: 6px; font-size: 12.5px; line-height: 1.75; color: var(--text-dim); }
+.legal-modal-lead { margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--card-border); border-radius: 10px; background: rgba(255, 255, 255, 0.035); color: var(--text); line-height: 1.65; }
+body.theme-light .legal-modal-lead { background: rgba(20, 30, 50, 0.035); }
+.legal-section h3 { margin: 16px 0 6px; font-size: 13.5px; font-weight: 700; color: var(--text); }
+.legal-section:first-of-type h3 { margin-top: 6px; }
+.legal-section p { margin: 0 0 8px; }
+.legal-section ul { margin: 0 0 8px; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.legal-section li::marker { color: var(--text-faint); }
+.legal-modal-updated { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--card-border); font-size: 11.5px; color: var(--text-faint); }
+body.liquid-glass .legal-modal-lead { background: rgba(10, 15, 24, 0.5) !important; border-color: var(--lg-border) !important; }
+body.theme-light.liquid-glass .legal-modal-lead { background: rgba(255, 255, 255, 0.72) !important; }

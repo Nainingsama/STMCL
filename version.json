@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3-beta.5",
-  "notes": "1.0.3-beta.5 测试版：重新构建发布，用于验证测试版通道与启动器在线更新流程，包含 1.0.3-beta.4 的启动默认值、前置安装、代理与连接测试等全部功能与修复。",
+  "version": "1.0.3-beta.6",
+  "notes": "1.0.3-beta.6 测试版：设置 → 关于新增「用户协议与免责声明」卡片与完整协议弹窗，并在关于页提供皮肤站使用条款、隐私声明与内容规范入口。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3-beta.5.zip",
-      "size": 125616821,
-      "sha256": "3ec29a65136ba19f26920f5eabe0dcfba005bf3b6aca70739b46bb8fc899c859",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.5/app-1.0.3-beta.5.zip"
+      "name": "app-1.0.3-beta.6.zip",
+      "size": 125621198,
+      "sha256": "389cfe95687780a56cfb770d25914193dfcab0a6ff3fb144633dcb09d9a304b7",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.6/app-1.0.3-beta.6.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-beta.5-win-x64.zip",
-      "size": 125621765,
-      "sha256": "b4c69f26c08a43a33387f5607b6e29020de3cf39763213ca6a2e123f57357061",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.5/STMCL-1.0.3-beta.5-win-x64.zip"
+      "name": "STMCL-1.0.3-beta.6-win-x64.zip",
+      "size": 125626142,
+      "sha256": "f5e6bad7877c94a5caa749c184101bc981e8d08e74eed4b310f104868f36bfcf",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.6/STMCL-1.0.3-beta.6-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-beta.5-Setup-x64.exe",
-      "size": 94993217,
-      "sha256": "0d5aa4bed01bef7624fd15f7878e78b86fe2fa9adf41db3b73c12156c6d4c187",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.5/STMCL-1.0.3-beta.5-Setup-x64.exe"
+      "name": "STMCL-1.0.3-beta.6-Setup-x64.exe",
+      "size": 94996458,
+      "sha256": "ef184f118a82c02056253a8cd9ecf8df7abf7617da8fbe1bb02e85c43a0c7dcd",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.6/STMCL-1.0.3-beta.6-Setup-x64.exe"
     }
   ]
 }
