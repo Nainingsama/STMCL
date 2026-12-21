@@ -680,14 +680,65 @@ async function applyExtendedAeCompat(instanceDir, files) {
   }
 }
 
+/** 玩家本地/个人数据目录：整合包更新时保留已有文件，不覆盖也不删除（全新安装仍按包内容写入）。 */
+const PRESERVED_UPDATE_DIRS = [
+  'saves', 'screenshots', 'backups', 'shaderpacks', 'resourcepacks',
+  'schematics', 'litematica', 'xaero', 'xaerominimap', 'xaeroworldmap',
+  'journeymap', 'voxelmap', 'replay_recordings', 'replays',
+  'logs', 'crash-reports', 'downloads',
+  'config/dangomusic', 'config/confluxmap',
+  'config/xaerominimap', 'config/xaeroworldmap', 'config/xaero',
+  'config/journeymap', 'config/litematica', 'config/schematica',
+  'config/malilib', 'config/minihud',
+];
+const PRESERVED_UPDATE_FILES = new Set([
+  'options.txt', 'optionsof.txt', 'optionsshaders.txt',
+  'servers.dat', 'servers.dat_old', 'command_history.txt', 'hotbar.nbt',
+  'usercache.json', 'launcher_profiles.json',
+  'config/iris.properties', 'config/oculus.properties',
+  'config/malilib.json', 'config/minihud.json',
+]);
+const PRESERVED_UPDATE_PREFIXES = [
+  'config/xaerominimap-', 'config/xaeroworldmap-', 'config/journeymap-',
+  'config/litematica-', 'config/schematica-', 'config/malilib-', 'config/minihud-',
+];
+
+function normalizeRelPath(rel) {
+  return String(rel || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/^\/+/, '').toLowerCase();
+}
+
+function isPreservedPlayerPath(rel) {
+  const value = normalizeRelPath(rel);
+  if (!value) return false;
+  if (PRESERVED_UPDATE_FILES.has(value)) return true;
+  if (PRESERVED_UPDATE_PREFIXES.some((prefix) => value.startsWith(prefix))) return true;
+  return PRESERVED_UPDATE_DIRS.some((dir) => value === dir || value.startsWith(dir + '/'));
+}
+
+function isModFilePath(rel) {
+  return normalizeRelPath(rel).startsWith('mods/');
+}
+
 async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
   const files = Array.isArray(pack.files) ? pack.files : [];
+  const oldFiles = oldMarker && Array.isArray(oldMarker.files) ? oldMarker.files : [];
+  const isUpdate = Boolean(oldMarker && (oldFiles.length > 0 || oldMarker.activePackId || oldMarker.packId || (Array.isArray(oldMarker.packs) && oldMarker.packs.length)));
+  const oldByPath = new Map();
+  for (const old of oldFiles) {
+    if (!old || !old.path) continue;
+    oldByPath.set(String(old.path), {
+      hash: String(old.hash || '').toLowerCase(),
+      size: Number(old.size) || 0,
+    });
+  }
   const hasEae17 = files.some((f) => String(f.path || '').toLowerCase() === EAE17_JAR);
   const totalBytes = files.reduce((sum, file) => sum + Number(file.size || 0), 0);
   let done = 0;
   let doneBytes = 0;
   const partial = new Map();
   const loaded = () => Math.min(totalBytes, doneBytes + [...partial.values()].reduce((a, b) => a + b, 0));
+  let preservedLocal = 0;
+  let skippedProtected = 0;
   const report = () => {
     if (onProgress) onProgress({
       stage: 'files',
@@ -715,11 +766,49 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
       }
     }
     let need = true;
-    try {
-      const stat = await fsp.stat(dest);
-      if (stat.size === size) need = (await net.sha256File(dest)) !== hash;
-    } catch {
-      need = true;
+    if (isUpdate) {
+      let stat = null;
+      try { stat = await fsp.stat(dest); } catch { stat = null; }
+      // 玩家本地目录（光影 / 地图 / 投影 / 资源包 / 设置等）：
+      // 已有文件一律保留；只有本地缺失时才补入包内文件，绝不覆盖或删除玩家文件。
+      if (isPreservedPlayerPath(relative)) {
+        if (stat) {
+          skippedProtected += 1;
+          doneBytes += size;
+          done += 1;
+          report();
+          return;
+        }
+        need = true;
+      } else {
+        const oldEntry = oldByPath.get(relative);
+        let localHash = '';
+        if (stat && (stat.size === size || (oldEntry && stat.size === oldEntry.size))) {
+          localHash = (await net.sha256File(dest).catch(() => '')).toLowerCase();
+        }
+        if (!stat) {
+          need = true;
+        } else if (stat.size === size && localHash && localHash === hash) {
+          need = false;
+        } else if (isModFilePath(relative)) {
+          // 模组由整合包管理：版本变化、新增与替换一律以整合包为准。
+          need = true;
+        } else if (oldEntry && stat.size === oldEntry.size && localHash && localHash === oldEntry.hash) {
+          // 本地仍是上一版未修改的文件 → 随整合包更新为新版本。
+          need = true;
+        } else {
+          // 玩家本地修改过，或是玩家自己新增的同名文件 → 保留本地版本。
+          need = false;
+          preservedLocal += 1;
+        }
+      }
+    } else {
+      try {
+        const stat = await fsp.stat(dest);
+        if (stat.size === size) need = (await net.sha256File(dest)) !== hash;
+      } catch {
+        need = true;
+      }
     }
     if (need) {
       await fsp.mkdir(path.dirname(dest), { recursive: true });
@@ -758,33 +847,38 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
     report();
   });
   let removedOld = 0;
-  let preservedExtra = 0;
-  if (oldMarker && Array.isArray(oldMarker.files)) {
+  let preservedRemoved = 0;
+  if (isUpdate) {
     const nextPaths = new Set(files.map((file) => String(file.path || '')));
-    for (const old of oldMarker.files) {
-      const relative = String(old.path || '');
+    for (const old of oldFiles) {
+      const relative = String((old && old.path) || '');
       if (!relative || nextPaths.has(relative)) continue;
       const target = safe.safeJoin(instanceDir, relative);
+      let stat = null;
+      try { stat = await fsp.stat(target); } catch { continue; } // 文件本来就不存在
+      // 玩家目录（光影 / 地图 / 投影等）即使不再出现在新包中也不删除。
+      if (isPreservedPlayerPath(relative)) {
+        preservedRemoved += 1;
+        continue;
+      }
+      const oldHash = String((old && old.hash) || '').toLowerCase();
+      // 模组被整合包移除时必须删除；其他旧文件只有本地未被修改时才随包移除。
+      const isMod = isModFilePath(relative);
       let keep = false;
-      try {
-        const stat = await fsp.stat(target);
-        const oldHash = String(old.hash || '').toLowerCase();
+      if (!isMod) {
         if (/^[0-9a-f]{64}$/.test(oldHash)) {
-          // 玩家自己替换/修改过的旧文件视为额外文件保留，不随旧版本移除而删除。
-          if (stat.size !== Number(old.size) || (await net.sha256File(target)) !== oldHash) keep = true;
+          keep = stat.size !== Number(old.size || 0) || (await net.sha256File(target).catch(() => '')).toLowerCase() !== oldHash;
         }
-      } catch {
-        continue; // 文件本来就不存在
       }
       if (keep) {
-        preservedExtra += 1;
+        preservedRemoved += 1;
         continue;
       }
       await fsp.unlink(target).catch(() => {});
       removedOld += 1;
     }
   }
-  log.info(`整合包文件合并完成：${done} 个域文件，移除旧文件 ${removedOld} 个，保留玩家修改文件 ${preservedExtra} 个（额外文件保持不变）`);
+  log.info(`整合包文件合并完成：${done} 个域文件，移除旧文件 ${removedOld} 个，保留玩家本地文件 ${preservedLocal + skippedProtected + preservedRemoved} 个（其中玩家目录 ${skippedProtected} 个、额外文件保持不变）`);
 }
 
 async function installPack({ domainId, packId, serverId, mcDir, instanceId, onProgress }) {
@@ -892,6 +986,8 @@ module.exports = {
   installPack,
   installVanilla,
   applyPackCompat,
+  syncPackFiles,
+  isPreservedPlayerPath,
   fetchPack,
   publishedPack,
   packVersions,
