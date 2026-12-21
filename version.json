@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3-beta.10",
-  "notes": "1.0.3-beta.10 测试版：修复从已下载整合包实例发布更新后本地实例被误判为未安装的问题；加固发布弹窗服务器选择与接管确认，避免误覆盖其他服务器整合包。",
+  "version": "1.0.3",
+  "notes": "1.0.3 正式版：新增启动默认值、自动安装前置、代理与连接测试、用户协议与免责声明、实例内存分配新样式、模组列表分类与操作、双源合并搜索、个人域免 Key CurseForge；修复域整合包安全更新与发布绑定、安装器日志残留、版本列表同步及多项界面可读性问题。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3-beta.10.zip",
-      "size": 125631290,
-      "sha256": "c761fc7de748f743b69a7c98ae5470e1befff8c2bb8a2c5a8d1f86c3232fd98d",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.10/app-1.0.3-beta.10.zip"
+      "name": "app-1.0.3.zip",
+      "size": 125631780,
+      "sha256": "abfadacb9147dadd08b388dcf8680be30a66858fb6b1ce183a2eceab7bc6a468",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3/app-1.0.3.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-beta.10-win-x64.zip",
-      "size": 125636234,
-      "sha256": "aba52e3d1e53e012bff5c50706485d58f25105b4b8cf3b435ad3eb74e0419e14",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.10/STMCL-1.0.3-beta.10-win-x64.zip"
+      "name": "STMCL-1.0.3-win-x64.zip",
+      "size": 125636724,
+      "sha256": "703db7d50ab8dacc977a51d62d65feb9f77ae2ebaddace41dbcd0850dafa9eac",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3/STMCL-1.0.3-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-beta.10-Setup-x64.exe",
-      "size": 95003798,
-      "sha256": "5c802dd969483c0677e71edf261c1d5c5b43c26b495c5cdcb1712baa8096611e",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.10/STMCL-1.0.3-beta.10-Setup-x64.exe"
+      "name": "STMCL-1.0.3-Setup-x64.exe",
+      "size": 95004362,
+      "sha256": "24742d315d1259f540312b6dc767244ac14e3d44bbaba26f9c0bfc8dbc5b1626",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3/STMCL-1.0.3-Setup-x64.exe"
     }
   ]
 }
