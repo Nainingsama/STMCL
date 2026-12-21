@@ -2046,10 +2046,10 @@ async function launchGame(payload, signal) {
 
   if (signal && signal.aborted) throw abortedError();
 
-  // 内存：自动分配（物理内存 / 可用内存 / 已安装模组动态计算）或用户设定
+  // 内存：实例可单独选择 跟随全局 / 自动配置 / 自定义；启动前优化也可按实例覆盖
   let launchModCount = 0;
+  const instDirMem = core.versions.instanceDir(dir || settingsLib.ensureGameDir(), id);
   try {
-    const instDirMem = core.versions.instanceDir(dir || settingsLib.ensureGameDir(), id);
     const countMods = (d) => {
       try {
         return fs.readdirSync(d).filter((f) => /\.jar$/i.test(f)).length;
@@ -2060,9 +2060,22 @@ async function launchGame(payload, signal) {
     launchModCount = countMods(path.join(instDirMem, 'mods'));
     if (!launchModCount) launchModCount = countMods(path.join(dir, 'mods'));
   } catch {}
-  const memoryMB = s.autoMemory ? core.memory.autoMemoryFromUsage(launchModCount) : s.memory;
+  const instMemCfg = core.instances.getSettings(instDirMem);
+  const instMemMode = ['global', 'auto', 'custom'].includes(instMemCfg.memoryMode)
+    ? instMemCfg.memoryMode
+    : (Number(instMemCfg.memory) > 0 ? 'custom' : 'global');
+  let memoryMB;
+  if (instMemMode === 'auto') memoryMB = core.memory.autoMemoryFromUsage(launchModCount);
+  else if (instMemMode === 'custom') memoryMB = Math.max(256, Math.round(Number(instMemCfg.memory) || 4096));
+  else memoryMB = s.autoMemory ? core.memory.autoMemoryFromUsage(launchModCount) : s.memory;
+  const memoryModeDesc = instMemMode === 'auto' ? '，实例自动配置' : instMemMode === 'custom' ? '，实例自定义' : (s.autoMemory ? '，自动分配' : '');
+  const optimizeBeforeLaunch = instMemCfg.memoryOptimize === 'on'
+    ? true
+    : instMemCfg.memoryOptimize === 'off'
+      ? false
+      : s.autoFreeMemory !== false;
   // 启动前自动优化内存（整理工作集/缓存/待机内存，失败不阻塞启动；取消时立即结束 PowerShell）
-  if (s.autoFreeMemory) {
+  if (optimizeBeforeLaunch) {
     try {
       log.info('启动前内存优化：整理中…');
       const fr = await core.memory.freeWorkingSets({
@@ -2101,7 +2114,7 @@ async function launchGame(payload, signal) {
     ...(joinServer ? { server: joinServer } : {}),
   };
 
-  log.info(`启动游戏：${id}（隔离=${(core.versions.ymclLayout(dir) || core.dirs.isIsolatedInstance(core.versions.instanceDir(dir, id))) ? '是' : '否'}，内存 ${memoryMB}M${s.autoMemory ? '，自动分配' : ''}）`);
+  log.info(`启动游戏：${id}（隔离=${(core.versions.ymclLayout(dir) || core.dirs.isIsolatedInstance(core.versions.instanceDir(dir, id))) ? '是' : '否'}，内存 ${memoryMB}M${memoryModeDesc}）`);
 
   // 启动前确保中文（MC 只在启动时读 options.txt）
   // 注意：gameDir 可能因「默认版本隔离」或实例设置而指向 versions/<id>，不能只看目录特征
@@ -2122,7 +2135,7 @@ async function launchGame(payload, signal) {
   const sessionStart = Date.now();
   // 日志按「实际启动实例目录」分文件，不同目录同名实例也不会共用
   const logInstanceDir = core.versions.instanceDir(dir || settingsLib.ensureGameDir(), id);
-  core.instancelog.append(logInstanceDir, `[启动器] 启动游戏：${id}（内存 ${memoryMB}M${s.autoMemory ? ' · 自动分配' : ''}）`);
+  core.instancelog.append(logInstanceDir, `[启动器] 启动游戏：${id}（内存 ${memoryMB}M${memoryModeDesc.replace('，', ' · ')}）`);
   let processErrorNotified = false;
   let sessionRec = null;
   const proc = core.launch.launch(id, options, {

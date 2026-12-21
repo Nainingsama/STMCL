@@ -49,8 +49,16 @@ function saveSettings(instanceDir, patch = {}) {
         out.javaPath = p;
         break;
       }
+      case 'memoryMode': {
+        out.memoryMode = ['global', 'auto', 'custom'].includes(v) ? v : 'global';
+        break;
+      }
+      case 'memoryOptimize': {
+        out.memoryOptimize = ['global', 'on', 'off'].includes(v) ? v : 'global';
+        break;
+      }
       case 'memory': {
-        // 空 / 0 / 负数 = 跟随全局设置（不写入实例覆盖）
+        // 自定义内存值（MB）；0 表示未设置，由启动时的内存模式决定是否使用
         if (v === null || v === '' || v === undefined) { out.memory = 0; break; }
         const n = Number(v);
         if (!Number.isFinite(n) || n < 0) throw new Error('内存无效：留空跟随全局，或填 256 以上');
@@ -95,10 +103,15 @@ function mergedLaunchOptions(instanceDir, globalOpts) {
   const s = getSettings(instanceDir);
   const merged = { ...globalOpts };
   if (s.javaPath) merged.javaPath = s.javaPath;
-  if (s.memory) merged.memory = s.memory;
+  const memoryMode = ['global', 'auto', 'custom'].includes(s.memoryMode)
+    ? s.memoryMode
+    : (Number(s.memory) > 0 ? 'custom' : 'global');
+  if (memoryMode === 'custom' && Number(s.memory) > 0) merged.memory = Number(s.memory);
   if (s.jvmArgs) merged.jvmArgs = s.jvmArgs;
   merged.displayName = s.displayName || '';
   merged.isolate = s.isolate === undefined ? 'auto' : s.isolate;
+  merged.memoryMode = memoryMode;
+  merged.memoryOptimize = ['on', 'off'].includes(s.memoryOptimize) ? s.memoryOptimize : 'global';
   return merged;
 }
 

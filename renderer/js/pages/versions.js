@@ -1159,29 +1159,161 @@
         fillJavaOptions();
       });
 
-      // 内存：下拉选择（跟随全局 / 预设档位），不再手填
+      // 内存分配：跟随全局 / 自动配置 / 自定义
       const physMB = Math.max(2048, Math.floor(((window.Store.state && window.Store.state.sysMemory) || 8 * 1073741824) / 1048576));
       const memCap = Math.max(2048, Math.min(65536, Math.floor((physMB * 0.9) / 512) * 512));
-      const globalMem = Math.max(256, Number(settings.memory) || 4096);
-      const memSel = h('select.select.inst-memory-select');
-      memSel.append(h('option', { value: '' }, settings.autoMemory ? '跟随全局设置（自动分配）' : `跟随全局设置（当前 ${globalMem} MB）`));
-      const memValues = new Set();
-      for (let mb = 1024; mb <= memCap;) {
-        memValues.add(mb);
-        if (mb < 4096) mb += 512;
-        else if (mb < 8192) mb += 1024;
-        else if (mb < 16384) mb += 2048;
-        else mb += 4096;
-      }
-      memValues.add(memCap);
-      const customMem = Number(cfg.memory) || 0;
-      if (customMem > 0) memValues.add(customMem);
-      for (const mb of [...memValues].sort((a, b) => a - b)) {
-        const gb = (mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1);
-        memSel.append(h('option', { value: String(mb) }, `${mb} MB（${gb} GB）`));
-      }
-      memSel.value = customMem > 0 ? String(customMem) : '';
-      const memHint = h('div.field-hint', null, `建议不超过物理内存的 60%（本机约 ${(physMB / 1024).toFixed(0)} GB）`);
+      const globalMem = Math.max(1024, Math.min(memCap, Math.round(Number(settings.memory) || 4096)));
+      let instMemMode = ['global', 'auto', 'custom'].includes(cfg.memoryMode)
+        ? cfg.memoryMode
+        : (Number(cfg.memory) > 0 ? 'custom' : 'global');
+      let customMem = Math.max(1024, Math.min(memCap, Math.round(Number(cfg.memory) || globalMem)));
+      let lastUsage = null;
+      let allocSeq = 0;
+      let lastAllocMb = customMem;
+      const fmtGiB1 = (bytes) => (Math.max(0, Number(bytes) || 0) / 1073741824).toFixed(1);
+      const fmtGbFromMb = (mb) => (Math.max(0, Number(mb) || 0) / 1024).toFixed(1);
+      const modsCount = Math.max(0, Number(v.mods) || 0);
+      const radioName = 'inst-mem-mode-' + String(v.id || '').replace(/[^a-z0-9_-]/gi, '');
+      const radios = {};
+      const setRadio = (mode) => {
+        if (radios.global) radios.global.checked = mode === 'global';
+        if (radios.auto) radios.auto.checked = mode === 'auto';
+        if (radios.custom) radios.custom.checked = mode === 'custom';
+      };
+
+      const sliderEl = h('input.slider.inst-mem-slider', {
+        type: 'range', min: '1024', max: String(memCap), step: '512', value: String(customMem),
+        oninput: (e) => {
+          customMem = Math.max(1024, Math.min(memCap, Math.round(Number(e.target.value) || 1024)));
+          paintSlider();
+          if (instMemMode === 'custom') refreshAlloc();
+        },
+      });
+      const customValEl = h('span.inst-mem-custom-val');
+      const paintSlider = () => {
+        const pct = memCap > 1024 ? ((customMem - 1024) / (memCap - 1024)) * 100 : 0;
+        sliderEl.value = String(customMem);
+        sliderEl.style.setProperty('--fill', Math.max(0, Math.min(100, pct)).toFixed(1) + '%');
+        sliderEl.disabled = instMemMode !== 'custom';
+        customValEl.textContent = fmtGbFromMb(customMem) + ' GB';
+        customValEl.classList.toggle('is-active', instMemMode === 'custom');
+      };
+
+      const usedValEl = h('span.inst-mem-stat-val.inst-mem-used-val', null, '…');
+      const allocValEl = h('span.inst-mem-stat-val.inst-mem-alloc-val', null, '…');
+      const usedBarEl = h('div.inst-mem-bar-used');
+      const allocBarEl = h('div.inst-mem-bar-alloc');
+      const freeBarEl = h('div.inst-mem-bar-free');
+      const paintUsage = () => {
+        if (!memoryPanel || !memoryPanel.isConnected) return;
+        if (!lastUsage) {
+          usedValEl.textContent = '正在读取…';
+          return;
+        }
+        const total = Number(lastUsage.total) || 0;
+        const free = Math.max(0, Math.min(total, Number(lastUsage.free) || 0));
+        const used = Math.max(0, Number(lastUsage.used) || (total - free));
+        if (!total) {
+          usedValEl.textContent = '读取失败';
+          return;
+        }
+        const allocBytes = Math.max(0, lastAllocMb * 1048576);
+        const usable = Math.min(allocBytes, free);
+        const usedRatio = Math.max(0, Math.min(1, used / total));
+        const allocRatio = Math.max(0, Math.min(1 - usedRatio, usable / total));
+        const freeRatio = Math.max(0, 1 - usedRatio - allocRatio);
+        usedBarEl.style.width = (usedRatio * 100).toFixed(2) + '%';
+        allocBarEl.style.width = (allocRatio * 100).toFixed(2) + '%';
+        freeBarEl.style.width = (freeRatio * 100).toFixed(2) + '%';
+        allocBarEl.classList.toggle('is-short', allocBytes > free + 1048576);
+        usedValEl.textContent = fmtGiB1(used) + ' GB / ' + fmtGiB1(total) + ' GB';
+        allocValEl.textContent = fmtGbFromMb(lastAllocMb) + ' GB';
+      };
+
+      const refreshAlloc = async () => {
+        const seq = ++allocSeq;
+        const mode = instMemMode;
+        let mb = customMem;
+        if (mode === 'global') {
+          if (settings.autoMemory) {
+            try { mb = Number(await window.smcl.memoryAuto(modsCount)); } catch {}
+            if (!Number.isFinite(mb) || mb <= 0) mb = globalMem;
+          } else {
+            mb = globalMem;
+          }
+        } else if (mode === 'auto') {
+          try { mb = Number(await window.smcl.memoryAuto(modsCount)); } catch { mb = globalMem; }
+          if (!Number.isFinite(mb) || mb <= 0) mb = globalMem;
+        }
+        if (seq !== allocSeq) return;
+        lastAllocMb = Math.max(256, Math.round(mb));
+        paintUsage();
+      };
+
+      const refreshUsage = async () => {
+        try { lastUsage = await window.smcl.memoryUsage(); } catch {}
+        if (memoryPanel && memoryPanel.isConnected) paintUsage();
+      };
+
+      const setInstMemMode = (mode) => {
+        instMemMode = ['global', 'auto', 'custom'].includes(mode) ? mode : 'global';
+        setRadio(instMemMode);
+        paintSlider();
+        refreshAlloc();
+      };
+
+      const makeRadio = (mode, label) => h('label.inst-mem-option', null,
+        (() => {
+          const r = h('input.inst-mem-radio', {
+            type: 'radio', name: radioName, value: mode,
+            checked: instMemMode === mode,
+            onchange: () => setInstMemMode(mode),
+          });
+          radios[mode] = r;
+          return r;
+        })(),
+        h('span.inst-mem-option-label', null, label),
+      );
+
+      const globalLabel = settings.autoMemory
+        ? '跟随全局设置（自动分配）'
+        : '跟随全局设置（当前 ' + globalMem + ' MB）';
+      const customRow = h('div.inst-mem-custom-row', null,
+        makeRadio('custom', '自定义'),
+        h('div.inst-mem-slider-wrap', null, sliderEl, customValEl),
+      );
+      const memOptimizeSel = h('select.select.inst-mem-optimize-select', null,
+        h('option', { value: 'global', selected: !['on', 'off'].includes(cfg.memoryOptimize) }, '跟随全局设置'),
+        h('option', { value: 'on', selected: cfg.memoryOptimize === 'on' }, '开启'),
+        h('option', { value: 'off', selected: cfg.memoryOptimize === 'off' }, '关闭'),
+      );
+      const memoryPanel = h('div.inst-mem-panel', null,
+        h('div.inst-mem-options', null,
+          makeRadio('global', globalLabel),
+          makeRadio('auto', '自动配置'),
+          customRow,
+        ),
+        h('div.inst-mem-opt-row', null,
+          h('span.inst-mem-opt-label', null, '启动游戏前进行内存优化'),
+          memOptimizeSel,
+        ),
+        h('div.inst-mem-stats', null,
+          h('div.inst-mem-stats-labels', null,
+            h('span', null, '已使用内存'),
+            h('span', null, '游戏分配'),
+          ),
+          h('div.inst-mem-status-bar', null, usedBarEl, allocBarEl, freeBarEl),
+          h('div.inst-mem-stats-values', null, usedValEl, allocValEl),
+        ),
+      );
+      setRadio(instMemMode);
+      paintSlider();
+      refreshUsage();
+      refreshAlloc();
+      const usageTimer = setInterval(() => {
+        if (!memoryPanel.isConnected) { clearInterval(usageTimer); return; }
+        refreshUsage();
+      }, 3000);
 
       pane.append(h('div.card.inst-settings-card', null,
         h('div.field', null, h('span.field-label', null, '显示名'), nameInput),
@@ -1191,9 +1323,8 @@
           javaHint,
         ),
         h('div.field', null,
-          h('span.field-label', null, '内存（此实例专用）'),
-          memSel,
-          memHint,
+          h('span.field-label', null, '内存分配（此实例专用）'),
+          memoryPanel,
         ),
         h('div.field', null, h('span.field-label', null, 'JVM 参数'), jvmInput),
         h('div.field', null, h('span.field-label', null, '版本隔离'), isolateSel),
@@ -1217,7 +1348,9 @@
               await window.smcl.instanceSaveSettings(v.dir, v.id, {
                 displayName: nameInput.value.trim(),
                 javaPath: javaSel.value,
-                memory: memSel.value === '' ? 0 : Number(memSel.value),
+                memoryMode: instMemMode,
+                memory: customMem,
+                memoryOptimize: memOptimizeSel.value,
                 jvmArgs: jvmInput.value,
                 isolate: isolateSel.value === 'auto' ? 'auto' : isolateSel.value === 'true',
               });
