@@ -64,6 +64,17 @@ async function run() {
     assert.equal(settings.all().hiddenNavViews.length, 0, '默认不隐藏导航');
   });
 
+  await test('启动默认值、自动安装前置与代理默认配置', () => {
+    const settings = loadSettings(null);
+    assert.equal(settings.all().defaultGameLanguage, 'follow', '默认跟随启动器语言');
+    assert.equal(settings.all().maximizeWindow, false, '默认不最大化窗口');
+    assert.equal(settings.all().resolution.width, 854, '默认窗口宽度');
+    assert.equal(settings.all().resolution.height, 480, '默认窗口高度');
+    assert.equal(settings.all().autoInstallPrerequisites, true, '默认自动安装前置');
+    assert.equal(settings.all().proxyMode, 'direct', '默认网络直连');
+    assert.equal(settings.all().proxyPasswordSet, false, '默认未保存代理密码');
+  });
+
   await test('界面效果默认关闭液态玻璃与增强对比度，快捷切换与自动下载 Java 默认开启', () => {
     const settings = loadSettings(null);
     assert.equal(settings.all().liquidGlass, false, '默认关闭液态玻璃');

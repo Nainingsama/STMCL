@@ -134,6 +134,59 @@ function speedLimitBytes(settings) {
 const netLib = require('./core/net');
 netLib.setDoh(bootSettings.doh);
 netLib.setSpeedLimit(speedLimitBytes(bootSettings));
+try { netLib.configureProxy(bootSettings); } catch {}
+
+function proxySettingsForNetwork(settings) {
+  const out = { ...(settings || settingsLib.all()) };
+  try { out.proxyPassword = settingsLib.getSecret('proxyPassword') || ''; } catch { out.proxyPassword = ''; }
+  return out;
+}
+
+function applyRuntimeProxy(settings) {
+  const current = proxySettingsForNetwork(settings);
+  let info = null;
+  try { info = netLib.configureProxy(current); } catch (e) { try { log.warn('应用代理设置失败：' + e.message); } catch {} }
+  try {
+    if (app.isReady()) {
+      const sess = require('electron').session.defaultSession;
+      const mode = current.proxyMode === 'system' ? 'system' : current.proxyMode === 'custom' ? 'custom' : 'direct';
+      if (mode === 'system') {
+        sess.setProxy({ mode: 'system' }).catch(() => {});
+      } else if (mode === 'custom' && current.proxyUrl) {
+        let hostPort = '';
+        try {
+          const u = new URL(current.proxyUrl);
+          if (u.hostname && /^https?:$/.test(u.protocol)) {
+            const host = u.hostname.includes(':') ? '[' + u.hostname + ']' : u.hostname;
+            hostPort = host + ':' + (u.port || (u.protocol === 'https:' ? '443' : '80'));
+          }
+        } catch {}
+        if (hostPort) {
+          sess.setProxy({
+            mode: 'fixed_servers',
+            proxyRules: 'http=' + hostPort + ';https=' + hostPort,
+            proxyBypassRules: 'localhost;127.0.0.1;::1;<local>',
+          }).catch(() => {});
+        } else {
+          sess.setProxy({ mode: 'direct' }).catch(() => {});
+        }
+      } else {
+        sess.setProxy({ mode: 'direct' }).catch(() => {});
+      }
+    }
+  } catch {}
+  return info;
+}
+
+app.on('login', (event, _webContents, _details, authInfo, callback) => {
+  if (!authInfo || !authInfo.isProxy) return;
+  try {
+    const s = settingsLib.all();
+    if (s.proxyMode !== 'custom') return;
+    event.preventDefault();
+    callback(String(s.proxyUsername || ''), String(settingsLib.getSecret('proxyPassword') || ''));
+  } catch {}
+});
 
 function relaunchCompat() {
   const args = process.argv.slice(1).concat(FALLBACK_ARGS, MARKER_ARG);
@@ -161,6 +214,7 @@ process.on('uncaughtException', (e) => {
 const core = {
   log: require('./core/log'),
   net: require('./core/net'),
+  nettest: require('./core/nettest'),
   mirror: require('./core/mirror'),
   safe: require('./core/safe'),
   dirs: require('./core/dirs'),
@@ -694,6 +748,8 @@ app.on('open-url', (event, url) => {
 });
 
 app.whenReady().then(async () => {
+  // 应用启动器代理设置（Chromium 会话 + 主进程网络）
+  try { applyRuntimeProxy(settingsLib.all()); } catch (e) { log.warn('初始化代理设置失败：' + e.message); }
   // 上次已下载但未确认的更新：启动后直接恢复「确认更新」入口
   try {
     const cached = core.updater.cachedPrepared();
@@ -1226,6 +1282,56 @@ ipcMain.handle('settings:save', (_e, patch) => {
       case 'autoHideOnGame':
         out.autoHideOnGame = Boolean(value);
         break;
+      case 'defaultGameLanguage': {
+        const v = String(value || 'follow');
+        if (v !== 'follow' && !/^[a-z]{2,3}_[a-z]{2,4}$/i.test(v)) throw new Error('默认游戏语言无效');
+        out.defaultGameLanguage = v;
+        break;
+      }
+      case 'maximizeWindow':
+        out.maximizeWindow = Boolean(value);
+        break;
+      case 'autoInstallPrerequisites':
+        out.autoInstallPrerequisites = value !== false;
+        break;
+      case 'resolution': {
+        const src = value && typeof value === 'object' ? value : {};
+        const w = Math.round(Number(src.width));
+        const h = Math.round(Number(src.height));
+        if (!Number.isFinite(w) || !Number.isFinite(h) || w < 320 || w > 7680 || h < 240 || h > 4320) {
+          throw new Error('窗口尺寸无效：宽度需为 320~7680，高度需为 240~4320');
+        }
+        out.resolution = { enabled: src.enabled !== false, width: w, height: h };
+        break;
+      }
+      case 'proxyMode':
+        if (!['direct', 'system', 'custom'].includes(value)) throw new Error('代理模式无效');
+        out.proxyMode = value;
+        break;
+      case 'proxyUrl': {
+        const v = String(value || '').trim();
+        if (v.length > 300) throw new Error('代理地址过长');
+        if (v) {
+          let u;
+          try { u = new URL(v); } catch { throw new Error('代理地址格式无效，例如 http://127.0.0.1:7890'); }
+          if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error('代理地址仅支持 http:// 或 https://');
+        }
+        out.proxyUrl = v;
+        break;
+      }
+      case 'proxyUsername': {
+        const v = String(value || '').trim();
+        if (v.length > 100) throw new Error('代理用户名过长');
+        out.proxyUsername = v;
+        break;
+      }
+      case 'proxyPassword': {
+        const v = value === null || value === undefined ? '' : String(value);
+        if (v.length > 200) throw new Error('代理密码过长');
+        settingsLib.setSecret('proxyPassword', v || null);
+        out.proxyPasswordSet = Boolean(v);
+        break;
+      }
       case 'javaPath': {
         const v = String(value || '').trim();
         if (v && !fs.existsSync(v)) throw new Error('Java 路径不存在：' + v);
@@ -1350,11 +1456,38 @@ ipcMain.handle('settings:save', (_e, patch) => {
   const netMod = require('./core/net');
   netMod.setDoh(next.doh);
   netMod.setSpeedLimit(speedLimitBytes(next));
+  applyRuntimeProxy(next);
   send('settings:changed', next);
   if (patch && patch.autoCleanLogs === true) {
     try { core.instancelog.cleanupOldLogs({ days: 30 }).catch(() => {}); } catch {}
   }
   return next;
+});
+
+let networkTestAbort = null;
+ipcMain.handle('network:test', async (_e, payload) => {
+  const method = payload && payload.method === 'direct' ? 'direct' : 'settings';
+  const targets = payload && Array.isArray(payload.targets) ? payload.targets.map(String) : null;
+  if (networkTestAbort) { try { networkTestAbort.abort(); } catch {} }
+  const ac = new AbortController();
+  networkTestAbort = ac;
+  try {
+    const settings = proxySettingsForNetwork(settingsLib.all());
+    const results = await core.nettest.runTests(targets, settings, method, {
+      signal: ac.signal,
+      onResult: (r) => { try { send('network:test-progress', r); } catch {} },
+    });
+    return { ok: true, cancelled: ac.signal.aborted, results };
+  } catch (e) {
+    return { ok: false, cancelled: ac.signal.aborted, error: String((e && e.message) || e), results: [] };
+  } finally {
+    if (networkTestAbort === ac) networkTestAbort = null;
+  }
+});
+ipcMain.handle('network:testCancel', () => {
+  if (!networkTestAbort) return { ok: false };
+  try { networkTestAbort.abort(); } catch {}
+  return { ok: true };
 });
 
 ipcMain.handle('log:dir', async () => {
@@ -1371,10 +1504,12 @@ ipcMain.handle('log:dir', async () => {
 });
 
 ipcMain.handle('settings:reset', () => {
+  try { settingsLib.setSecret('proxyPassword', null); } catch {}
   const next = settingsLib.reset();
   const netMod = require('./core/net');
   netMod.setDoh(next.doh);
   netMod.setSpeedLimit(speedLimitBytes(next));
+  applyRuntimeProxy(next);
   invalidateInstalledPacksCache();
   send('settings:changed', next);
   log.info('已重置所有启动器设置');
@@ -1697,8 +1832,15 @@ ipcMain.handle('game:repair', async (_e, payload) => {
 });
 
 // ---------- 启动 ----------
-/** 首次启动前写入中文语言（options.txt 里已有非英语选择则尊重） */
-function ensureChineseLanguage(gameDir) {
+/** 解析默认游戏语言：follow = 跟随启动器界面语言（简体中文） */
+function resolveDefaultGameLanguage(s) {
+  const v = String((s && s.defaultGameLanguage) || 'follow');
+  if (v === 'follow' || !v) return 'zh_cn';
+  return /^[a-z]{2,3}_[a-z]{2,4}$/i.test(v) ? v : 'zh_cn';
+}
+
+/** 仅在新实例（尚无 lang 设置）时写入默认游戏语言；已有存档保留游戏内语言。 */
+function ensureGameLanguage(gameDir, language) {
   try {
     const f = path.join(gameDir, 'options.txt');
     let text = '';
@@ -1706,22 +1848,25 @@ function ensureChineseLanguage(gameDir) {
     try { text = fs.readFileSync(f, 'utf8'); } catch { exists = false; }
     if (exists) {
       const m = text.match(/^lang:(.+)$/m);
-      // 已有明确语言（非默认 en_us）→ 用户自己选过，不动
-      if (m && m[1].trim() && m[1].trim() !== 'en_us') return;
+      if (m && String(m[1]).trim()) return; // 已有明确语言，保留游戏内设置
+      const next = (text ? text.replace(/\r?\n?$/, '\n') : '') + 'lang:' + language + '\n';
+      fs.writeFileSync(f, next, 'utf8');
+      return;
     }
-    const next = exists
-      ? (text.replace(/^lang:.*$/m, 'lang:zh_cn').replace(/\r?\n?$/, '\n'))
-      : 'lang:zh_cn\n';
-    fs.writeFileSync(f, next, 'utf8');
+    fs.mkdirSync(gameDir, { recursive: true });
+    fs.writeFileSync(f, 'lang:' + language + '\n', 'utf8');
   } catch {}
 }
 
 /** 游戏窗口出现后拉到前台：只激活本次启动的 PID，绝不能抢其它实例的窗口。 */
-function focusGameWindow(pid, tries = 12) {
+function focusGameWindow(pid, tries = 12, maximize = false) {
   const cp = require('child_process');
   const target = Math.max(0, Number(pid) || 0);
   if (!target) return;
-  const script = "$p = Get-Process -Id " + target + " -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { (New-Object -ComObject WScript.Shell).AppActivate($p.Id) | Out-Null; Write-Output 'ok' } else { Write-Output 'no' }";
+  const maximizePart = maximize
+    ? "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class SmclWin { [DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr h, int n); [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); }' -ErrorAction SilentlyContinue; [SmclWin]::ShowWindowAsync($p.MainWindowHandle, 3) | Out-Null; [SmclWin]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; "
+    : '';
+  const script = "$p = Get-Process -Id " + target + " -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { " + maximizePart + "(New-Object -ComObject WScript.Shell).AppActivate($p.Id) | Out-Null; Write-Output 'ok' } else { Write-Output 'no' }";
   let n = 0;
   const tick = () => {
     n += 1;
@@ -1937,6 +2082,12 @@ async function launchGame(payload, signal) {
     }
   }
   if (signal && signal.aborted) throw abortedError();
+  const resCfg = s.resolution || {};
+  const launchResolution = {
+    enabled: !s.fullscreen,
+    width: Math.max(320, Math.min(7680, Math.round(Number(resCfg.width) || 854))),
+    height: Math.max(240, Math.min(4320, Math.round(Number(resCfg.height) || 480))),
+  };
   const options = {
     sourceDir: dir,
     memory: memoryMB,
@@ -1945,8 +2096,8 @@ async function launchGame(payload, signal) {
     javaPath,
     account,
     jvmArgs: s.jvmArgs,
-    fullscreen: s.fullscreen,
-    resolution: s.resolution,
+    fullscreen: Boolean(s.fullscreen),
+    resolution: launchResolution,
     ...(joinServer ? { server: joinServer } : {}),
   };
 
@@ -1963,7 +2114,7 @@ async function launchGame(payload, signal) {
       else if (cfg0.isolate === false) isolated0 = false;
       else if (settingsLib.all().isolateByDefault) isolated0 = true;
     }
-    ensureChineseLanguage(isolated0 ? instDir0 : dir);
+    ensureGameLanguage(isolated0 ? instDir0 : dir, resolveDefaultGameLanguage(s));
   } catch {}
 
   if (signal && signal.aborted) throw abortedError();
@@ -2020,7 +2171,7 @@ async function launchGame(payload, signal) {
   if (settingsLib.all().autoHideOnGame && win && !win.isDestroyed()) {
     try { win.hide(); win.setSkipTaskbar(true); autoHiddenForGame = true; } catch {}
   }
-  try { focusGameWindow(proc.pid); } catch {}
+  try { focusGameWindow(proc.pid, 12, Boolean(s.maximizeWindow)); } catch {}
   return { ok: true, pid: proc.pid, isolated: proc.isolated };
 }
 

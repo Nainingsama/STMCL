@@ -379,8 +379,62 @@
 
   /** 编辑某个认证服务器：自定义显示名（地址只读，换站请重新添加登录） */
   function editAuthServer(root) {
+    const normalizeRoot = (v) => String(v || '').replace(/\/+$/, '');
+    const targetRoot = normalizeRoot(root);
     const cur = (window.Store.get('settings') || {}).authlibNames || {};
     const nameIn = h('input.input', { value: cur[root] || '', placeholder: '显示名（默认使用站点名）' });
+    const deleteBtn = h('button.btn.btn-danger.pressable', {
+      style: { marginRight: 'auto' },
+      type: 'button',
+      onclick: async () => {
+        const displayName = authNameOf(root);
+        const ok = await window.Modal.confirm({
+          title: '删除认证服务器',
+          message: `删除认证服务器「${displayName}」？该服务器下已登录的全部角色账户都会一并移除，之后需要重新添加并登录。`,
+          detail: root,
+          danger: true,
+          okText: '删除',
+        });
+        if (!ok) return;
+        deleteBtn.disabled = true;
+        deleteBtn.textContent = '删除中…';
+        try {
+          let store = null;
+          try { store = await window.smcl.accountsList(); }
+          catch { store = window.Store.get('accountsStore') || null; }
+          const accounts = ((store && store.list) || []).filter(
+            (a) => a && a.type === 'authlib' && normalizeRoot(rootOf(a)) === targetRoot
+          );
+          for (const a of accounts) {
+            await window.smcl.accountsRemove(a.uid);
+          }
+          const prevNames = (window.Store.get('settings') || {}).authlibNames || {};
+          const nextNames = { ...prevNames };
+          let namesChanged = false;
+          for (const key of Object.keys(nextNames)) {
+            if (normalizeRoot(key) !== targetRoot) continue;
+            delete nextNames[key];
+            namesChanged = true;
+          }
+          if (namesChanged) {
+            const s2 = await window.smcl.save({ authlibNames: nextNames });
+            window.Store.set({ settings: s2 });
+          }
+          try {
+            window.Store.set({ account: await window.smcl.authStatus() });
+          } catch {}
+          window.app.updateAccountCard();
+          if (filter.startsWith('authlib:') && normalizeRoot(filter.slice(8)) === targetRoot) filter = 'all';
+          m.close(true);
+          window.Toast.success('已删除认证服务器：' + displayName);
+          render();
+        } catch (e) {
+          deleteBtn.disabled = false;
+          deleteBtn.textContent = '删除认证服务器';
+          window.Toast.error(String((e && e.message) || e).replace(/^Error: /, ''));
+        }
+      },
+    }, '删除认证服务器');
     const m = window.Modal.open({
       title: '认证服务器设置',
       body: (el) => el.append(
@@ -391,6 +445,7 @@
         ),
       ),
       footer: [
+        deleteBtn,
         h('button.btn', { onclick: () => m.close(null) }, '取消'),
         h('button.btn.btn-primary', { onclick: async () => {
           const next = { ...cur };

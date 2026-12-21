@@ -1485,7 +1485,7 @@
   }
 
   /** 必需前置选择弹窗；Fabric API 自动附带不提示。 */
-  function chooseDependencies(plan, hit) {
+  function chooseDependencies(plan, hit, autoChecked = true) {
     return new Promise((resolve) => {
       const deps = Array.isArray(plan && plan.dependencies) ? plan.dependencies : [];
       const autoDeps = Array.isArray(plan && plan.autoDependencies) ? plan.autoDependencies : [];
@@ -1523,18 +1523,17 @@
             h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => { checks.forEach((c) => { c.checked = true; }); updateLabel(); } }, '全选'),
             h('button.btn.btn-ghost.btn-xs', { type: 'button', onclick: () => { checks.forEach((c) => { c.checked = false; }); updateLabel(); } }, '全不选'),
             h('span.spacer'),
-            h('span.faint', null, 'Fabric API 将自动附带，无需选择'),
+            h('span.faint', null, (autoChecked ? '已按「自动安装前置」默认全选，可调整' : '已按「自动安装前置」默认不选，可调整') + ' · Fabric API 自动附带'),
           );
           const list = h('div.pcl-dep-list');
           const nameEls = [];
           for (const dep of deps) {
             const cb = h('input', {
               type: 'checkbox',
-              checked: true,
               dataset: { key: String(dep.key || dep.filename || '') },
               onchange: updateLabel,
             });
-            cb.checked = true;
+            cb.checked = Boolean(autoChecked);
             const nameEl = h('div.pcl-dep-name', { title: dep.title || dep.projectId || '' }, dep.title || dep.projectId || dep.filename || '');
             nameEls.push({ el: nameEl, title: dep.title || '' });
             const sub = [dep.versionNumber, dep.filename, dep.size ? fmtSize(dep.size) : ''].filter(Boolean).join(' · ');
@@ -1629,9 +1628,21 @@
       } else {
         installBase.instance = pick.id;
       }
-      // 前置资源已在版本分组中展示，下载时由安装流程自动一并下载，不再弹选择前置框。
+      let installPayload = installBase;
+      if (!pick.custom) {
+        btn.textContent = '检查前置…';
+        const plan = await window.smcl.contentPlan(installBase);
+        const depCount = plan && Array.isArray(plan.dependencies) ? plan.dependencies.length : 0;
+        const missingCount = plan && Array.isArray(plan.missingDeps) ? plan.missingDeps.length : 0;
+        if (depCount || missingCount) {
+          const autoPrereq = (window.Store.get('settings') || {}).autoInstallPrerequisites !== false;
+          const chosen = await chooseDependencies(plan, hit, autoPrereq);
+          if (!chosen) return;
+          installPayload = { ...installBase, selectedDependencies: Array.isArray(chosen.selected) ? chosen.selected : [] };
+        }
+      }
       btn.textContent = '下载中…';
-      const r = await window.smcl.contentInstall(installBase);
+      const r = await window.smcl.contentInstall(installPayload);
       const files = (r && r.files) || [];
       if (pick.custom) {
         window.Toast.success(`已安装到 ${pick.dir}：${files.map((f) => f.filename).join('、')}`);

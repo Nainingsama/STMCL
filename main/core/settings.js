@@ -45,7 +45,14 @@ const DEFAULTS = {
   playerName: 'Steve',
   jvmArgs: '',
   fullscreen: false,
-  resolution: { enabled: false, width: 925, height: 530 },
+  maximizeWindow: false,
+  defaultGameLanguage: 'follow', // follow = 跟随启动器语言；否则为 Minecraft 语言代码（如 zh_cn / en_us）
+  resolution: { enabled: true, width: 854, height: 480 },
+  autoInstallPrerequisites: true, // 安装 Mod/资源时自动下载所需前置
+  proxyMode: 'direct', // direct = 直连 | system = 系统代理 | custom = 自定义代理
+  proxyUrl: '', // 自定义代理地址（http://host:port）
+  proxyUsername: '', // 自定义代理认证用户名（密码保存在加密 secrets 中）
+  proxyPasswordSet: false, // 是否已保存代理密码（仅标记，密码本身在加密 secrets 中）
   autoCheck: true, // 每 5 分钟后台检查新正式版
   autoUpdateCheck: true, // 检查启动器自身更新
   updateChannel: 'stable', // stable = 正式版 | beta = 测试版（设置页可切换）

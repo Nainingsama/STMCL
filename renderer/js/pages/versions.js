@@ -578,7 +578,7 @@
         h('button.iconbtn', { title: '刷新', onclick: async () => { try { await window.app.refreshInstalled(); window.Toast.success('已刷新'); } catch {} } }, svgIcon('refresh', 16)),
         sortSel,
         viewSeg,
-        h('button.btn.btn-sm.pressable', { onclick: () => addDirFlow() }, svgIcon('plus', 14), '添加与导入'),
+        h('button.btn.btn-sm.pressable', { onclick: () => importPackFlow() }, svgIcon('box', 14), '导入整合包'),
       ),
     );
 

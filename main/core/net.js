@@ -10,6 +10,156 @@ const crypto = require('crypto');
 const os = require('os');
 const log = require('./log');
 
+// ---- 代理（直连 / 系统代理 / 自定义 HTTP(S) 代理）----
+// Node 原生 fetch 不读取系统代理，这里在需要时把全局 fetch 切到 undici，
+// 并设置全局 dispatcher，使整个主进程的网络请求统一走代理。
+const nativeFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
+let undiciLib = null;
+let undiciFetch = null;
+let proxyState = { mode: 'direct', label: '不使用代理（直连）', proxyUrl: '', active: false };
+
+function ensureUndici() {
+  if (undiciLib) return undiciLib;
+  try {
+    undiciLib = require('undici');
+    undiciFetch = undiciLib.fetch.bind(undiciLib);
+  } catch (e) {
+    try { log.warn('undici 不可用，代理功能受限：' + e.message); } catch {}
+    undiciLib = null;
+    undiciFetch = null;
+  }
+  return undiciLib;
+}
+
+function getSystemProxyUrl() {
+  if (process.platform === 'win32') {
+    try {
+      const { execFileSync } = require('child_process');
+      const key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+      const out = execFileSync('reg', ['query', key], { encoding: 'utf8', windowsHide: true, timeout: 3000 });
+      const enabled = /ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(out);
+      if (enabled) {
+        const m = out.match(/ProxyServer\s+REG_SZ\s+([^\r\n]+)/i);
+        if (m) {
+          const raw = m[1].trim();
+          let val = raw;
+          if (raw.includes('=')) {
+            const parts = raw.split(';').map((x) => x.trim()).filter(Boolean);
+            const pick = (k) => {
+              const hit = parts.find((x) => x.toLowerCase().startsWith(k + '='));
+              return hit ? hit.slice(k.length + 1) : '';
+            };
+            val = pick('https') || pick('http') || '';
+          }
+          if (val && !/^[a-z]+:\/\//i.test(val)) val = 'http://' + val;
+          if (/^https?:\/\//i.test(val)) return val;
+        }
+      }
+    } catch {}
+  }
+  const env = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '';
+  return /^https?:\/\//i.test(env) ? env : '';
+}
+
+function buildProxyInfo(settings) {
+  const src = settings || {};
+  const mode = ['direct', 'system', 'custom'].includes(src.proxyMode) ? src.proxyMode : 'direct';
+  if (mode === 'direct') {
+    return { mode, label: '不使用代理（直连）', proxyUrl: '', active: false, error: '' };
+  }
+  if (mode === 'system') {
+    const url = getSystemProxyUrl();
+    if (!url) return { mode, label: '使用系统代理（未检测到代理，按直连）', proxyUrl: '', active: false, error: '' };
+    let host = url;
+    try { host = new URL(url).host; } catch {}
+    return { mode, label: '使用系统代理（' + host + '）', proxyUrl: url, active: true, error: '' };
+  }
+  const raw = String(src.proxyUrl || '').trim();
+  if (!raw) return { mode, label: '自定义代理（未填写地址）', proxyUrl: '', active: false, error: '已选择自定义代理，但尚未填写代理地址' };
+  let u;
+  try { u = new URL(raw); } catch {
+    return { mode, label: '自定义代理（地址无效）', proxyUrl: '', active: false, error: '代理地址格式无效，请填写如 http://127.0.0.1:7890' };
+  }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname) {
+    return { mode, label: '自定义代理（地址无效）', proxyUrl: '', active: false, error: '仅支持 HTTP / HTTPS 代理地址' };
+  }
+  return { mode, label: '自定义代理（' + u.host + '）', proxyUrl: u.toString(), active: true, error: '' };
+}
+
+function makeDispatcher(info, settings) {
+  const u = ensureUndici();
+  if (!u) throw new Error('当前环境不支持代理');
+  if (!info.proxyUrl) return new u.Agent();
+  const opts = { uri: info.proxyUrl };
+  const user = String((settings && settings.proxyUsername) || '');
+  const pass = String((settings && settings.proxyPassword) || '');
+  if (user || pass) opts.token = 'Basic ' + Buffer.from(user + ':' + pass).toString('base64');
+  return new u.ProxyAgent(opts);
+}
+
+/** 应用全局代理设置（同步）；返回当前生效信息。 */
+function configureProxy(settings) {
+  const info = buildProxyInfo(settings);
+  const u = ensureUndici();
+  if (!u) {
+    if (nativeFetch) globalThis.fetch = nativeFetch;
+    proxyState = { ...info, active: false };
+    return proxyState;
+  }
+  if (info.error) {
+    try { log.warn(info.error + '，已按直连处理'); } catch {}
+    try { u.setGlobalDispatcher(new u.Agent()); } catch {}
+    if (nativeFetch) globalThis.fetch = nativeFetch;
+    proxyState = { ...info, active: false };
+    return proxyState;
+  }
+  try {
+    const dispatcher = makeDispatcher(info, settings);
+    u.setGlobalDispatcher(dispatcher);
+    globalThis.fetch = (input, init) => undiciFetch(input, init);
+    proxyState = { ...info, active: Boolean(info.proxyUrl) };
+  } catch (e) {
+    try { log.warn('代理初始化失败，已回退直连：' + e.message); } catch {}
+    try { u.setGlobalDispatcher(new u.Agent()); } catch {}
+    if (nativeFetch) globalThis.fetch = nativeFetch;
+    proxyState = { ...info, active: false, error: '代理初始化失败：' + e.message };
+  }
+  return proxyState;
+}
+
+function getProxyState() {
+  return { ...proxyState };
+}
+
+/** 连接测试用：按指定方式创建独立 dispatcher（不改全局设置） */
+function createTestDispatcher(settings, method) {
+  const u = ensureUndici();
+  const directInfo = { mode: 'direct', label: '不使用代理（直连）', proxyUrl: '', active: false, error: '' };
+  if (!u) return { dispatcher: null, info: method === 'direct' ? directInfo : buildProxyInfo(settings), error: '当前环境不支持网络测试' };
+  if (method === 'direct') return { dispatcher: new u.Agent(), info: directInfo, error: '' };
+  const info = buildProxyInfo(settings);
+  if (info.error) return { dispatcher: new u.Agent(), info, error: info.error };
+  if (!info.proxyUrl) return { dispatcher: new u.Agent(), info, error: '' };
+  try {
+    return { dispatcher: makeDispatcher(info, settings), info, error: '' };
+  } catch (e) {
+    return { dispatcher: new u.Agent(), info, error: '代理初始化失败：' + e.message };
+  }
+}
+
+function undiciRequest(url, opts = {}) {
+  const u = ensureUndici();
+  if (!u) {
+    if (!nativeFetch) return Promise.reject(new Error('当前环境不支持网络请求'));
+    return nativeFetch(url, opts);
+  }
+  return undiciFetch(url, opts);
+}
+
+function isAbortError(e) {
+  return Boolean(e && (e.name === 'AbortError' || e.code === 'ABORT_ERR' || /aborted|cancelled/i.test(String(e.message || ''))));
+}
+
 // HTTP 头只能是 ByteString：UA 不能带中文（星启 → XingQi）
 const UA = 'SWUSTMCL/1.0 (XingQi; Electron)';
 
@@ -544,4 +694,4 @@ async function pool(items, limit, worker) {
   await Promise.all(runners);
 }
 
-module.exports = { fetchJson, download, downloadLarge, pool, fileSize, sleep, sha1File, sha256File, isZipFile, UA, setDoh, dohResolve, fetchViaDoh, sourceHealth, betterSource, recordSource, setSpeedLimit, getSpeedLimit, effectiveDownloadConcurrency };
+module.exports = { fetchJson, download, downloadLarge, pool, fileSize, sleep, sha1File, sha256File, isZipFile, UA, setDoh, dohResolve, fetchViaDoh, setSpeedLimit, getSpeedLimit, effectiveDownloadConcurrency, sourceHealth, betterSource, recordSource, configureProxy, getProxyState, buildProxyInfo, getSystemProxyUrl, createTestDispatcher, undiciRequest, isAbortError };

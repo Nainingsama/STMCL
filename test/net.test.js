@@ -115,6 +115,23 @@ async function run() {
     fast.close();
   });
 
+  await test('代理信息解析与连接测试目标', () => {
+    const direct = net.buildProxyInfo({ proxyMode: 'direct' });
+    assert.equal(direct.mode, 'direct');
+    assert.equal(direct.proxyUrl, '');
+    const custom = net.buildProxyInfo({ proxyMode: 'custom', proxyUrl: 'http://127.0.0.1:7890' });
+    assert.equal(custom.mode, 'custom');
+    assert.ok(custom.proxyUrl.startsWith('http://127.0.0.1:7890'));
+    const missing = net.buildProxyInfo({ proxyMode: 'custom', proxyUrl: '' });
+    assert.ok(missing.error, '未填自定义代理地址应有提示');
+    const bad = net.buildProxyInfo({ proxyMode: 'custom', proxyUrl: 'socks5://127.0.0.1:1080' });
+    assert.ok(bad.error, '不支持的代理协议应有提示');
+    const nettest = require('../main/core/nettest');
+    assert.equal(nettest.TARGETS.length, 5, '应包含 5 个常用连接测试目标');
+    assert.ok(nettest.TARGETS.some((t) => t.id === 'curseforge' && t.host === 'api.curseforge.com'));
+    assert.ok(nettest.TARGETS.some((t) => t.id === 'minecraft-services' && t.host === 'api.minecraftservices.com'));
+  });
+
   s1.close();
   s2.close();
   summary();

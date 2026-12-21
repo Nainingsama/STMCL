@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3-beta.3",
-  "notes": "1.0.3-beta.3 测试版：实例设置页 Java 与内存改为下拉选择并支持跟随全局，优化设置页亮壁纸下的可读性；下载/更新缓存与日志目录显示当前占用；修复 Forge/NeoForge 安装器日志残留。",
+  "version": "1.0.3-beta.4",
+  "notes": "1.0.3-beta.4 测试版：新增启动默认语言/全屏/最大化/窗口尺寸设置、自动安装前置开关与前置确认框、代理设置与全局代理支持、连接测试诊断面板；并修复设置默认页、贡献者提交数、搜索框可读性、认证服务器删除、导入整合包入口与更新通道卡片样式。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3-beta.3.zip",
-      "size": 125224163,
-      "sha256": "b07abe81c013af703613e4745ceeaffb8680c041e3042bb19181cc500afa6555",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.3/app-1.0.3-beta.3.zip"
+      "name": "app-1.0.3-beta.4.zip",
+      "size": 125616753,
+      "sha256": "d62373481f42f5739dc5ba0efe840eb8a7589e6536bd424d63e21d084f505051",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.4/app-1.0.3-beta.4.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-beta.3-win-x64.zip",
-      "size": 125226707,
-      "sha256": "0d1686094d12ccc3738468d1531a9c853061c6bf66f241142203ca84f2efe5da",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.3/STMCL-1.0.3-beta.3-win-x64.zip"
+      "name": "STMCL-1.0.3-beta.4-win-x64.zip",
+      "size": 125621697,
+      "sha256": "7bf712b64c670d6c9ff009190e9fb2cc172a86331f09513672ffaefa3326a302",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.4/STMCL-1.0.3-beta.4-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-beta.3-Setup-x64.exe",
-      "size": 94785707,
-      "sha256": "01cbd2b85a58fb095347c1fcc8c3d3beaf484a252324cb625aa536ce295d362f",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.3/STMCL-1.0.3-beta.3-Setup-x64.exe"
+      "name": "STMCL-1.0.3-beta.4-Setup-x64.exe",
+      "size": 94993115,
+      "sha256": "235eadd94acb7af40bcb1b7d9d2071a75176bca2e52c0c6966d8de43c899e07f",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3-beta.4/STMCL-1.0.3-beta.4-Setup-x64.exe"
     }
   ]
 }

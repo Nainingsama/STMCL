@@ -10,7 +10,8 @@
   let pageDisposers = [];
   let justRendered = false;
   let renderedRev = null;
-  let activeSection = 'appearance';
+  let activeSection = 'home-nav';
+  let connectionTestRunner = null;
   let requestedSection = '';
   let searchQuery = '';
   let logFilter = 'all';
@@ -222,7 +223,7 @@
     window.Dom.clear(root);
     const s = window.Store.get('settings') || {};
     renderedRev = Number.isFinite(s.rev) ? s.rev : null;
-    if (!NAV_MAP[activeSection]) activeSection = 'appearance';
+    if (!NAV_MAP[activeSection]) activeSection = 'home-nav';
 
     contentEl = h('div.settings-content');
     const shell = h('div.settings-shell', null, buildNav(s), contentEl);
@@ -240,10 +241,11 @@
     disposeThemeSub();
     window.Dom.clear(contentEl);
     const s = window.Store.get('settings') || {};
-    const meta = NAV_MAP[activeSection] || NAV_MAP.appearance;
+    const meta = NAV_MAP[activeSection] || NAV_MAP['home-nav'];
     contentEl.append(pageHead(meta));
     const body = h('div.settings-page');
     contentEl.append(body);
+    connectionTestRunner = null;
 
     let nodes = [];
     switch (activeSection) {
@@ -257,7 +259,7 @@
         nodes = [launchDefaultsCard(s)];
         break;
       case 'download-res':
-        nodes = [downloadTasksLinkCard(), networkCard(s)];
+        nodes = [contentDownloadCard(s), networkCard(s), proxyCard(s), connectionTestCard(s), downloadTasksLinkCard()];
         break;
       case 'java':
         nodes = [javaCard(s), memoryCard(s), perfCard(s)];
@@ -279,24 +281,72 @@
 
   // ------------------------------------------------------------ 启动默认值
   function launchDefaultsCard(s) {
+    const LANG_OPTIONS = [
+      ['follow', '跟随启动器语言'],
+      ['zh_cn', '简体中文（中国大陆）'],
+      ['zh_tw', '繁體中文（台灣）'],
+      ['en_us', 'English (US)'],
+      ['ja_jp', '日本語'],
+      ['ko_kr', '한국어'],
+    ];
+    const langVal = LANG_OPTIONS.some(([v]) => v === s.defaultGameLanguage) ? s.defaultGameLanguage : 'follow';
+    const langSel = h('select.select', {
+      style: { minWidth: '180px' },
+      onchange: (e) => set({ defaultGameLanguage: e.target.value }),
+    }, ...LANG_OPTIONS.map(([value, label]) => h('option', { value, selected: value === langVal }, label)));
+
     const isolateSwitch = h('button.switch' + (s.isolateByDefault ? '.on' : ''), {
       onclick: () => { isolateSwitch.classList.toggle('on'); set({ isolateByDefault: isolateSwitch.classList.contains('on') }); },
     });
     const fsSwitch = h('button.switch' + (s.fullscreen ? '.on' : ''), {
       onclick: () => { fsSwitch.classList.toggle('on'); set({ fullscreen: fsSwitch.classList.contains('on') }); },
     });
+    const maxSwitch = h('button.switch' + (s.maximizeWindow ? '.on' : ''), {
+      onclick: () => { maxSwitch.classList.toggle('on'); set({ maximizeWindow: maxSwitch.classList.contains('on') }); },
+    });
+    const res = s.resolution || {};
+    let lastWidth = Math.max(320, Math.min(7680, Math.round(Number(res.width) || 854)));
+    let lastHeight = Math.max(240, Math.min(4320, Math.round(Number(res.height) || 480)));
+    const widthIn = h('input.input', {
+      type: 'number', min: '320', max: '7680', step: '1', value: String(lastWidth),
+      style: { width: '120px' }, title: '游戏启动时窗口的宽度',
+    });
+    const heightIn = h('input.input', {
+      type: 'number', min: '240', max: '4320', step: '1', value: String(lastHeight),
+      style: { width: '120px' }, title: '游戏启动时窗口的高度',
+    });
+    const commitResolution = () => {
+      const width = Math.round(Number(widthIn.value));
+      const height = Math.round(Number(heightIn.value));
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width < 320 || width > 7680 || height < 240 || height > 4320) {
+        window.Toast.warn('窗口尺寸无效：宽度需为 320~7680，高度需为 240~4320');
+        widthIn.value = String(lastWidth);
+        heightIn.value = String(lastHeight);
+        return;
+      }
+      lastWidth = width;
+      lastHeight = height;
+      set({ resolution: { enabled: true, width, height } });
+    };
+    widthIn.addEventListener('change', commitResolution);
+    heightIn.addEventListener('change', commitResolution);
+
     const autoHideSwitch = h('button.switch' + (s.autoHideOnGame !== false ? '.on' : ''), {
       onclick: () => { autoHideSwitch.classList.toggle('on'); set({ autoHideOnGame: autoHideSwitch.classList.contains('on') }); },
     });
 
     return h('div.card', null,
-      h('div.card-head', null, h('div.card-title', null, '启动行为')),
+      h('div.card-head', null, h('div.card-title', null, '启动默认值')),
       h('div.card-body', null,
-        row('全屏启动', '游戏以全屏模式打开', fsSwitch),
-        row('关闭启动器时', '最小化按钮：最小化到任务栏；关闭按钮选择「最小化到托盘」才会隐藏到托盘；正在运行的游戏窗口不受影响',
-          segGroup(['ask', 'minimize', 'close'], ['每次询问', '最小化到托盘', '直接退出'], s.closeAction || 'ask', (v) => set({ closeAction: v })), true),
+        row('默认游戏语言', '用于新实例的语言，现有存档保留游戏内语言设置。', langSel),
+        row('全屏', '启动时让游戏以全屏模式运行。', fsSwitch),
+        row('最大化窗口', '启动时最大化 Minecraft 窗口。', maxSwitch),
+        row('宽度', '游戏启动时窗口的宽度（320~7680）。', widthIn),
+        row('高度', '游戏启动时窗口的高度（240~4320）。', heightIn),
         row('启动游戏后', '自动隐藏启动器到系统托盘；所有游戏实例都退出后自动恢复窗口', autoHideSwitch),
         row('版本隔离', '开启后每个版本使用独立的 mods / saves / config 目录（gameDir 指向实例目录）', isolateSwitch),
+        row('关闭启动器时', '最小化按钮：最小化到任务栏；关闭按钮选择「最小化到托盘」才会隐藏到托盘；正在运行的游戏窗口不受影响',
+          segGroup(['ask', 'minimize', 'close'], ['每次询问', '最小化到托盘', '直接退出'], s.closeAction || 'ask', (v) => set({ closeAction: v })), true),
       ),
     );
   }
@@ -2077,6 +2127,327 @@
     );
   }
 
+  function contentDownloadCard(s) {
+    const sw = h('button.switch' + (s.autoInstallPrerequisites !== false ? '.on' : ''), {
+      onclick: () => { sw.classList.toggle('on'); set({ autoInstallPrerequisites: sw.classList.contains('on') }); },
+    });
+    return h('div.card', null,
+      h('div.card-head', null, h('div.card-title', null, '内容与下载')),
+      h('div.card-body', null,
+        row('自动安装前置', '安装内容时自动下载所需前置。每次安装前仍可在确认对话框中调整选择。', sw),
+      ),
+    );
+  }
+
+  function proxyCard(s) {
+    const mode = ['direct', 'system', 'custom'].includes(s.proxyMode) ? s.proxyMode : 'direct';
+    const modeSel = h('select.select', {
+      style: { minWidth: '210px' },
+      onchange: async (e) => {
+        const next = ['direct', 'system', 'custom'].includes(e.target.value) ? e.target.value : 'direct';
+        await set({ proxyMode: next });
+        renderAll();
+      },
+    },
+      h('option', { value: 'direct', selected: mode === 'direct' }, '不使用代理（直连）'),
+      h('option', { value: 'system', selected: mode === 'system' }, '使用系统代理'),
+      h('option', { value: 'custom', selected: mode === 'custom' }, '自定义代理'),
+    );
+    const urlIn = h('input.input', { value: s.proxyUrl || '', placeholder: '例如 http://127.0.0.1:7890', autocomplete: 'off', spellcheck: 'false' });
+    const userIn = h('input.input', { value: s.proxyUsername || '', placeholder: '代理需要认证时填写', autocomplete: 'off', spellcheck: 'false' });
+    const passIn = h('input.input', { type: 'password', value: '', placeholder: s.proxyPasswordSet ? '已保存（留空保持不变）' : '可选', autocomplete: 'new-password' });
+    const customHint = h('div.faint', { style: { fontSize: '11.5px', lineHeight: '1.6' } }, '支持 HTTP / HTTPS 代理，例如 http://127.0.0.1:7890。代理密码保存在本机加密存储中，不会上传。');
+    const saveBtn = h('button.btn.btn-sm.btn-primary.pressable', {
+      type: 'button',
+      onclick: async () => {
+        const url = urlIn.value.trim();
+        if (url) {
+          try {
+            const u = new URL(url);
+            if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error('bad');
+          } catch {
+            window.Toast.warn('代理地址格式无效，请填写如 http://127.0.0.1:7890');
+            return;
+          }
+        }
+        try {
+          const patch = { proxyUrl: url, proxyUsername: userIn.value.trim() };
+          if (passIn.value) patch.proxyPassword = passIn.value;
+          const st = await window.smcl.save(patch);
+          window.Store.set({ settings: st });
+          passIn.value = '';
+          window.Toast.success('代理设置已保存');
+          renderAll();
+        } catch (e) {
+          window.Toast.error(String((e && e.message) || e).replace(/^Error:\s*/, ''));
+        }
+      },
+    }, '保存代理设置');
+    const clearAuthBtn = h('button.btn.btn-sm.pressable', {
+      type: 'button',
+      onclick: async () => {
+        try {
+          const st = await window.smcl.save({ proxyUsername: '', proxyPassword: null });
+          window.Store.set({ settings: st });
+          window.Toast.success('已清除代理认证信息');
+          renderAll();
+        } catch (e) {
+          window.Toast.error(String((e && e.message) || e).replace(/^Error:\s*/, ''));
+        }
+      },
+    }, '清除认证');
+    const customBox = h('div.proxy-custom', { style: { display: mode === 'custom' ? '' : 'none' } },
+      row('代理地址', '支持 HTTP / HTTPS 代理，例如 http://127.0.0.1:7890', urlIn, true),
+      row('认证用户名（可选）', '代理服务器需要用户名密码认证时填写', userIn, true),
+      row('认证密码（可选）', s.proxyPasswordSet ? '已保存加密密码；留空保持不变' : '可选，保存在本机加密存储中', passIn, true),
+      customHint,
+      h('div.row', { style: { justifyContent: 'flex-end', gap: '8px', marginTop: '8px' } }, clearAuthBtn, saveBtn),
+    );
+    const testBtn = h('button.btn.btn-sm.pressable', {
+      type: 'button',
+      onclick: () => {
+        const el = document.getElementById('connectionTestCard');
+        if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        if (typeof connectionTestRunner === 'function') connectionTestRunner('settings');
+      },
+    }, '开始测试');
+    return h('div.card', null,
+      h('div.card-head', null, h('div.card-title', null, '代理设置')),
+      h('div.card-body', null,
+        h('div.proxy-intro', null, '配置启动器连接互联网的方式。系统代理遵循操作系统设置。自定义代理允许指定代理地址及可选的认证信息。'),
+        row('代理模式', '直连不经过代理；系统代理读取操作系统设置；自定义代理使用下方填写的地址', modeSel, true),
+        customBox,
+        row('测试连接', '测试常用服务在当前代理设置下的连通性与延迟', testBtn),
+      ),
+    );
+  }
+
+  function connectionTestCard(s) {
+    const TARGETS = [
+      { id: 'curseforge', name: 'CurseForge API', host: 'api.curseforge.com' },
+      { id: 'modrinth', name: 'Modrinth API', host: 'api.modrinth.com' },
+      { id: 'modrinth-cdn', name: 'Modrinth CDN', host: 'cdn.modrinth.com' },
+      { id: 'mojang', name: 'Mojang API', host: 'api.mojang.com' },
+      { id: 'minecraft-services', name: 'Minecraft Services API', host: 'api.minecraftservices.com' },
+    ];
+    const methodSel = h('select.select', { style: { minWidth: '195px' } },
+      h('option', { value: 'settings' }, '使用启动器代理设置'),
+      h('option', { value: 'direct' }, '不使用代理（直连）'),
+    );
+    const cards = new Map();
+    const resultMap = new Map();
+    let testing = false;
+
+    const setStatus = (entry, status, result) => {
+      const meta = {
+        untested: ['尚未测试', 'idle'],
+        pending: ['测试中…', 'pending'],
+        ok: ['响应正常', 'ok'],
+        fail: ['连接失败', 'fail'],
+        cancelled: ['已取消', 'cancelled'],
+      }[status] || ['尚未测试', 'idle'];
+      entry.statusEl.textContent = meta[0];
+      entry.statusEl.className = 'net-target-status ' + meta[1];
+      entry.card.dataset.status = status;
+      if (status === 'ok' || status === 'fail' || status === 'cancelled') {
+        entry.metricsEl.style.display = '';
+        entry.latencyEl.textContent = result && result.latency ? result.latency + ' ms' : '—';
+        entry.ipEl.textContent = (result && result.ip) || '—';
+      } else if (status === 'pending') {
+        entry.metricsEl.style.display = '';
+        entry.latencyEl.textContent = '测试中…';
+        entry.ipEl.textContent = '—';
+      } else {
+        entry.metricsEl.style.display = 'none';
+      }
+      if (status === 'ok' || status === 'fail' || status === 'cancelled') {
+        entry.detailsToggle.style.display = '';
+        entry.detailEl.textContent = (result && result.detail) || (result && result.error) || '';
+      } else {
+        entry.detailsToggle.style.display = 'none';
+        entry.detailEl.style.display = 'none';
+        entry.detailsToggle.textContent = '▸ 连接详情';
+      }
+    };
+
+    const applyResult = (result) => {
+      if (!result || !result.id) return;
+      resultMap.set(result.id, result);
+      const entry = cards.get(result.id);
+      if (!entry) return;
+      setStatus(entry, result.status || (result.ok ? 'ok' : 'fail'), result);
+    };
+
+    const updateButtons = (pendingIds) => {
+      const pendingSet = new Set(Array.isArray(pendingIds) ? pendingIds : []);
+      cards.forEach((entry, id) => {
+        entry.btn.disabled = testing;
+        entry.btn.textContent = testing && pendingSet.has(id) ? '测试中…' : '测试';
+      });
+      testAllBtn.disabled = false;
+      if (testing) {
+        testAllBtn.textContent = '停止测试';
+        testAllBtn.classList.add('btn-danger');
+      } else {
+        testAllBtn.textContent = '开始全部测试';
+        testAllBtn.classList.remove('btn-danger');
+      }
+    };
+
+    let testAllBtn = null;
+    const runTests = async (ids) => {
+      if (testing) return;
+      if (!window.smcl || typeof window.smcl.networkTest !== 'function') {
+        window.Toast.warn('当前版本不支持连接测试');
+        return;
+      }
+      const list = Array.isArray(ids) && ids.length ? ids.slice() : TARGETS.map((t) => t.id);
+      testing = true;
+      updateButtons(list);
+      for (const id of list) applyResult({ id, status: 'pending' });
+      try {
+        const method = methodSel.value === 'direct' ? 'direct' : 'settings';
+        const r = await window.smcl.networkTest({ method, targets: list });
+        if (r && Array.isArray(r.results)) {
+          for (const item of r.results) {
+            const prev = resultMap.get(item.id) || {};
+            applyResult({ ...prev, ...item });
+          }
+        } else if (r && r.error) {
+          window.Toast.error(r.error);
+        }
+      } catch (e) {
+        const msg = String((e && e.message) || e).replace(/^Error:\s*/, '');
+        for (const id of list) {
+          if ((resultMap.get(id) || {}).status === 'pending') {
+            applyResult({ id, status: 'fail', error: msg, latency: 0, ip: '', detail: '错误信息：' + msg });
+          }
+        }
+      } finally {
+        testing = false;
+        updateButtons();
+      }
+    };
+
+    const copyReport = async () => {
+      const lines = [
+        'STMCL 网络诊断报告',
+        '生成时间：' + new Date().toLocaleString(),
+        '启动器版本：v' + ((window.Store.state && window.Store.state.version) || ''),
+        '连接方式：' + (methodSel.value === 'direct' ? '不使用代理（直连）' : '使用启动器代理设置'),
+        '代理模式：' + (s.proxyMode === 'system' ? '使用系统代理' : s.proxyMode === 'custom' ? '自定义代理' : '不使用代理（直连）'),
+      ];
+      if (s.proxyMode === 'custom' && s.proxyUrl) lines.push('代理地址：' + s.proxyUrl);
+      lines.push('');
+      for (const t of TARGETS) {
+        const r = resultMap.get(t.id);
+        const statusText = !r ? '尚未测试' : r.status === 'ok' ? '响应正常' : r.status === 'pending' ? '测试中' : r.status === 'cancelled' ? '已取消' : '连接失败';
+        lines.push('[' + statusText + '] ' + t.name + '（' + t.host + '）');
+        if (r && (r.status === 'ok' || r.status === 'fail')) {
+          lines.push('  响应耗时：' + (r.latency || 0) + ' ms');
+          lines.push('  实际连接 IP：' + (r.ip || '—'));
+          if (r.httpStatus) lines.push('  HTTP 状态：' + r.httpStatus);
+        }
+        if (r && r.error) lines.push('  错误信息：' + r.error);
+        if (r && r.detail) {
+          for (const line of String(r.detail).split(/\r?\n/)) lines.push('  ' + line);
+        }
+        lines.push('');
+      }
+      try {
+        await window.smcl.clipboardWrite(lines.join('\n'));
+        window.Toast.success('诊断报告已复制到剪贴板');
+      } catch (e) {
+        window.Toast.error('复制失败：' + String((e && e.message) || e));
+      }
+    };
+
+    const copyBtn = h('button.btn.btn-sm.pressable', { type: 'button', onclick: copyReport }, '复制诊断报告');
+    testAllBtn = h('button.btn.btn-sm.pressable', {
+      type: 'button',
+      onclick: async () => {
+        if (!testing) { runTests(null); return; }
+        testAllBtn.disabled = true;
+        testAllBtn.textContent = '正在停止…';
+        try { if (window.smcl.networkTestCancel) await window.smcl.networkTestCancel(); } catch {}
+      },
+    }, '开始全部测试');
+
+    const targetList = h('div.net-target-list');
+    for (const t of TARGETS) {
+      const statusEl = h('span.net-target-status.idle', null, '尚未测试');
+      const latencyEl = h('span.net-metric-value', null, '—');
+      const ipEl = h('span.net-metric-value', null, '—');
+      const btn = h('button.btn.btn-sm.pressable.net-target-test', {
+        type: 'button',
+        onclick: () => runTests([t.id]),
+      }, '测试');
+      const metricsEl = h('div.net-target-metrics', { style: { display: 'none' } },
+        h('div.net-metric', null, h('span.net-metric-label', null, '响应耗时'), latencyEl),
+        h('div.net-metric', null, h('span.net-metric-label', null, '实际连接 IP'), ipEl),
+      );
+      const detailEl = h('div.net-target-detail', { style: { display: 'none' } });
+      let expanded = false;
+      const detailsToggle = h('button.net-target-details-toggle', {
+        type: 'button',
+        style: { display: 'none' },
+        onclick: () => {
+          expanded = !expanded;
+          detailEl.style.display = expanded ? '' : 'none';
+          detailsToggle.textContent = (expanded ? '▾ ' : '▸ ') + '连接详情';
+        },
+      }, '▸ 连接详情');
+      const card = h('div.net-target-card', { dataset: { target: t.id } },
+        h('div.net-target-head', null,
+          h('div.net-target-main', null,
+            h('div.net-target-name', null, t.name),
+            h('div.net-target-host', null, t.host),
+          ),
+          h('div.net-target-side', null, statusEl, btn),
+        ),
+        metricsEl,
+        detailsToggle,
+        detailEl,
+      );
+      const entry = { card, statusEl, latencyEl, ipEl, metricsEl, detailEl, detailsToggle, btn };
+      cards.set(t.id, entry);
+      targetList.append(card);
+    }
+
+    const rootCard = h('div.card', { id: 'connectionTestCard' },
+      h('div.card-head', null, h('div.card-title', null, '连接测试')),
+      h('div.card-body', null,
+        h('div.net-test-panel', null,
+          h('div.net-test-controls', null,
+            h('label.net-test-method', null,
+              h('span.net-test-method-label', null, '连接方式'),
+              methodSel,
+            ),
+            h('span.spacer'),
+            copyBtn,
+            testAllBtn,
+          ),
+          h('div.net-test-note', null, '使用代理或 VPN 时，实际连接 IP 可能属于代理服务器。DNS 地址由启动器解析，可能与代理实际访问的目标不同。'),
+        ),
+        targetList,
+      ),
+    );
+
+    connectionTestRunner = (method) => {
+      if (method === 'direct' || method === 'settings') methodSel.value = method;
+      runTests(null);
+    };
+    if (window.smcl.onNetworkTestProgress) {
+      const off = window.smcl.onNetworkTestProgress((r) => {
+        if (!rootCard.isConnected) return;
+        applyResult(r);
+      });
+      if (typeof off === 'function') pageDisposers.push(off);
+    }
+    updateButtons();
+    return rootCard;
+  }
+
   // ------------------------------------------------------------ 更新
   function updatePage(s) {
     const autoCheck = h('button.switch' + (s.autoCheck ? '.on' : ''), {
@@ -2085,12 +2456,56 @@
     const autoUpdate = h('button.switch' + (s.autoUpdateCheck ? '.on' : ''), {
       onclick: () => { autoUpdate.classList.toggle('on'); set({ autoUpdateCheck: autoUpdate.classList.contains('on') }); },
     });
-    const updateChannel = h('select.select', {
-      onchange: (e) => set({ updateChannel: e.target.value === 'beta' ? 'beta' : 'stable' }),
-    },
-      h('option', { value: 'stable', selected: s.updateChannel !== 'beta' }, '正式版'),
-      h('option', { value: 'beta', selected: s.updateChannel === 'beta' }, '测试版'),
-    );
+    const isBetaVersionTag = (v) => /-beta.d+$/i.test(String(v || ''));
+    let selectedChannel = s.updateChannel === 'beta' ? 'beta' : 'stable';
+    const channelLatest = {};
+    const channelButtons = new Map();
+    const makeChannelOption = (value, title, desc) => {
+      const latest = h('span.st-channel-latest', null, '最新' + title + '：读取中…');
+      channelLatest[value] = latest;
+      const btn = h('button.st-channel-option' + (selectedChannel === value ? '.active' : ''), {
+        type: 'button',
+        'aria-pressed': selectedChannel === value ? 'true' : 'false',
+        onclick: () => {
+          if (selectedChannel === value) return;
+          selectedChannel = value;
+          for (const [key, node] of channelButtons) {
+            const on = key === value;
+            node.classList.toggle('active', on);
+            node.setAttribute('aria-pressed', on ? 'true' : 'false');
+          }
+          set({ updateChannel: value });
+        },
+      },
+        h('div.st-channel-main', null,
+          h('div.st-channel-title', null, title),
+          h('div.st-channel-desc', null, desc),
+        ),
+        h('div.st-channel-side', null, latest),
+      );
+      channelButtons.set(value, btn);
+      return btn;
+    };
+    const fillChannelVersions = async () => {
+      try {
+        let r = null;
+        if (window.smcl.releaseNotesAll) {
+          r = await window.smcl.releaseNotesAll();
+        } else if (window.smcl.releaseNotes) {
+          const one = await window.smcl.releaseNotes();
+          r = one && one.ok ? { entries: [one] } : { entries: [] };
+        }
+        const entries = (r && r.entries) || [];
+        const latestOfficial = entries.find((e) => !isBetaVersionTag(e.version));
+        const latestBeta = entries.find((e) => isBetaVersionTag(e.version));
+        if (channelLatest.stable) channelLatest.stable.textContent = '最新正式版：' + (latestOfficial ? 'v' + latestOfficial.version : '暂无');
+        if (channelLatest.beta) channelLatest.beta.textContent = '最新测试版：' + (latestBeta ? 'v' + latestBeta.version : '暂无');
+      } catch {
+        if (channelLatest.stable) channelLatest.stable.textContent = '最新正式版：—';
+        if (channelLatest.beta) channelLatest.beta.textContent = '最新测试版：—';
+      }
+    };
+    fillChannelVersions();
     const updateBtn = h('button.btn.btn-sm.btn-primary.pressable', { onclick: checkUpdateFlow }, '检查启动器更新');
     const logFilterBar = h('div.st-log-filter', { hidden: true });
     const logBox = h('div.st-changelog-box', null, h('div.faint', null, '正在读取更新日志…'));
@@ -2102,8 +2517,17 @@
         h('div.card-body', null,
           row('检查更新', `当前版本 v${window.Store.state.version || ''} · 从皮肤站检查更新（体积 / SHA-256 / zip 结构三重校验）`, updateBtn),
           row('自动检查更新', '启动器启动时自动检查新版本，并在后台下载更新包', autoUpdate),
-          row('更新通道', '正式版只接收稳定更新；测试版会提前收到新功能，可能不稳定', updateChannel),
           row('Minecraft 新版本提醒', '后台每 5 分钟检查 Minecraft 新正式版，弹系统通知', autoCheck),
+        ),
+      ),
+      h('div.card', null,
+        h('div.card-head', null, h('div.card-title', null, '更新通道')),
+        h('div.card-body', null,
+          h('div.st-channel-intro', null, '选择 星启 STMCL 接收的启动器版本。'),
+          h('div.st-channel-options', null,
+            makeChannelOption('stable', '正式版', '稳定且经过测试的新功能与修复，更新频率较慢。'),
+            makeChannelOption('beta', '测试版', '包含最新功能的新版本，但稳定性较低，更新频率更快。'),
+          ),
         ),
       ),
       h('div.card', null,
@@ -2334,8 +2758,8 @@
     );
 
     const developers = [
-      { login: 'Nainingsama', name: 'naining', avatar: 'assets/developer-naining.jpg', role: '开发者 / 维护者', contributions: 78 },
-      { login: 'zhou-BZDDX', name: 'zhou_yihan', avatar: 'assets/contributor-zhou-bzddx.jpg', role: '贡献者', contributions: 49 },
+      { login: 'Nainingsama', name: 'naining', avatar: 'assets/developer-naining.jpg', role: '开发者 / 维护者', contributions: 85 },
+      { login: 'zhou-BZDDX', name: 'zhou_yihan', avatar: 'assets/contributor-zhou-bzddx.jpg', role: '贡献者', contributions: 75 },
     ];
     const contributorMeta = new Map();
     const applyContributorCounts = (list) => {
@@ -2350,12 +2774,17 @@
       }
     };
     const syncContributorCounts = async () => {
-      const cacheKey = 'stmcl.ghContributors';
+      const cacheKey = 'stmcl.ghContributors.v2';
+      const normalizeList = (list) => list
+        .filter((x) => x && typeof x.login === 'string' && Number.isFinite(Number(x.contributions)))
+        .map((x) => ({ login: x.login, contributions: Number(x.contributions) }));
+      let cachedAt = 0;
       try {
-        const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-        if (cached && Date.now() - cached.t < 5 * 60 * 1000 && Array.isArray(cached.list)) {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        if (cached && Array.isArray(cached.list) && cached.list.length) {
+          cachedAt = Number(cached.t) || 0;
           applyContributorCounts(cached.list);
-          return;
+          if (Date.now() - cachedAt < 60 * 1000) return;
         }
       } catch {}
       try {
@@ -2370,8 +2799,10 @@
         if (!res.ok) return;
         const list = await res.json();
         if (!Array.isArray(list)) return;
-        try { sessionStorage.setItem(cacheKey, JSON.stringify({ t: Date.now(), list })); } catch {}
-        applyContributorCounts(list);
+        const normalized = normalizeList(list);
+        if (!normalized.length) return;
+        try { localStorage.setItem(cacheKey, JSON.stringify({ t: Date.now(), list: normalized })); } catch {}
+        applyContributorCounts(normalized);
       } catch {}
     };
     const developerCard = h('div.card.gh-dev-card', null,
@@ -2491,7 +2922,7 @@
     /** 每次从其它页面进入设置默认回到首项；仅明确指定（如下载设置）时保留目标分区 */
     onEnter() {
       if (!rootEl) return;
-      const target = requestedSection || 'appearance';
+      const target = requestedSection || 'home-nav';
       requestedSection = '';
       if (activeSection !== target) {
         activeSection = target;

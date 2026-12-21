@@ -237,6 +237,11 @@ contextBridge.exposeInMainWorld('smcl', {
   accountsSelectProfile: (uid, profileId) => ipcRenderer.invoke('accounts:selectProfile', { uid, profileId }),
   authlibLogout: () => ipcRenderer.send('authlib:logout'),
 
+  // 网络连接测试
+  networkTest: (payload) => ipcRenderer.invoke('network:test', payload || {}),
+  networkTestCancel: () => ipcRenderer.invoke('network:testCancel'),
+  onNetworkTestProgress: (cb) => on('network:test-progress', cb),
+
   // 启动器更新
   appInfo: () => ipcRenderer.invoke('app:info'),
   checkUpdate: (opts) => ipcRenderer.invoke('update:check', opts || {}),
