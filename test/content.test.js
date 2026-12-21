@@ -375,7 +375,12 @@ async function run() {
             id: 555, name: 'CF Demo', slug: 'cf-demo', summary: '摘要', authors: [{ name: 'Author' }],
             downloadCount: 10, thumbsUpCount: 2, logo: { thumbnailUrl: 'https://img/logo.png' },
             dateModified: '2026-01-01T00:00:00Z', categories: [{ name: 'Library' }],
-            latestFilesIndexes: [{ gameVersion: '26.4.1' }],
+            latestFilesIndexes: [
+              { gameVersion: '26.4.1', modLoader: 6 },
+              { gameVersion: '26.4.1', modLoader: 4 },
+              { gameVersion: '1.20.1', modLoader: 1 },
+              { gameVersion: '1.20.1', modLoader: 1 },
+            ],
           },
         };
       }
@@ -386,6 +391,11 @@ async function run() {
     assert.equal(meta.description, '摘要');
     assert.equal(meta.iconUrl, 'https://img/logo.png');
     assert.ok(meta.gameVersions.includes('26.4.1'));
+    assert.deepEqual(
+      meta.fileGroups.map((g) => `${g.loader}|${g.gameVersion}`).sort(),
+      ['fabric|26.4.1', 'forge|1.20.1', 'neoforge|26.4.1'],
+      '应返回去重后的版本/加载器分组供详情页按需加载'
+    );
     const vers = await content.versions('curseforge', '555', { type: 'mod', offset: 0, limit: 50 });
     assert.equal(vers[0].dependencies.length, 1);
     assert.equal(vers[0].dependencies[0].projectId, '777');

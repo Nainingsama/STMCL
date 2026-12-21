@@ -1333,7 +1333,8 @@ async function projectMeta(source, projectId) {
   ensureDiskCache();
   const cacheKey = ['meta', source || 'modrinth', projectId].join('\u0000');
   const cached = cacheGet(metaCache, cacheKey, VERSIONS_TTL);
-  if (cached && cached.title && cached.locVersion === SEARCH_LOCALIZATION_VERSION) return cached;
+  if (cached && cached.title && cached.locVersion === SEARCH_LOCALIZATION_VERSION
+    && (source !== 'curseforge' || Array.isArray(cached.fileGroups))) return cached;
 
   let result;
   if (source !== 'curseforge') {
@@ -1357,9 +1358,18 @@ async function projectMeta(source, projectId) {
     const data = await cfFetch(`/mods/${encodeURIComponent(projectId)}`, undefined, { timeout: 15000, retries: 1 });
     const mod = data.data || data || {};
     const gvs = new Set();
+    const fileGroups = [];
+    const seenFileGroups = new Set();
+    const loaderKeys = { 1: 'forge', 4: 'fabric', 5: 'quilt', 6: 'neoforge' };
     for (const f of mod.latestFilesIndexes || []) {
       const gv = String(f.gameVersion || '');
-      if (/^\d/.test(gv)) gvs.add(gv);
+      if (!/^\d/.test(gv)) continue;
+      gvs.add(gv);
+      const loader = loaderKeys[Number(f.modLoader)] || '';
+      const groupKey = `${loader || 'vanilla'}|${gv}`;
+      if (seenFileGroups.has(groupKey)) continue;
+      seenFileGroups.add(groupKey);
+      fileGroups.push({ gameVersion: gv, loader });
     }
     result = {
       id: String(mod.id || projectId),
@@ -1373,6 +1383,7 @@ async function projectMeta(source, projectId) {
       dateModified: mod.dateModified || '',
       categories: (mod.categories || []).slice(0, 6).map((c) => c.name).filter(Boolean),
       gameVersions: [...gvs].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })).reverse(),
+      fileGroups,
       loaders: [],
       source: 'curseforge',
     };

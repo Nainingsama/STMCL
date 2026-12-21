@@ -805,7 +805,9 @@
       openKey: '',
       groupShown: new Map(),
       groupLoading: new Set(),
-      groupFullLoaded: new Set(),
+      groupLoaded: new Set(),
+      groupHasMore: new Map(),
+      groupErrors: new Map(),
       loading: true,
       loadingMore: false,
       error: '',
@@ -894,22 +896,59 @@
     const d = state.detail;
     if (!d) return;
     const seq = ++d.seq;
-    if (append) {
-      d.loadingMore = true;
-    } else {
-      d.loading = true;
-      d.error = '';
-    }
+    d.loading = !append ? true : d.loading;
+    if (append) d.loadingMore = true;
+    else d.error = '';
     drawDetailBody();
     try {
-      // CurseForge 经站点中转每页 50 条且串行限速，首屏只取一页，展开分组/加载更多时再按需取旧版本。
-      const pageLimit = d.source === 'curseforge' ? 50 : 500;
-      const offset = append ? (d.loadedCount || 0) : 0;
       const metaPromise = d.meta
         ? Promise.resolve(d.meta)
         : (typeof window.smcl.contentProjectMeta === 'function'
           ? window.smcl.contentProjectMeta({ source: d.source, projectId: d.hit.id }).catch(() => null)
           : Promise.resolve(null));
+
+      // CurseForge：先读取元数据拿到全部版本/加载器分组，首屏零版本请求；展开某组时再单独加载该组。
+      if (d.source === 'curseforge' && !append) {
+        const meta = await metaPromise;
+        if (!state.detail || state.detail !== d || seq !== d.seq) return;
+        if (meta) {
+          d.meta = meta;
+          for (const g of meta.gameVersions || []) {
+            if (/^\d/.test(String(g))) d.knownGv.add(String(g));
+          }
+        }
+        if (meta && Array.isArray(meta.fileGroups) && meta.fileGroups.length) {
+          d.versions = [];
+          d.loadedCount = 0;
+          d.hasMore = false;
+          d.loading = false;
+          d.loadingMore = false;
+          d.error = '';
+          drawDetailBody();
+          return;
+        }
+        const list = await window.smcl.contentVersions({
+          source: d.source, projectId: d.hit.id, type: state.type, offset: 0, limit: 50,
+        });
+        if (!state.detail || state.detail !== d || seq !== d.seq) return;
+        const arr = (list || []).filter((v) => v && Array.isArray(v.files) && v.files.length);
+        for (const v of arr) {
+          for (const g of v.gameVersions || []) {
+            if (/^\d/.test(String(g))) d.knownGv.add(String(g));
+          }
+        }
+        d.versions = arr;
+        d.loadedCount = arr.length;
+        d.hasMore = arr.length >= 50;
+        d.loading = false;
+        d.loadingMore = false;
+        d.error = '';
+        drawDetailBody();
+        return;
+      }
+
+      const pageLimit = d.source === 'curseforge' ? 50 : 500;
+      const offset = append ? (d.loadedCount || 0) : 0;
       const [meta, list] = await Promise.all([
         metaPromise,
         window.smcl.contentVersions({
@@ -998,11 +1037,9 @@
     return [{ key: 'all', label: '全部' }, ...list.map((s) => ({ key: s, label: s }))];
   }
 
-  function buildVersionGroups(versions, source) {
+  function buildVersionGroups(versions, source, meta = null) {
     const map = new Map();
-    for (const v of versions) {
-      const gv = primaryMcOf(v);
-      const loaderKey = loaderKeyOf(v);
+    const ensureGroup = (gv, loaderKey) => {
       const key = `${loaderKey || 'vanilla'}|${gv}`;
       if (!map.has(key)) {
         map.set(key, {
@@ -1014,14 +1051,29 @@
           depMap: new Map(),
         });
       }
-      const g = map.get(key);
-      g.items.push(v);
-      for (const dep of v.dependencies || []) {
-        if (String(dep.type || '').toLowerCase() !== 'required' || !dep.projectId) continue;
-        if (isFabricApiDependency(dep)) continue;
-        const id = String(dep.projectId);
-        if (!g.depMap.has(id)) {
-          g.depMap.set(id, { projectId: id, title: dep.title || '', source });
+      return map.get(key);
+    };
+    if (source === 'curseforge' && meta && Array.isArray(meta.fileGroups)) {
+      for (const fg of meta.fileGroups) {
+        const gv = String((fg && fg.gameVersion) || '');
+        if (!gv) continue;
+        ensureGroup(gv, String((fg && fg.loader) || '').toLowerCase());
+      }
+    }
+    for (const v of versions) {
+      const loaderKey = loaderKeyOf(v);
+      const gvs = [...new Set((v.gameVersions || []).map(String).filter((g) => /^\d/.test(g)))];
+      if (!gvs.length) gvs.push(primaryMcOf(v));
+      for (const gv of gvs) {
+        const g = ensureGroup(gv, loaderKey);
+        if (!g.items.includes(v)) g.items.push(v);
+        for (const dep of v.dependencies || []) {
+          if (String(dep.type || '').toLowerCase() !== 'required' || !dep.projectId) continue;
+          if (isFabricApiDependency(dep)) continue;
+          const id = String(dep.projectId);
+          if (!g.depMap.has(id)) {
+            g.depMap.set(id, { projectId: id, title: dep.title || '', source });
+          }
         }
       }
     }
@@ -1114,63 +1166,113 @@
     if (scroller) scroller.scrollTop = top;
   }
 
-  async function loadMoreGroup(group, d) {
+  async function fetchGroupVersions(group, d, first) {
     const key = group.key;
-    if (d.groupLoading.has(key)) return;
-    d.groupLoading.add(key);
-    reloadDetailKeepingScroll();
     try {
-      if (!d.groupFullLoaded.has(key) && window.smcl && typeof window.smcl.contentVersions === 'function') {
-        const list = await window.smcl.contentVersions({
-          source: d.source,
-          projectId: d.hit.id,
-          type: state.type,
-          gameVersion: group.gv,
-          loader: group.loaderKey || undefined,
-          offset: 0,
-          limit: d.source === 'curseforge' ? 50 : 100,
-        });
-        if (!state.detail || state.detail !== d) return;
-        const seen = new Set(d.versions.map((v) => v.id));
-        for (const v of list || []) {
-          if (!v || !Array.isArray(v.files) || !v.files.length || seen.has(v.id)) continue;
-          seen.add(v.id);
-          d.versions.push(v);
-          for (const g of v.gameVersions || []) {
-            if (/^\d/.test(String(g))) d.knownGv.add(String(g));
-          }
+      if (!window.smcl || typeof window.smcl.contentVersions !== 'function') return;
+      const limit = d.source === 'curseforge' ? 50 : 100;
+      const current = buildVersionGroups(d.versions, d.source, d.meta).find((x) => x.key === key);
+      const offset = current ? current.items.length : group.items.length;
+      const list = await window.smcl.contentVersions({
+        source: d.source,
+        projectId: d.hit.id,
+        type: state.type,
+        gameVersion: group.gv,
+        loader: group.loaderKey || undefined,
+        offset,
+        limit,
+      });
+      if (!state.detail || state.detail !== d) return;
+      const arr = (list || []).filter((v) => v && Array.isArray(v.files) && v.files.length);
+      const seen = new Set(d.versions.map((v) => v.id));
+      for (const v of arr) {
+        if (seen.has(v.id)) continue;
+        seen.add(v.id);
+        d.versions.push(v);
+        for (const g of v.gameVersions || []) {
+          if (/^\d/.test(String(g))) d.knownGv.add(String(g));
         }
       }
-      d.groupFullLoaded.add(key);
+      d.groupLoaded.add(key);
+      d.groupHasMore.set(key, arr.length >= limit);
     } catch (e) {
-      if (window.Toast) window.Toast.error('加载该分组旧版本失败：' + errorMsg(e));
+      d.groupErrors.set(key, errorMsg(e));
+      if (window.Toast) window.Toast.error('加载该分组版本失败：' + errorMsg(e));
     } finally {
       if (state.detail === d) {
-        const fresh = buildVersionGroups(d.versions, d.source).find((x) => x.key === key);
-        d.groupShown.set(key, fresh ? fresh.items.length : 9999);
+        const fresh = buildVersionGroups(d.versions, d.source, d.meta).find((x) => x.key === key);
         d.groupLoading.delete(key);
+        if (fresh && d.groupLoaded.has(key)) {
+          d.groupShown.set(key, first ? Math.min(5, fresh.items.length) : fresh.items.length);
+        }
         reloadDetailKeepingScroll();
       }
     }
   }
 
+  function loadMoreGroup(group, d) {
+    const key = group.key;
+    if (d.groupLoading.has(key)) return;
+    const current = buildVersionGroups(d.versions, d.source, d.meta).find((x) => x.key === key) || group;
+    const loadedCount = current.items.length;
+    const shownCount = d.groupShown.get(key) || 5;
+    if (loadedCount > shownCount) {
+      d.groupShown.set(key, loadedCount);
+      reloadDetailKeepingScroll();
+      return;
+    }
+    if (d.source !== 'curseforge') return;
+    if (d.groupLoaded.has(key) && !d.groupHasMore.get(key)) return;
+    d.groupErrors.delete(key);
+    d.groupLoading.add(key);
+    reloadDetailKeepingScroll();
+    fetchGroupVersions(group, d, loadedCount === 0);
+  }
+
   function versionGroupNode(group, d) {
     const open = d.openKey === group.key;
+    const key = group.key;
+    const loading = d.groupLoading.has(key);
+    const groupError = d.groupErrors.get(key) || '';
+    const countLabel = group.items.length
+      ? `${group.items.length}${d.groupHasMore.get(key) ? '+' : ''} 个版本`
+      : (loading ? '加载中…' : '待加载');
     const head = h('button.pcl-vgroup-head', {
       type: 'button',
       'aria-expanded': open ? 'true' : 'false',
       onclick: () => {
-        d.openKey = open ? '' : group.key;
+        d.openKey = open ? '' : key;
         drawDetailBody();
       },
     },
       h('span.pcl-vgroup-title', null, group.label),
-      h('span.pcl-vgroup-count', null, `${group.items.length} 个版本`),
+      h('span.pcl-vgroup-count', null, countLabel),
       h('span.pcl-vgroup-chev', null, open ? '⌃' : '⌄'),
     );
     const wrap = h('div.card.pcl-vgroup' + (open ? '.open' : ''), null, head);
     if (open) {
       const body = h('div.pcl-vgroup-body');
+      if (!group.items.length && d.source === 'curseforge' && !d.groupLoaded.has(key)) {
+        if (groupError) {
+          body.append(
+            h('div.faint', { style: { padding: '10px 0' } }, `加载失败：${groupError}`),
+            h('div.pcl-vgroup-morewrap', null,
+              h('button.btn.btn-ghost.btn-xs.pressable.pcl-vgroup-more', {
+                type: 'button',
+                onclick: () => loadMoreGroup(group, d),
+              }, '重试加载'),
+            ),
+          );
+        } else {
+          if (!loading) {
+            d.groupLoading.add(key);
+            queueMicrotask(() => fetchGroupVersions(group, d, true));
+          }
+          body.append(h('div.faint', { style: { padding: '10px 0' } }, '正在加载该分类版本…'));
+        }
+        wrap.append(body);
+        return wrap;
+      }
       if (group.deps.length) {
         body.append(h('div.pcl-vgroup-sec', null, '前置资源'));
         const prereqList = h('div.pcl-prereq-list');
@@ -1178,22 +1280,24 @@
         body.append(prereqList);
       }
       body.append(h('div.pcl-vgroup-sec', null, '版本列表'));
-      const shownCount = d.groupShown.get(group.key) || 5;
+      const shownCount = d.groupShown.get(key) || 5;
       const shown = group.items.slice(0, shownCount);
       const list = h('div.pcl-version-list');
       for (const v of shown) {
         const row = versionRow(v, d.hit, d.source);
         if (row) list.append(row);
       }
+      if (!shown.length) {
+        list.append(h('div.faint', { style: { padding: '8px 0' } }, '该分类暂无可用版本'));
+      }
       body.append(list);
       const remaining = group.items.length - shown.length;
-      const loading = d.groupLoading.has(group.key);
-      const canLoadMore = remaining > 0
-        || (!d.groupFullLoaded.has(group.key) && (group.items.length >= 5 || d.hasMore));
-      if (canLoadMore) {
+      const canFetchMore = d.source === 'curseforge'
+        && (d.groupHasMore.get(key) === true || (!d.groupLoaded.has(key) && group.items.length > 0));
+      if (remaining > 0 || canFetchMore) {
         const label = loading
-          ? '正在加载旧版本…'
-          : (remaining > 0 ? `加载更多旧版本（还有 ${remaining} 个）` : '加载更多旧版本');
+          ? '正在加载版本…'
+          : (remaining > 0 ? `加载更多版本（还有 ${remaining} 个）` : '加载更多版本');
         body.append(h('div.pcl-vgroup-morewrap', null,
           h('button.btn.btn-ghost.btn-xs.pressable.pcl-vgroup-more', {
             type: 'button',
@@ -1244,7 +1348,7 @@
       return;
     }
 
-    const allGroups = buildVersionGroups(d.versions, d.source);
+    const allGroups = buildVersionGroups(d.versions, d.source, d.meta);
     const groups = allGroups.filter((g) => d.series === 'all' || mcSeries(g.gv) === d.series);
     if (groups.length) {
       if (d.openKey && !groups.some((g) => g.key === d.openKey)) d.openKey = '';
@@ -1257,23 +1361,12 @@
     if (!groups.length) {
       detailBodyHost.append(h('div.empty', null,
         h('div.empty-icon', null, '📦'),
-        d.versions.length
-          ? (d.hasMore ? '该 MC 版本分类下暂无已加载版本，可点击下方加载更多' : '该 MC 版本分类下没有可用版本')
-          : '该资源没有可用版本',
+        d.versions.length ? '该 MC 版本分类下没有可用版本' : '该资源没有可用版本',
       ));
     } else {
       const host = h('div.pcl-vgroups');
       for (const g of groups) host.append(versionGroupNode(g, d));
       detailBodyHost.append(host);
-    }
-    if (d.hasMore) {
-      detailBodyHost.append(h('div.pcl-detail-more', null,
-        h('button.btn.btn-ghost.btn-sm.pressable', {
-          type: 'button',
-          disabled: d.loadingMore ? true : null,
-          onclick: () => fetchDetailVersions({ append: true }),
-        }, d.loadingMore ? '正在加载…' : '加载更多旧版本'),
-      ));
     }
   }
 
