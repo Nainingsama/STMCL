@@ -213,6 +213,7 @@ function cacheSet(map, key, value, maxSize = 100, persistName = '') {
 function normalizeQuery(q) {
   const out = { ...(q || {}) };
   if (out.type === 'datapack') out.source = 'modrinth';
+  else if (!out.source) out.source = 'modrinth';
   return out;
 }
 
@@ -996,7 +997,7 @@ async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retri
 
 /**
  * 搜索
- * @param {object} q { source:'modrinth'|'curseforge', type:'mod'|'shader'|'resourcepack'|'modpack', query, gameVersion, loader, offset, limit }
+ * @param {object} q { source:'all'|'modrinth'|'curseforge', type:'mod'|'shader'|'resourcepack'|'modpack', query, gameVersion, loader, offset, limit }
  */
 const inflightSearch = new Map();
 
@@ -1035,6 +1036,7 @@ async function fetchSearchSource(q) {
         dateModified: h.date_modified,
         versions: (h.versions || []).slice(-3),
         categories: (h.categories || []).slice(0, 4),
+        source: 'modrinth',
       })),
     };
   }
@@ -1067,6 +1069,7 @@ async function fetchSearchSource(q) {
       dateModified: m.dateModified,
       versions: (m.latestFilesIndexes || []).slice(0, 3).map((f) => f.gameVersion),
       categories: (m.categories || []).slice(0, 4).map((c) => c.name),
+      source: 'curseforge',
     })),
   };
 }
@@ -1200,6 +1203,146 @@ async function runSearch(q, cacheKey, stale, opts = {}) {
   }
 }
 
+/**
+ * 全部来源搜索：同时搜索 Modrinth 与 CurseForge，并按各自排名交替合并。
+ * 分页时按交替序列反推两个来源各自需要的区间，只请求当前页用到的部分。
+ */
+async function runSearchAll(q, cacheKey, stale, opts = {}) {
+  const limit = Math.min(50, Math.max(5, Number(q.limit) || 20));
+  const offset = Math.max(0, Number(q.offset) || 0);
+  const rawQuery = String(q.query || '').trim();
+  const base = { ...q };
+  delete base.source;
+  const bySource = {
+    modrinth: { ok: false, total: 0, hits: new Map(), error: null },
+    curseforge: { ok: false, total: 0, hits: new Map(), error: null },
+  };
+  const aliases = new Set();
+  const collectAlias = (result) => {
+    const alias = result && result.alias;
+    if (!alias || !alias.to) return;
+    String(alias.to).split('；').forEach((part) => {
+      const value = part.trim();
+      if (value) aliases.add(value);
+    });
+  };
+  const loadRange = async (source, off, lim) => {
+    try {
+      const result = await search({ ...base, source, offset: off, limit: lim }, { autoPrefetch: false });
+      const st = bySource[source];
+      st.ok = true;
+      st.total = Math.max(0, Number(result && result.total) || 0);
+      st.error = null;
+      collectAlias(result);
+      const hits = Array.isArray(result && result.hits) ? result.hits : [];
+      hits.forEach((hit, index) => {
+        if (hit && !st.hits.has(off + index)) st.hits.set(off + index, hit);
+      });
+      return result;
+    } catch (error) {
+      if (!bySource[source].ok) bySource[source].error = error;
+      return null;
+    }
+  };
+  try {
+    // 先按「两边数量都充足」时交替顺序下的区间取第一段；拿到 total 后再补齐尾部或单边耗尽的情况。
+    const mStart = Math.ceil(offset / 2);
+    const mEnd = Math.ceil((offset + limit) / 2);
+    const cStart = Math.max(0, Math.ceil((offset - 1) / 2));
+    const cEnd = Math.ceil((offset + limit - 1) / 2);
+    await Promise.all([
+      loadRange('modrinth', mStart, Math.max(5, mEnd - mStart)),
+      loadRange('curseforge', cStart, Math.max(5, cEnd - cStart)),
+    ]);
+    const okSources = ['modrinth', 'curseforge'].filter((source) => bySource[source].ok);
+    if (!okSources.length) {
+      const mErr = String((bySource.modrinth.error && bySource.modrinth.error.message) || bySource.modrinth.error || '不可用');
+      const cErr = String((bySource.curseforge.error && bySource.curseforge.error.message) || bySource.curseforge.error || '不可用');
+      throw new Error(`资源搜索失败：Modrinth：${mErr}；CurseForge：${cErr}`);
+    }
+    const totals = {
+      modrinth: bySource.modrinth.ok ? bySource.modrinth.total : 0,
+      curseforge: bySource.curseforge.ok ? bySource.curseforge.total : 0,
+    };
+    const total = totals.modrinth + totals.curseforge;
+    const start = Math.min(offset, total);
+    const end = Math.min(offset + limit, total);
+    const minTotal = Math.min(totals.modrinth, totals.curseforge);
+    const prefixEnd = minTotal * 2;
+    const ranges = { modrinth: null, curseforge: null };
+    const addRange = (source, a, b) => {
+      if (b <= a) return;
+      const cur = ranges[source];
+      ranges[source] = cur ? [Math.min(cur[0], a), Math.max(cur[1], b)] : [a, b];
+    };
+    const prefixPageEnd = Math.min(end, prefixEnd);
+    if (prefixPageEnd > start) {
+      addRange('modrinth', Math.ceil(start / 2), Math.ceil(prefixPageEnd / 2));
+      addRange('curseforge', Math.max(0, Math.ceil((start - 1) / 2)), Math.ceil((prefixPageEnd - 1) / 2));
+    }
+    if (end > prefixEnd) {
+      const tailStart = Math.max(start, prefixEnd);
+      const tailSource = totals.modrinth > totals.curseforge ? 'modrinth'
+        : (totals.curseforge > totals.modrinth ? 'curseforge' : '');
+      if (tailSource) {
+        addRange(tailSource, minTotal + (tailStart - prefixEnd), minTotal + (end - prefixEnd));
+      }
+    }
+    for (const source of ['modrinth', 'curseforge']) {
+      const range = ranges[source];
+      const st = bySource[source];
+      if (!range || !st.ok) continue;
+      const [a, b] = range;
+      let missing = false;
+      for (let i = a; i < b; i += 1) {
+        if (!st.hits.has(i)) { missing = true; break; }
+      }
+      if (missing) await loadRange(source, a, Math.max(5, b - a));
+    }
+    const pageHits = [];
+    for (let pos = start; pos < end; pos += 1) {
+      let source;
+      let index;
+      if (pos < prefixEnd) {
+        if (pos % 2 === 0) {
+          source = 'modrinth';
+          index = pos / 2;
+        } else {
+          source = 'curseforge';
+          index = (pos - 1) / 2;
+        }
+      } else {
+        source = totals.modrinth > totals.curseforge ? 'modrinth' : 'curseforge';
+        index = minTotal + (pos - prefixEnd);
+      }
+      const st = bySource[source];
+      const hit = st && st.ok ? st.hits.get(index) : null;
+      if (hit) pageHits.push({ ...hit, source });
+    }
+    let resultSources = okSources.filter((source) => bySource[source].total > 0 || bySource[source].hits.size > 0);
+    if (!resultSources.length) resultSources = okSources.slice();
+    const result = { source: 'all', sources: resultSources, total, hits: pageHits };
+    const usedAliases = [...aliases];
+    if (usedAliases.length) {
+      const names = okSources.map((source) => source === 'curseforge' ? 'CurseForge' : 'Modrinth').join(' + ');
+      result.alias = { from: rawQuery, to: usedAliases.join('；') };
+      result.aliasNote = `已同时按译名搜索：${usedAliases.join('；')}（原文=${names}）`;
+    }
+    if (opts && opts.autoPrefetch && total > offset + limit) {
+      const timer = setTimeout(() => {
+        search({ ...q, offset: offset + limit }, { autoPrefetch: false }).catch(() => {});
+      }, 0);
+      if (timer.unref) timer.unref();
+    }
+    result.locVersion = SEARCH_LOCALIZATION_VERSION;
+    cacheSet(searchCache, cacheKey, result, 120, 'content-search.json');
+    return result;
+  } catch (error) {
+    if (stale) return stale;
+    throw error;
+  }
+}
+
 async function search(q, opts = {}) {
   ensureDiskCache();
   q = normalizeQuery(q);
@@ -1211,7 +1354,8 @@ async function search(q, opts = {}) {
     return found.hit.value;
   }
   if (inflightSearch.has(cacheKey)) return inflightSearch.get(cacheKey);
-  const pending = runSearch(q, cacheKey, found ? found.hit.value : null, opts)
+  const runner = q.source === 'all' ? runSearchAll : runSearch;
+  const pending = runner(q, cacheKey, found ? found.hit.value : null, opts)
     .finally(() => inflightSearch.delete(cacheKey));
   inflightSearch.set(cacheKey, pending);
   return pending;

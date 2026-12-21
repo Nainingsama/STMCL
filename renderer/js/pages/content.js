@@ -54,7 +54,7 @@
   let filters = { instance: '', instanceDir: '', gameVersion: '', loader: '' };
 
   const state = {
-    source: 'curseforge',
+    source: 'all',
     type: 'mod',
     query: '',
     hits: [],
@@ -63,6 +63,7 @@
     loading: false,
     error: '',
     aliasNote: '',
+    resultSources: [],
     hasSearched: false,
     view: 'list',
     detail: null,
@@ -117,6 +118,29 @@
     const loc = locOf(hit && hit.title);
     if (loc && loc.desc) return loc.desc;
     return (hit && hit.descriptionZh) || (hit && hit.description) || '';
+  }
+
+  function hitSource(hit, fallback) {
+    const value = (hit && (hit.source || hit.__src)) || fallback;
+    return value === 'curseforge' ? 'curseforge' : 'modrinth';
+  }
+
+  function tagHits(hits, fallbackSource) {
+    return (hits || []).map((hit) => {
+      const source = hitSource(hit, fallbackSource === 'all' ? 'modrinth' : fallbackSource);
+      return { ...hit, source, __src: source };
+    });
+  }
+
+  function resultSourcesOf(result, fallbackSource, hits) {
+    if (result && Array.isArray(result.sources) && result.sources.length) return result.sources;
+    const set = [];
+    for (const hit of hits || []) {
+      const source = hit && (hit.source || hit.__src);
+      if (source && !set.includes(source)) set.push(source);
+    }
+    if (set.length) return set;
+    return [fallbackSource === 'curseforge' ? 'curseforge' : 'modrinth'];
   }
 
   function isFabricApiDependency(dep) {
@@ -392,7 +416,9 @@
     });
 
     const sourceSeg = h('div.seg.pcl-source-seg');
-    const sourceOptions = isDatapack ? [['modrinth', 'Modrinth']] : [['modrinth', 'Modrinth'], ['curseforge', 'CurseForge']];
+    const sourceOptions = isDatapack
+      ? [['modrinth', 'Modrinth']]
+      : [['all', '全部'], ['modrinth', 'Modrinth'], ['curseforge', 'CurseForge']];
     if (state.type === 'datapack') state.source = 'modrinth';
     for (const [value, label] of sourceOptions) {
       const btn = h('button.seg-item' + (state.source === value ? '.active' : ''), {
@@ -537,6 +563,8 @@
       if (filters.loader) parts.push(LOADER_LABEL[filters.loader] || filters.loader);
       if (parts.length) {
         text = `按 ${parts.join(' · ')} 筛选（安装时再选择目标实例）`;
+      } else if (state.source === 'all' && !window.Store.get('cfReady')) {
+        text = '当前域 CurseForge 未配置，将只搜索 Modrinth（仍会合并全部可用来源）';
       } else if (state.source === 'curseforge' && !window.Store.get('cfReady')) {
         const cf = cfDomain();
         text = cf
@@ -604,7 +632,8 @@
         : null;
       if (mySeq !== searchSeq) return;
       if (cached && Array.isArray(cached.hits) && cached.hits.length) {
-        state.hits = cached.hits.map((x) => ({ ...x, __src: source }));
+        state.hits = tagHits(cached.hits, source);
+        state.resultSources = resultSourcesOf(cached, source, state.hits);
         absorbHitLocalization(state.hits);
         state.total = cached.total || 0;
         state.aliasNote = cached.aliasNote || '';
@@ -623,7 +652,8 @@
       }
       const first = await window.smcl.contentSearch(payload);
       if (mySeq !== searchSeq) return;
-      state.hits = ((first && first.hits) || []).map((x) => ({ ...x, __src: source }));
+      state.hits = tagHits((first && first.hits) || [], source);
+      state.resultSources = resultSourcesOf(first, source, state.hits);
       absorbHitLocalization(state.hits);
       state.total = (first && first.total) || 0;
       state.aliasNote = (first && first.aliasNote) || '';
@@ -674,14 +704,17 @@
       ));
       return;
     }
-    const sourceLabel = state.source === 'curseforge' ? 'CurseForge' : 'Modrinth';
+    const nameOf = (source) => source === 'curseforge' ? 'CurseForge' : 'Modrinth';
+    const sourceLabel = state.source === 'all'
+      ? ((state.resultSources || []).length ? state.resultSources.map(nameOf).join(' + ') : 'Modrinth + CurseForge')
+      : nameOf(state.source);
     const summary = h('div.pcl-res-summary', null,
       h('span', null, state.query ? `「${state.query}」的搜索结果` : '热门资源'),
       h('span.faint', null, `共 ${state.total} 个 · 来源 ${sourceLabel}`),
     );
     const list = h('div.pcl-res-list');
     for (const hit of state.hits) {
-      list.append(hitRow(hit, state.source === 'curseforge' ? 'curseforge' : 'modrinth'));
+      list.append(hitRow(hit, hitSource(hit, state.source)));
     }
     resultsHost.append(summary, list);
     const totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
@@ -705,7 +738,7 @@
 
   function drawSearchError() {
     const msg = state.error || '搜索失败';
-    if (/API Key|未启用|尚未配置/i.test(msg)) {
+    if (state.source !== 'all' && /API Key|未启用|尚未配置/i.test(msg)) {
       const cf = cfDomain();
       resultsHost.append(h('div.empty', { style: { gap: '10px' } },
         h('div.empty-icon', null, '🔑'),
@@ -796,7 +829,7 @@
     state.view = 'detail';
     state.detail = {
       hit,
-      source: source || (state.source === 'curseforge' ? 'curseforge' : 'modrinth'),
+      source: source || hitSource(hit, state.source === 'all' ? 'modrinth' : state.source),
       meta: null,
       versions: [],
       loadedCount: 0,
@@ -1663,10 +1696,12 @@
 
   function render(root, opts) {
     rootEl = root;
+    const previousType = state.type;
     const forcedType = opts && Object.prototype.hasOwnProperty.call(FORCED_LABEL, opts.type) ? opts.type : '';
     const typeChanged = Boolean(forcedType && state.type !== forcedType);
     if (forcedType) state.type = forcedType;
     if (state.type === 'datapack') state.source = 'modrinth';
+    else if (previousType === 'datapack' && forcedType && state.source === 'modrinth') state.source = 'all';
     if (state.type !== 'mod') filters.loader = '';
     if (typeChanged) {
       state.query = '';
@@ -1676,6 +1711,7 @@
       state.loading = false;
       state.error = '';
       state.aliasNote = '';
+      state.resultSources = [];
       state.hasSearched = false;
       autoLoaded = false;
       if (forcedType === 'modpack') {

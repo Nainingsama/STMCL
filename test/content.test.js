@@ -562,6 +562,126 @@ async function run() {
     }
   });
 
+  await test('全部来源同时搜索 Modrinth 与 CurseForge 并交替分页', async () => {
+    content.clearCache();
+    settings.save({ cfApiKey: 'test-key' });
+    const cfItem = (id, name) => ({
+      id, name, slug: `cf-${id}`, summary: `${name} summary`, authors: [{ name: 'CF Author' }],
+      downloadCount: 100, thumbsUpCount: 10, logo: { thumbnailUrl: '', url: '' },
+      dateModified: '2026-12-20T00:00:00Z', latestFilesIndexes: [], categories: [],
+    });
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      if (text.includes('mcmod-api.zkitefly.eu.org')) return [];
+      if (text.includes('search.mcmod.cn')) return '';
+      if (text.includes('api.modrinth.com/v2/search')) {
+        const u = new URL(text);
+        const off = Number(u.searchParams.get('offset')) || 0;
+        const lim = Number(u.searchParams.get('limit')) || 20;
+        const hits = [];
+        for (let i = 0; i < lim && off + i < 10; i += 1) hits.push(modrinthHit(`m${off + i}`, `Mod ${off + i}`));
+        return { total_hits: 10, hits };
+      }
+      if (text.includes('api.curseforge.com/v1/mods/search')) {
+        const u = new URL(text);
+        const off = Number(u.searchParams.get('index')) || 0;
+        const lim = Number(u.searchParams.get('pageSize')) || 20;
+        const data = [];
+        for (let i = 0; i < lim && off + i < 10; i += 1) data.push(cfItem(1000 + off + i, `CF ${off + i}`));
+        return { data, pagination: { totalCount: 10 } };
+      }
+      throw new Error('unexpected url ' + text);
+    };
+    const first = await content.search({
+      source: 'all', type: 'mod', query: '', gameVersion: '', loader: '', limit: 6, offset: 0,
+    });
+    assert.equal(first.source, 'all');
+    assert.equal(first.total, 20);
+    assert.deepEqual(first.sources, ['modrinth', 'curseforge']);
+    assert.deepEqual(
+      first.hits.map((h) => `${h.source}:${h.id}`),
+      ['modrinth:m0', 'curseforge:1000', 'modrinth:m1', 'curseforge:1001', 'modrinth:m2', 'curseforge:1002'],
+      '应同时包含两个来源并交替合并'
+    );
+    const cached = content.searchCached({
+      source: 'all', type: 'mod', query: '', gameVersion: '', loader: '', limit: 6, offset: 0,
+    });
+    assert.ok(cached && cached.hits.length === 6, '全部来源搜索应写入缓存');
+    const second = await content.search({
+      source: 'all', type: 'mod', query: '', gameVersion: '', loader: '', limit: 6, offset: 6,
+    });
+    assert.deepEqual(
+      second.hits.map((h) => `${h.source}:${h.id}`),
+      ['modrinth:m3', 'curseforge:1003', 'modrinth:m4', 'curseforge:1004', 'modrinth:m5', 'curseforge:1005'],
+      '翻页应继续交替合并两个来源'
+    );
+  });
+
+  await test('全部来源分页在单边结果不足时补齐另一来源', async () => {
+    content.clearCache();
+    settings.save({ cfApiKey: 'test-key' });
+    const cfItem = (id, name) => ({
+      id, name, slug: `cf-${id}`, summary: `${name} summary`, authors: [{ name: 'CF Author' }],
+      downloadCount: 100, thumbsUpCount: 10, logo: { thumbnailUrl: '', url: '' },
+      dateModified: '2026-12-20T00:00:00Z', latestFilesIndexes: [], categories: [],
+    });
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      if (text.includes('mcmod-api.zkitefly.eu.org')) return [];
+      if (text.includes('search.mcmod.cn')) return '';
+      if (text.includes('api.modrinth.com/v2/search')) {
+        const u = new URL(text);
+        const off = Number(u.searchParams.get('offset')) || 0;
+        const lim = Number(u.searchParams.get('limit')) || 20;
+        const hits = [];
+        for (let i = 0; i < lim && off + i < 2; i += 1) hits.push(modrinthHit(`m${off + i}`, `Mod ${off + i}`));
+        return { total_hits: 2, hits };
+      }
+      if (text.includes('api.curseforge.com/v1/mods/search')) {
+        const u = new URL(text);
+        const off = Number(u.searchParams.get('index')) || 0;
+        const lim = Number(u.searchParams.get('pageSize')) || 20;
+        const data = [];
+        for (let i = 0; i < lim && off + i < 12; i += 1) data.push(cfItem(`c${off + i}`, `CF ${off + i}`));
+        return { data, pagination: { totalCount: 12 } };
+      }
+      throw new Error('unexpected url ' + text);
+    };
+    const page1 = await content.search({
+      source: 'all', type: 'mod', query: '', gameVersion: '', loader: '', limit: 6, offset: 0,
+    });
+    assert.equal(page1.total, 14);
+    assert.deepEqual(page1.hits.map((h) => h.id), ['m0', 'c0', 'm1', 'c1', 'c2', 'c3']);
+    const page2 = await content.search({
+      source: 'all', type: 'mod', query: '', gameVersion: '', loader: '', limit: 6, offset: 6,
+    });
+    assert.deepEqual(page2.hits.map((h) => h.id), ['c4', 'c5', 'c6', 'c7', 'c8', 'c9'], '应补齐尾部 CurseForge 结果');
+  });
+
+  await test('全部来源在 CurseForge 不可用时自动回退 Modrinth', async () => {
+    content.clearCache();
+    settings.save({ cfApiKey: 'test-key' });
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      if (text.includes('mcmod-api.zkitefly.eu.org')) return [];
+      if (text.includes('search.mcmod.cn')) return '';
+      if (text.includes('api.modrinth.com/v2/search')) {
+        const u = new URL(text);
+        const off = Number(u.searchParams.get('offset')) || 0;
+        return { total_hits: 3, hits: off < 3 ? [modrinthHit('m0', 'Mod 0'), modrinthHit('m1', 'Mod 1'), modrinthHit('m2', 'Mod 2')] : [] };
+      }
+      if (text.includes('api.curseforge.com/v1/mods/search')) throw new Error('CurseForge 暂不可用');
+      throw new Error('unexpected url ' + text);
+    };
+    const result = await content.search({
+      source: 'all', type: 'mod', query: 'fallback', gameVersion: '', loader: '', limit: 6, offset: 0,
+    });
+    assert.equal(result.source, 'all');
+    assert.equal(result.total, 3);
+    assert.deepEqual(result.sources, ['modrinth']);
+    assert.deepEqual(result.hits.map((h) => h.source), ['modrinth', 'modrinth', 'modrinth']);
+  });
+
   net.fetchJson = origFetchJson;
   net.download = origDownload;
   fs.rmSync(tmpRoot, { recursive: true, force: true });
