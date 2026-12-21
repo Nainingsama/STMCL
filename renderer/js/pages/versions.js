@@ -36,6 +36,7 @@
       share: '<circle cx="5.8" cy="10" r="2"/><circle cx="14.2" cy="5" r="2"/><circle cx="14.2" cy="15" r="2"/><path d="M7.6 9.1l4.6-3.2M7.6 10.9l4.6 3.2"/>',
       expand: '<path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4"/>',
       download: '<path d="M10 3.5v9m0 0L6.5 9M10 12.5L13.5 9M4 16h12"/>',
+      info: '<circle cx="10" cy="10" r="6.5"/><path d="M10 9v4.2M10 6.4h.1"/>',
       dots: '<circle cx="5" cy="10" r="1.25" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1.25" fill="currentColor" stroke="none"/>',
     };
     const el = h('span.icon-svg', { style: { display: 'inline-flex', width: size + 'px', height: size + 'px', flex: 'none', alignItems: 'center' } });
@@ -1740,13 +1741,169 @@
     const host = h('div');
     let searchEl = null;
     let allMods = [];
+    let filterMode = 'all';
+    let updateChecking = false;
+    let updateChecked = false;
+    let updateRun = 0;
+    let tabsEl = null;
+
+    const errMsg = (e) => String((e && e.message) || e).replace(/^Error: /, '');
+    const modTitle = (m) => m.modName || m.name || m.fileName || '未命名模组';
+
+    function modIconEl(m, size = 34) {
+      if (m.icon) {
+        return h('div.mod-icon', null,
+          h('img', {
+            src: m.icon,
+            alt: '',
+            style: {
+              width: size + 'px', height: size + 'px', borderRadius: Math.max(6, Math.round(size * 0.2)) + 'px',
+              imageRendering: 'pixelated', display: 'block', objectFit: 'cover',
+            },
+          }),
+        );
+      }
+      return h('div.mod-icon', null, h('div.mod-icon-fallback', {
+        style: { width: size + 'px', height: size + 'px', borderRadius: Math.max(6, Math.round(size * 0.2)) + 'px' },
+      }, svgIcon('box', Math.max(16, Math.round(size * 0.47)))));
+    }
+
+    async function revealMod(m) {
+      try {
+        if (window.smcl.modsReveal) await window.smcl.modsReveal(m.file);
+        else await window.smcl.openPath(modsDirOf());
+      } catch (e) {
+        window.Toast.error(errMsg(e));
+      }
+    }
+
+    function openModDetail(m) {
+      const title = modTitle(m);
+      let modal = null;
+      const infoRow = (label, value) => h('div.mod-detail-row', null,
+        h('span.mod-detail-label', null, label),
+        h('span.mod-detail-value', null, value || '—'),
+      );
+      const update = m.__update;
+      modal = window.Modal.open({
+        title: '模组详情',
+        body: (el) => el.append(
+          h('div.mod-detail-head', null,
+            modIconEl(m, 48),
+            h('div.mod-detail-headmain', null,
+              h('div.mod-detail-name', { title }, title),
+              h('div.mod-detail-file', { title: m.file || '' }, m.fileName || m.file || ''),
+              h('div.mod-detail-badges', null,
+                h('span.badge.' + (m.enabled ? 'badge-green' : 'badge-orange'), null, m.enabled ? '已启用' : '已禁用'),
+                m.version ? h('span.badge', null, 'v' + m.version) : null,
+                update ? h('span.badge.badge-blue', { title: '发现新版本：' + (update.versionNumber || update.filename || '') }, '可更新') : null,
+              ),
+            ),
+          ),
+          h('div.mod-detail-list', null,
+            infoRow('作者', m.authors),
+            infoRow('版本', m.version),
+            infoRow('文件大小', m.size ? fmtSize(m.size) : ''),
+            infoRow('修改时间', m.mtime ? fmtDateTime(m.mtime) : ''),
+            update ? infoRow('可用更新', [update.versionNumber, update.filename].filter(Boolean).join(' · ') || '有新版本') : null,
+            infoRow('文件路径', m.file),
+          ),
+          m.description ? h('div.mod-detail-desc', null,
+            h('div.mod-detail-desc-title', null, '简介'),
+            h('div.mod-detail-desc-body', null, m.description),
+          ) : null,
+        ),
+        footer: [
+          h('button.btn', { type: 'button', onclick: () => revealMod(m) }, svgIcon('folder', 14), '打开所在位置'),
+          h('span.spacer'),
+          h('button.btn.btn-primary', { type: 'button', onclick: () => modal.close(true) }, '关闭'),
+        ],
+      });
+    }
 
     function currentList() {
-      const q = (searchEl.value || '').toLowerCase();
-      if (!q) return allMods;
-      return allMods.filter((m) =>
-        ((m.modName || m.name) + ' ' + (m.version || '') + ' ' + (m.authors || '') + ' ' + m.fileName)
+      const q = (searchEl && searchEl.value ? searchEl.value : '').toLowerCase();
+      let rows = allMods;
+      if (filterMode === 'enabled') rows = rows.filter((m) => m.enabled);
+      else if (filterMode === 'disabled') rows = rows.filter((m) => !m.enabled);
+      else if (filterMode === 'updatable') rows = rows.filter((m) => Boolean(m.__update));
+      if (!q) return rows;
+      return rows.filter((m) =>
+        ((m.modName || m.name) + ' ' + (m.version || '') + ' ' + (m.authors || '') + ' ' + m.fileName + ' ' + (m.description || ''))
           .toLowerCase().includes(q));
+    }
+
+    function tabCount(key) {
+      if (key === 'all') return allMods.length;
+      if (key === 'enabled') return allMods.filter((m) => m.enabled).length;
+      if (key === 'disabled') return allMods.filter((m) => !m.enabled).length;
+      if (key === 'updatable') {
+        if (updateChecking) return '…';
+        if (!updateChecked) return '';
+        return allMods.filter((m) => Boolean(m.__update)).length;
+      }
+      return '';
+    }
+
+    function paintTabs() {
+      if (!tabsEl) return;
+      window.Dom.clear(tabsEl);
+      const TABS = [
+        ['all', '全部'],
+        ['enabled', '启用'],
+        ['disabled', '禁用'],
+        ['updatable', '可更新'],
+      ];
+      for (const [key, label] of TABS) {
+        const n = tabCount(key);
+        tabsEl.append(h('button.mod-filter-tab' + (filterMode === key ? '.active' : ''), {
+          type: 'button',
+          title: key === 'updatable' && !updateChecked ? '点击检查可更新模组' : '',
+          onclick: () => {
+            if (filterMode === key && key !== 'updatable') return;
+            filterMode = key;
+            paintTabs();
+            if (key === 'updatable' && !updateChecked && !updateChecking) checkUpdates();
+            else drawRows();
+          },
+        },
+          h('span', null, label + (n === '' ? '' : ' (' + n + ')')),
+        ));
+      }
+    }
+
+    async function checkUpdates() {
+      if (updateChecking) return;
+      updateChecking = true;
+      updateChecked = false;
+      const run = ++updateRun;
+      paintTabs();
+      drawRows();
+      const list = allMods.filter((m) => m.enabled);
+      let cursor = 0;
+      const worker = async () => {
+        for (;;) {
+          if (run !== updateRun || !host.isConnected) return;
+          const m = list[cursor++];
+          if (!m) return;
+          try {
+            const r = await window.smcl.modsCheckUpdate(m.file, v.mcVersion || '');
+            m.__update = r && r.latest ? r.latest : null;
+          } catch {
+            m.__update = null;
+          }
+          if (run !== updateRun || !host.isConnected) return;
+          if (filterMode === 'updatable') drawRows();
+          paintTabs();
+        }
+      };
+      const count = Math.min(4, Math.max(1, list.length));
+      await Promise.all(Array.from({ length: count }, () => worker()));
+      if (run !== updateRun) return;
+      updateChecking = false;
+      updateChecked = true;
+      paintTabs();
+      drawRows();
     }
 
     async function loadList() {
@@ -1754,22 +1911,28 @@
       try {
         allMods = await window.smcl.modsList(v.dir, v.id);
       } catch (e) {
-        window.Dom.clear(host).append(h('div.empty', null, e.message));
+        window.Dom.clear(host).append(h('div.empty', null, errMsg(e)));
         return;
       }
+      updateRun += 1;
+      filterMode = 'all';
+      updateChecking = false;
+      updateChecked = false;
       window.Dom.clear(host);
-      searchEl = h('input.input', {
+      searchEl = h('input.input.mod-search', {
         placeholder: '搜索模组（名称 / 作者 / 版本）…',
         oninput: window.Dom.debounce(() => drawRows(), 160),
       });
+      tabsEl = h('div.mod-filter-tabs');
       host.append(
-        h('div.row.mb-12', null,
+        h('div.row.mod-toolbar', null,
           searchEl,
           h('span.spacer'),
           h('button.btn.btn-sm.pressable', {
-            onclick: () => window.smcl.openPath(modsDirOf()).catch((e) => window.Toast.error(String(e.message || e).replace(/^Error: /, ''))),
+            onclick: () => window.smcl.openPath(modsDirOf()).catch((e) => window.Toast.error(errMsg(e))),
           }, svgIcon('folder', 14), '打开 mods 文件夹'),
         ),
+        tabsEl,
         h('div.row.mod-table-head', null,
           h('div.mod-icon'),
           h('div.grow', null, '名称'),
@@ -1779,18 +1942,25 @@
         h('div.col.mod-table-body', { style: { gap: '8px' } }),
         h('div.faint.mt-8.mod-summary'),
       );
+      paintTabs();
       drawRows();
     }
 
     function drawRows() {
       const body = host.querySelector('.mod-table-body');
       const summary = host.querySelector('.mod-summary');
+      if (!body) return;
       window.Dom.clear(body);
       const rows = currentList();
       if (!rows.length) {
-        body.append(h('div.empty', null, allMods.length
-          ? '没有匹配的模组'
-          : '这个实例还没有装 Mod — 去「资源」页搜索安装，或把 .jar 拖进 mods 文件夹'));
+        let msg;
+        if (!allMods.length) msg = '这个实例还没有装 Mod — 去「资源」页搜索安装，或把 .jar 拖进 mods 文件夹';
+        else if (filterMode === 'updatable' && updateChecking) msg = '正在检查模组更新…';
+        else if (filterMode === 'updatable' && updateChecked) msg = '没有发现可更新的模组';
+        else if (filterMode === 'updatable') msg = '点击「可更新」开始检查模组更新';
+        else if (searchEl && searchEl.value.trim()) msg = '没有匹配的模组';
+        else msg = '该分类下没有模组';
+        body.append(h('div.empty', null, msg));
         if (summary) summary.textContent = '';
         return;
       }
@@ -1800,45 +1970,60 @@
     }
 
     function modRow(m) {
-      const icon = h('div.mod-icon', null,
-        m.icon
-          ? h('img', { src: m.icon, style: { width: '34px', height: '34px', borderRadius: '7px', imageRendering: 'pixelated' } })
-          : h('div.mod-icon-fallback', null, svgIcon('box', 16)),
-      );
       const sw = h('button.switch' + (m.enabled ? '.on' : ''), {
         title: m.enabled ? '禁用' : '启用',
-        onclick: async () => {
+        onclick: async (e) => {
+          e.stopPropagation();
           sw.disabled = true;
           try {
-            await window.smcl.modsToggle(m.file, !m.enabled);
-            m.enabled = !m.enabled;
-            sw.classList.toggle('on', m.enabled);
+            const r = await window.smcl.modsToggle(m.file, !m.enabled);
+            if (r && typeof r.enabled === 'boolean') m.enabled = r.enabled;
+            else m.enabled = !m.enabled;
+            if (r && r.file) {
+              m.file = r.file;
+              m.fileName = String(r.file).split(/[\\/]/).pop();
+            }
+            window.Toast.success((m.enabled ? '已启用：' : '已禁用：') + modTitle(m));
+            drawRows();
+          } catch (err) {
+            window.Toast.error(errMsg(err));
             sw.disabled = false;
-          } catch (err) { window.Toast.error(err.message); sw.disabled = false; }
+          }
         },
       });
-      return h('div.row.dl-row', { style: { gap: '12px' } },
-        icon,
-        h('div.grow', { style: { minWidth: 0 } },
-          h('div', { style: { fontWeight: '600', fontSize: '13px' }, className: m.enabled ? '' : 'faint' },
-            m.modName || m.name,
-            m.authors ? h('span.faint', null, `  · ${m.authors}`) : null,
+      const opBtn = (iconName, title, fn, extraClass) => h('button.iconbtn.mod-op-btn' + (extraClass ? '.' + extraClass : ''), {
+        type: 'button',
+        title,
+        'aria-label': title,
+        onclick: (e) => { e.stopPropagation(); fn(); },
+      }, svgIcon(iconName, 16));
+      const update = m.__update;
+      return h('div.row.dl-row.mod-row' + (m.enabled ? '' : '.is-disabled'), { style: { gap: '12px' }, dataset: { mod: m.fileName || '' } },
+        modIconEl(m, 34),
+        h('div.grow.mod-main', { style: { minWidth: 0 } },
+          h('div.mod-name', null,
+            h('span.mod-name-text', { title: modTitle(m) }, modTitle(m)),
+            m.authors ? h('span.mod-author', null, ' · ' + m.authors) : null,
           ),
-          m.description ? h('div.faint.ellipsis', null, m.description) : null,
+          h('div.mod-desc.ellipsis', { title: m.description || m.fileName || '' }, m.description || m.fileName || ''),
         ),
-        h('div.mod-ver.tnum', null, m.version || '—'),
+        h('div.mod-ver.tnum', { title: m.fileName || '' },
+          update ? h('span.mod-update-badge', { title: '可更新到 ' + (update.versionNumber || update.filename || '') }, '可更新') : null,
+          h('span', null, m.version || '—'),
+        ),
         h('div.mod-ops', null,
+          opBtn('info', '详情', () => openModDetail(m), 'mod-op-info'),
+          opBtn('folder', '打开所在位置', () => revealMod(m), 'mod-op-folder'),
           sw,
-          h('button.iconbtn', {
-            title: '删除（回收站）',
-            onclick: async () => {
-              try {
-                await window.smcl.modsDelete(m.file);
-                allMods = allMods.filter((x) => x.file !== m.file);
-                drawRows();
-              } catch (err) { window.Toast.error(err.message); }
-            },
-          }, svgIcon('trash', 15)),
+          opBtn('trash', '删除', async () => {
+            try {
+              await window.smcl.modsDelete(m.file);
+              allMods = allMods.filter((x) => x !== m);
+              window.Toast.success('已移入回收站：' + modTitle(m));
+              paintTabs();
+              drawRows();
+            } catch (err) { window.Toast.error(errMsg(err)); }
+          }, 'mod-op-delete'),
         ),
       );
     }

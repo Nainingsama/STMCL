@@ -861,8 +861,10 @@ function domainCurseforge() {
     if (!domain || domain.personal) return null;
     const cf = domain.manifest && domain.manifest.curseforge;
     if (!cf || !cf.relayUrl) return null;
+    let relayUrl = String(cf.relayUrl);
+    while (relayUrl.endsWith('/')) relayUrl = relayUrl.slice(0, -1);
     return {
-      relayUrl: String(cf.relayUrl).replace(/\/+$/, ''),
+      relayUrl,
       configured: Boolean(cf.configured),
       domain,
     };
@@ -871,34 +873,57 @@ function domainCurseforge() {
   }
 }
 
+/**
+ * 个人域免 Key 直连方案：使用公开 CurseForge 元数据镜像，不经过皮肤站中转。
+ * 元数据（搜索 / 项目 / 文件 / 前置）走镜像，文件下载仍直连 CurseForge 官方 CDN。
+ */
+const PUBLIC_CF_MIRROR = 'https://mod.mcimirror.top/curseforge/v1';
+
+function publicCurseforge() {
+  return { kind: 'mirror', baseUrl: PUBLIC_CF_MIRROR, configured: true, mirror: true };
+}
+
+/**
+ * 当前 CurseForge 请求目标：
+ *   1) 站点型域已配置中转 → 使用当前域中转
+ *   2) 本机填写了个人 API Key → 直连 CurseForge 官方接口
+ *   3) 个人域 / 未填写 Key → 直连公开元数据镜像（免 Key，不走皮肤站中转）
+ */
+function curseforgeTarget() {
+  const domainRelay = domainCurseforge();
+  if (domainRelay) return { kind: 'domain', ...domainRelay };
+  const key = String(settingsLib.all().cfApiKey || '').trim();
+  if (key) return { kind: 'direct', key, baseUrl: CURSEFORGE, configured: true };
+  return publicCurseforge();
+}
+
 function hasCfKey() {
-  const relay = domainCurseforge();
-  if (relay) return relay.configured;
-  return Boolean((settingsLib.all().cfApiKey || '').trim());
+  return Boolean(curseforgeTarget().configured);
 }
 
-function cfHeaders() {
-  if (domainCurseforge()) return { Accept: 'application/json' };
-  const key = (settingsLib.all().cfApiKey || '').trim();
-  return { 'x-api-key': key, Accept: 'application/json' };
+function cfHeaders(target) {
+  const t = target || curseforgeTarget();
+  if (t.kind !== 'direct') return { Accept: 'application/json' };
+  return { 'x-api-key': t.key, Accept: 'application/json' };
 }
 
-function cfUrl(pathname, params) {
-  const relay = domainCurseforge();
+function cfUrl(pathname, params, target) {
+  const t = target || curseforgeTarget();
   const query = new URLSearchParams(params || {});
-  if (relay) {
+  if (t.kind === 'domain') {
     query.set('path', pathname);
-    return `${relay.relayUrl}?${query.toString()}`;
+    return `${t.relayUrl}?${query.toString()}`;
   }
+  const base = t.kind === 'direct' ? CURSEFORGE : t.baseUrl;
   const encoded = query.toString();
-  return `${CURSEFORGE}${pathname}${encoded ? '?' + encoded : ''}`;
+  return `${base}${pathname}${encoded ? '?' + encoded : ''}`;
 }
 
-/** CurseForge 查询统一入口：有域走站点中转并保留站点错误文案。 */
+/** CurseForge 查询统一入口：域内走站点中转；个人域走自有 Key 直连或公开镜像。 */
 let cfRelayTail = Promise.resolve();
 let cfRelayLastAt = 0;
 
-/** 站点 CurseForge 中转有频率限制：串行排队并留出间隔，避免一次导入几十个模组瞬间触发 429。 */
+/** 站点中转有频率限制：串行排队并留出间隔，避免一次导入几十个模组瞬间触发 429。 */
 function cfRelayRequest(url, timeout) {
   const run = async () => {
     const wait = cfRelayLastAt + 220 - Date.now();
@@ -917,18 +942,15 @@ function cfRelayRequest(url, timeout) {
 }
 
 async function cfFetch(pathname, params, { timeout: timeoutOption = 20000, retries: retryOption = 2 } = {}) {
-  const relay = domainCurseforge();
-  if (relay && !relay.configured) {
+  const target = curseforgeTarget();
+  if (target.kind === 'domain' && !target.configured) {
     throw new Error('当前域尚未配置 CurseForge API Key，请联系域管理员');
-  }
-  if (!relay && !hasCfKey()) {
-    throw new Error('CurseForge 未启用：请在设置里填写 API Key');
   }
   const timeout = Math.max(3000, Number(timeoutOption) || 20000);
   const retries = Math.max(0, Number(retryOption) || 0);
-  const url = cfUrl(pathname, params);
-  if (!relay) {
-    return net.fetchJson(url, { headers: cfHeaders(), timeout, retries });
+  const url = cfUrl(pathname, params, target);
+  if (target.kind !== 'domain') {
+    return net.fetchJson(url, { headers: cfHeaders(target), timeout, retries });
   }
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -1201,7 +1223,7 @@ async function prefetchDefaultSearch() {
   const base = { type: 'mod', query: '', gameVersion: '', loader: '', limit: 24, offset: 0 };
   const jobs = [];
   for (const source of ['modrinth', 'curseforge']) {
-    if (source === 'curseforge' && !hasCfKey()) continue;
+    if (source === 'curseforge' && (!hasCfKey() || curseforgeTarget().kind === 'mirror')) continue;
     const q = { ...base, source };
     const found = findSearchCache(q);
     if (found && !found.stale && !searchResultNeedsLocalization(found.hit.value)) continue;

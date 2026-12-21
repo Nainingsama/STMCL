@@ -548,3 +548,16 @@ body.theme-light.liquid-glass .pcl-search-input {
 }
 body.theme-light.liquid-glass .pcl-search-input::placeholder { color: rgba(28, 35, 48, 0.64) !important; opacity: 1; }
 body.theme-light.liquid-glass .pcl-search-ico { color: rgba(28, 35, 48, 0.68) !important; }
+
+/* Mod 列表：液态玻璃下使用实底，避免亮壁纸透出导致文字和控件看不清 */
+body.liquid-glass .ver-detail-body .input,
+body.liquid-glass .ver-detail-body .select { background: rgba(10, 15, 24, 0.82) !important; border-color: rgba(255, 255, 255, 0.28) !important; color: var(--text) !important; }
+body.liquid-glass .ver-detail-body .input::placeholder { color: rgba(235, 242, 252, 0.72) !important; opacity: 1; }
+body.theme-light.liquid-glass .ver-detail-body .input,
+body.theme-light.liquid-glass .ver-detail-body .select { background: rgba(255, 255, 255, 0.95) !important; border-color: rgba(20, 30, 50, 0.18) !important; color: #1c2330 !important; }
+body.theme-light.liquid-glass .ver-detail-body .input::placeholder { color: rgba(28, 35, 48, 0.62) !important; opacity: 1; }
+body.liquid-glass .mod-table-body .dl-row.mod-row { background: rgba(10, 15, 24, 0.82) !important; border-color: rgba(255, 255, 255, 0.24) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important; }
+body.liquid-glass .mod-table-body .dl-row.mod-row:hover { background: rgba(17, 24, 38, 0.9) !important; }
+body.liquid-glass .mod-table-body .dl-row.mod-row.is-disabled { background: rgba(10, 15, 24, 0.68) !important; }
+body.theme-light.liquid-glass .mod-table-body .dl-row.mod-row { background: rgba(255, 255, 255, 0.95) !important; border-color: rgba(20, 30, 50, 0.15) !important; box-shadow: none !important; }
+body.theme-light.liquid-glass .mod-table-body .dl-row.mod-row.is-disabled { background: rgba(244, 247, 252, 0.95) !important; }

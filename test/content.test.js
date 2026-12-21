@@ -526,6 +526,42 @@ async function run() {
     assert.equal(hit.iconUrl, 'https://media.forgecdn.net/avatars/1025/127/638548475358792693.webp', '缩略图缺失时应回退原图 URL');
   });
 
+  await test('未填写个人 API Key 时通过公共 CurseForge 镜像访问（不走皮肤站中转）', async () => {
+    content.clearCache();
+    settings.save({ cfApiKey: '' });
+    const calls = [];
+    const origFetchJson = net.fetchJson;
+    net.fetchJson = async (url, opts = {}) => {
+      const text = String(url);
+      calls.push({ url: text, headers: opts.headers || {} });
+      if (text.startsWith('https://mod.mcimirror.top/curseforge/v1/mods/search')) {
+        assert.ok(!opts.headers || !opts.headers['x-api-key'], '公共镜像请求不应携带本地 API Key');
+        return {
+          data: [{
+            id: 9001, name: 'CF Public Mod', slug: 'cf-public', summary: '公共镜像测试',
+            authors: [{ name: 'Author' }], downloadCount: 123, thumbsUpCount: 4,
+            latestFilesIndexes: [], categories: [],
+          }],
+          pagination: { totalCount: 1 },
+        };
+      }
+      throw new Error('unexpected url ' + text);
+    };
+    try {
+      assert.equal(content.hasCfKey(), true, '没有个人 Key 也应可用（公共镜像）');
+      const r = await content.search({
+        source: 'curseforge', type: 'mod', query: 'cf public', gameVersion: '', loader: '', limit: 5, offset: 0,
+      });
+      assert.equal(r.total, 1);
+      assert.equal(r.hits[0].title, 'CF Public Mod');
+      assert.ok(calls.length >= 1, '应实际请求公共镜像');
+      assert.ok(calls.length >= 1 && calls[0].url.startsWith('https://mod.mcimirror.top/curseforge/v1/mods/search'), '应直连公共 CurseForge 镜像');
+      assert.ok(!calls.some((c) => c.url.includes('www.swustmc.com')), '个人域不应走皮肤站中转');
+    } finally {
+      net.fetchJson = origFetchJson;
+    }
+  });
+
   net.fetchJson = origFetchJson;
   net.download = origDownload;
   fs.rmSync(tmpRoot, { recursive: true, force: true });

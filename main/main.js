@@ -3354,6 +3354,18 @@ ipcMain.handle('mods:delete', async (_e, payload) => {
   return core.instances.deleteMod(String(payload.file));
 });
 
+ipcMain.handle('mods:reveal', async (_e, payload) => {
+  const p = path.resolve(String((payload && payload.file) || ''));
+  if (!/.(jar|disabled)$/i.test(p) || path.basename(path.dirname(p)).toLowerCase() !== 'mods') {
+    throw new Error('模组路径无效');
+  }
+  let st;
+  try { st = fs.statSync(p); } catch { throw new Error('模组文件不存在'); }
+  if (!st.isFile()) throw new Error('模组文件不存在');
+  shell.showItemInFolder(p);
+  return true;
+});
+
 ipcMain.handle('mods:checkUpdate', async (_e, payload) => {
   const gv = String((payload && payload.gameVersion) || '');
   return core.instances.checkModUpdate(String(payload.file), gv);

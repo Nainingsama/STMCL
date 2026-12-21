@@ -2021,22 +2021,22 @@
     const input = h('input.input.mono', {
       type: 'password',
       value: s.cfApiKey || '',
-      placeholder: '粘贴 CurseForge API Key（$2a$10$...）',
+      placeholder: '可选：粘贴自己的 CurseForge API Key（留空使用公共镜像）',
       style: { minWidth: '260px', flex: '1 1 260px' },
       autocomplete: 'off',
       spellcheck: 'false',
     });
-    const status = h('span.badge.' + ((s.cfApiKey || '').trim() ? 'badge-green' : 'badge-orange'), null,
-      (s.cfApiKey || '').trim() ? '已配置' : '未配置');
+    const ownKey = Boolean((s.cfApiKey || '').trim());
+    const status = h('span.badge.badge-green', null, ownKey ? '自有 Key 直连' : '公共镜像（免 Key）');
     const save = h('button.btn.btn-sm.btn-primary.pressable', {
       onclick: async () => {
         const key = String(input.value || '').trim();
         try {
           const st = await set({ cfApiKey: key });
-          status.className = 'badge ' + (key ? 'badge-green' : 'badge-orange');
-          status.textContent = key ? '已配置' : '未配置';
+          status.className = 'badge badge-green';
+          status.textContent = key ? '自有 Key 直连' : '公共镜像（免 Key）';
           if (st && st.cfReady !== undefined) window.Store.set({ cfReady: st.cfReady });
-          window.Toast.success(key ? 'CurseForge API Key 已保存' : '已清除 API Key');
+          window.Toast.success(key ? 'CurseForge API Key 已保存，将直连官方接口' : '已清除 API Key，将使用公共 CurseForge 镜像');
         } catch (e) { window.Toast.error(String(e.message || e).replace(/^Error: /, '')); }
       },
     }, '保存');
@@ -2048,7 +2048,7 @@
       h('div.set-row', null,
         h('div.set-row-main', null,
           h('div.set-row-label', null, 'CurseForge API Key'),
-          h('div.set-row-desc', null, '个人域需要填写自己的 CurseForge API Key 才能搜索 CurseForge；不填仍可使用 Modrinth。Key 只保存在本机配置，不会上传。'),
+          h('div.set-row-desc', null, '个人域默认免 Key 使用公共 CurseForge 镜像获取项目与文件信息（下载直连 CurseForge CDN，不走皮肤站中转）；也可以填写自己的 CurseForge API Key 直连官方接口。Key 只保存在本机配置，不会上传。'),
         ),
         h('div.set-row-ctl', { style: { maxWidth: '100%' } }, box),
       ),

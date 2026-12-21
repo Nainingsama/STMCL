@@ -223,6 +223,7 @@ contextBridge.exposeInMainWorld('smcl', {
   modsList: (dir, id) => ipcRenderer.invoke('mods:list', { dir, id }),
   modsToggle: (file, enabled) => ipcRenderer.invoke('mods:toggle', { file, enabled }),
   modsDelete: (file) => ipcRenderer.invoke('mods:delete', { file }),
+  modsReveal: (file) => ipcRenderer.invoke('mods:reveal', { file }),
   modsCheckUpdate: (file, gameVersion) => ipcRenderer.invoke('mods:checkUpdate', { file, gameVersion }),
   modsApplyUpdate: (file, url, filename) => ipcRenderer.invoke('mods:applyUpdate', { file, url, filename }),
 
