@@ -723,6 +723,11 @@
         h('button.btn.btn-sm.pressable', {
           type: 'button',
           disabled: state.page <= 1 ? true : null,
+          onclick: () => { doSearch(1); currentScrollerToTop(); },
+        }, '« 回到第一页'),
+        h('button.btn.btn-sm.pressable', {
+          type: 'button',
+          disabled: state.page <= 1 ? true : null,
           onclick: () => { doSearch(state.page - 1); currentScrollerToTop(); },
         }, '‹ 上一页'),
         h('span.faint.tnum', null, `第 ${state.page} / ${totalPages} 页 · 共 ${state.total} 个`),
