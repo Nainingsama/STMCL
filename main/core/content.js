@@ -252,7 +252,7 @@ function findSearchCache(q) {
   return { key, hit, age, stale: age > SEARCH_TTL };
 }
 
-const SEARCH_LOCALIZATION_VERSION = 7;
+const SEARCH_LOCALIZATION_VERSION = 8;
 
 function searchResultNeedsLocalization(value) {
   if (!value || value.locVersion !== SEARCH_LOCALIZATION_VERSION) return true;
@@ -747,20 +747,38 @@ async function localizeProjects(payload, opts = {}) {
       const title = queue.shift();
       const key = title.toLowerCase();
       const cacheKey = cachePrefix + key;
+      const local = lookupLocalCn(title);
+      const hasLocal = Boolean(local && (local.zh || local.mcmodId));
       const exact = cacheGet(localizeCache, cacheKey, 7 * 24 * 60 * 60 * 1000);
-      if (exact && exact.source === 'miss') {
+      if (exact && exact.source === 'miss' && !hasLocal) {
         result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
         continue;
       }
       let best = exact && exact.source !== 'none' && exact.source !== 'soft-miss' ? exact : null;
       if (!best) {
-        for (const prefix of ['v6:', 'v5:', 'v4:', 'v3:', 'v2:']) {
+        for (const prefix of ['v7:', 'v6:', 'v5:', 'v4:', 'v3:', 'v2:']) {
           const cand = cacheGet(localizeCache, prefix + key, 7 * 24 * 60 * 60 * 1000);
           if (!cand || cand.source === 'none' || cand.source === 'miss' || cand.source === 'soft-miss') continue;
           if (!best) best = cand;
           else if ((!best.zh && cand.zh) || (!best.mcmodId && cand.mcmodId)) best = cand;
           if (best.zh && best.mcmodId) break;
         }
+      }
+      if (best && local) {
+        best = {
+          ...best,
+          zh: best.zh || local.zh || '',
+          desc: best.desc || local.desc || '',
+          mcmodId: String(best.mcmodId || local.mcmodId || ''),
+        };
+      }
+      if (!best && hasLocal) {
+        best = {
+          zh: local.zh || '',
+          desc: local.desc || '',
+          source: 'mcmod',
+          mcmodId: String(local.mcmodId || ''),
+        };
       }
       if (best && (best.zh || best.mcmodId)) {
         const value = {
@@ -775,18 +793,6 @@ async function localizeProjects(payload, opts = {}) {
       }
       if (cacheGet(localizeCache, softMissPrefix + key, softMissTtl)) {
         result[title] = { zh: '', desc: '', source: 'miss', mcmodId: '' };
-        continue;
-      }
-      const local = lookupLocalCn(title);
-      if (local) {
-        const value = {
-          zh: local.zh || '',
-          desc: local.desc || '',
-          source: 'mcmod',
-          mcmodId: String(local.mcmodId || ''),
-        };
-        cacheSet(localizeCache, cacheKey, value, 600, 'content-localize.json');
-        result[title] = value;
         continue;
       }
       // 列表搜索只做本地/缓存命中，未命中的标题立即返回，由渲染层后台补齐译名。
@@ -1035,7 +1041,7 @@ async function fetchSearchSource(q) {
       author: (m.authors && m.authors[0] && m.authors[0].name) || '',
       downloads: m.downloadCount,
       follows: m.thumbsUpCount || 0,
-      iconUrl: (m.logo && m.logo.thumbnailUrl) || '',
+      iconUrl: (m.logo && (m.logo.thumbnailUrl || m.logo.url)) || '',
       dateModified: m.dateModified,
       versions: (m.latestFilesIndexes || []).slice(0, 3).map((f) => f.gameVersion),
       categories: (m.categories || []).slice(0, 4).map((c) => c.name),

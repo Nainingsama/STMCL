@@ -474,6 +474,48 @@ async function run() {
     assert.deepEqual(plan.autoDependencies, [], 'Fabric API 不应进入安装/展示列表');
   });
 
+  await test('应用能源2：词典直链与 CurseForge 原图回退', async () => {
+    content.clearCache();
+    settings.save({ cfApiKey: 'test-key' });
+    net.fetchJson = async (url) => {
+      const text = String(url);
+      if (text.includes('mcmod-api.zkitefly.eu.org') || text.includes('search.mcmod.cn')) {
+        throw new Error('内置词典命中时不应查询 MC百科网络');
+      }
+      if (text.includes('/mods/search')) {
+        return {
+          data: [{
+            id: 223794,
+            name: 'Applied Energistics 2',
+            slug: 'applied-energistics-2',
+            summary: 'A Mod about Matter, Energy and using them to conquer the world..',
+            authors: [{ name: 'thetechnici4n' }],
+            downloadCount: 234789048,
+            thumbsUpCount: 5000,
+            logo: {
+              id: 1025127,
+              thumbnailUrl: '',
+              url: 'https://media.forgecdn.net/avatars/1025/127/638548475358792693.webp',
+            },
+            dateModified: '2026-12-20T12:39:18.687Z',
+            latestFilesIndexes: [],
+            categories: [],
+          }],
+          pagination: { totalCount: 1 },
+        };
+      }
+      throw new Error('unexpected url ' + text);
+    };
+    const result = await content.search({
+      source: 'curseforge', type: 'mod', query: 'Applied Energistics 2', gameVersion: '', loader: '', limit: 10, offset: 0,
+    });
+    const hit = result.hits.find((h) => h.id === '223794');
+    assert.ok(hit, '应返回应用能源2');
+    assert.equal(hit.titleZh, '应用能源2');
+    assert.equal(hit.mcmodId, '260', '应保存 MC百科条目 ID 以便直链跳转');
+    assert.equal(hit.iconUrl, 'https://media.forgecdn.net/avatars/1025/127/638548475358792693.webp', '缩略图缺失时应回退原图 URL');
+  });
+
   net.fetchJson = origFetchJson;
   net.download = origDownload;
   fs.rmSync(tmpRoot, { recursive: true, force: true });
