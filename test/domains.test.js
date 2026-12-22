@@ -149,6 +149,66 @@ async function run() {
     assert.equal(legacy.cancelOpen, false);
   });
 
+  await test('域整合包更新识别：packId 变化按 serverId 回退，发布源实例无安装实例时可更新', async () => {
+    const vm = require('vm');
+    const code = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'js', 'domain-pack-join.js'), 'utf8');
+    let installed = [];
+    const domain = { id: 'https://www.swustmc.com', name: '测试域', personal: false, manifest: { servers: [] } };
+    const win = {
+      Dom: { h: () => ({}), fmtSize: () => '' },
+      Store: { get: () => [] },
+      DomainContext: { active: () => domain },
+      smcl: { domainPackInstalled: async () => installed },
+      dispatchEvent() {},
+      addEventListener() {},
+    };
+    win.window = win;
+    const ctx = vm.createContext({
+      window: win,
+      localStorage: { getItem: () => null, setItem() {} },
+      CustomEvent: function CustomEvent() {},
+      console,
+      setTimeout,
+      clearTimeout,
+    });
+    vm.runInContext(code, ctx);
+    const join = win.DomainPackJoin;
+    const srv = {
+      id: 'srv_1', host: 'a.example.com', port: 25565, domain: true,
+      pack: { id: 'pack_new', name: '特供包', latestVersion: 3, policy: 'optional', serverId: 'srv_1' },
+    };
+
+    installed = [
+      { id: 'OldInst', dir: 'D:/mc', packId: 'pack_new', serverId: 'srv_1', domainId: domain.id, version: 2, origin: 'install' },
+    ];
+    let st = await join.state(srv);
+    assert.equal(st.current && st.current.id, 'OldInst', '同 packId 应识别 v2 实例');
+    assert.equal(st.outdated, true, '本地 v2、服务器 v3 应显示可更新');
+    assert.equal(st.upToDate, false);
+
+    installed = [
+      { id: 'OldInst', dir: 'D:/mc', packId: 'pack_old', serverId: 'srv_1', domainId: domain.id, version: 2, origin: 'install' },
+    ];
+    st = await join.state(srv);
+    assert.equal(st.current && st.current.id, 'OldInst', 'packId 变化时应按 serverId 回退识别同一实例，不应下载新实例');
+    assert.equal(st.outdated, true, 'packId 变化后旧版本号不可比，应强制合并更新一次');
+    assert.equal((await join.installedFor(srv)).id, 'OldInst');
+
+    installed = [
+      { id: 'CopiedInst', dir: 'D:/mc', packId: 'pack_new', serverId: 'srv_1', domainId: domain.id, version: 2, origin: 'publish' },
+    ];
+    st = await join.state(srv);
+    assert.equal(st.current && st.current.id, 'CopiedInst', '没有安装实例时，复制的发布源实例也应可更新');
+    assert.equal(st.outdated, true);
+
+    installed.push({
+      id: 'Installed', dir: 'D:/mc', packId: 'pack_new', serverId: 'srv_1', domainId: domain.id, version: 3, origin: 'install',
+    });
+    st = await join.state(srv);
+    assert.equal(st.current && st.current.id, 'Installed', '同时存在安装实例时应优先安装实例');
+    assert.equal(st.upToDate, true);
+  });
+
   summary();
 }
 

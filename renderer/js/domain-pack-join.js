@@ -18,6 +18,36 @@
     try { return await window.smcl.domainPackInstalled(); } catch { return []; }
   }
 
+  /** 同域同服务器只绑定一个整合包：packId 一致优先，站点重建包导致 packId 变化时按 serverId 回退匹配。 */
+  function packEntryMatches(item, srv, pack) {
+    if (!item || !pack || !pack.id) return false;
+    if (item.packId === pack.id) return true;
+    if (!srv || !srv.id || !item.serverId || item.serverId !== srv.id) return false;
+    const domain = activeDomain();
+    if (item.domainId && domain && domain.id && item.domainId !== domain.id) return false;
+    return true;
+  }
+
+  /** 该服务器整合包对应的本地实例；优先安装来源，没有安装实例时旧发布源/复制实例也作为可更新实例。 */
+  function matchingInstalledPacks(allPacks, srv) {
+    const pack = srv && srv.pack;
+    if (!pack || !pack.id) return [];
+    const matched = (Array.isArray(allPacks) ? allPacks : []).filter((item) => packEntryMatches(item, srv, pack));
+    const installed = matched.filter((item) => item.origin !== 'publish');
+    return installed.length ? installed : matched;
+  }
+
+  function sameInstance(entry, inst) {
+    return Boolean(entry && inst && entry.id === inst.id && (entry.dir || '') === (inst.dir || ''));
+  }
+
+  function isUpToDate(current, pack) {
+    if (!current || !pack) return false;
+    // packId 变化（站点重建整合包）时旧版本号不可比，需要合并更新一次把实例重新绑定到新包。
+    if (current.packId && pack.id && current.packId !== pack.id) return false;
+    return (Number(current.version) || 0) >= (Number(pack.latestVersion) || 0);
+  }
+
   // 域服务器未绑定整合包时，玩家为它手动指定的本地实例（按域 + 服务器记忆）
   const BIND_KEY = 'swustmcl.serverBindings';
   const instKey = (v) => (v && v.dir ? v.dir : '') + '|' + (v && v.id ? v.id : '');
@@ -323,7 +353,7 @@
   async function installedFor(srv) {
     const pack = srv && srv.pack;
     if (!pack || !pack.id) return null;
-    const installed = (await installedPacks()).filter((item) => item.packId === pack.id && item.origin !== 'publish');
+    const installed = matchingInstalledPacks(await installedPacks(), srv);
     return currentInstalled(installed);
   }
 
@@ -337,15 +367,14 @@
     }
     const pack = srv.pack && srv.pack.id ? srv.pack : null;
     const allPacks = await installedPacks();
-    const packList = pack ? allPacks.filter((item) => item.packId === pack.id && item.origin !== 'publish') : [];
+    const packList = pack ? matchingInstalledPacks(allPacks, srv) : [];
     const packKeys = new Set(packList.map((item) => instKey(item)));
     let current = srv.domain
       ? remembered(srv)
       : (installed.find((item) => item.id === srv.instanceId) || remembered(srv));
-    if (current && pack && allPacks.some((item) => item.packId === pack.id
-      && item.origin === 'publish'
-      && item.id === current.id
-      && (item.dir || '') === (current.dir || ''))) {
+    if (current && pack && allPacks.some((item) => packEntryMatches(item, srv, pack)
+      && sameInstance(item, current)
+      && !packKeys.has(instKey(item)))) {
       forget(srv);
       current = null;
     }
@@ -447,23 +476,23 @@
       return bound ? { id: bound.id, dir: bound.dir } : { id: srv.instanceId, dir: srv.dir || '' };
     }
     const allPacks = await installedPacks();
-    // 旧版本可能把“发布源实例”手动绑定到这个服务器；它不是下载安装的客户端，忽略并清掉。
-    if (bound && allPacks.some((item) => item.packId === pack.id
-      && item.origin === 'publish'
-      && item.id === bound.id
-      && (item.dir || '') === (bound.dir || ''))) {
+    const installed = matchingInstalledPacks(allPacks, srv);
+    const installedKeys = new Set(installed.map((item) => instKey(item)));
+    // 旧版本可能把“发布源实例”手动绑定到这个服务器；有正式安装实例时忽略并清掉。
+    if (bound && allPacks.some((item) => packEntryMatches(item, srv, pack)
+      && sameInstance(item, bound)
+      && !installedKeys.has(instKey(item)))) {
       forget(srv);
       bound = null;
     }
     // 可选包允许玩家手动换实例；必装包必须使用启动器管理的整合包实例。
     if (bound && pack.policy !== 'required') return { id: bound.id, dir: bound.dir };
-    const installed = allPacks.filter((item) => item.packId === pack.id && item.origin !== 'publish');
     const current = currentInstalled(installed);
 
     if (pack.policy !== 'required') {
       const latest = Number(pack.latestVersion) || 0;
       const currentVersion = Number(current && current.version) || 0;
-      if (current && currentVersion >= latest) {
+      if (current && isUpToDate(current, pack)) {
         return { id: current.id, dir: current.dir };
       }
       if (current) {
@@ -485,7 +514,7 @@
     }
 
     const latest = Number(pack.latestVersion) || 0;
-    if (current && (Number(current.version) || 0) >= latest) {
+    if (current && isUpToDate(current, pack)) {
       return { id: current.id, dir: current.dir };
     }
     if (current) {
@@ -510,18 +539,19 @@
     if (!pack || !pack.id) {
       return { pack: null, installed: [], current: null, latest: 0, currentVersion: 0, upToDate: false, outdated: false };
     }
-    const installed = (await installedPacks()).filter((item) => item.packId === pack.id && item.origin !== 'publish');
+    const installed = matchingInstalledPacks(await installedPacks(), srv);
     const current = currentInstalled(installed);
     const latest = Number(pack.latestVersion) || 0;
     const currentVersion = current ? (Number(current.version) || 0) : 0;
+    const upToDate = Boolean(current && isUpToDate(current, pack));
     const value = {
       pack,
       installed,
       current,
       latest,
       currentVersion,
-      upToDate: Boolean(current && currentVersion >= latest),
-      outdated: Boolean(current && latest > currentVersion),
+      upToDate,
+      outdated: Boolean(current && !upToDate),
     };
     stateCache.set(cacheKey(srv), { at: Date.now(), state: value });
     return value;
@@ -548,7 +578,16 @@
         at: Date.now(),
         state: {
           pack, installed: [], latest, currentVersion: latest,
-          current: { id: result.instanceId, dir: result.dir, active: true, version: latest },
+          current: {
+            id: result.instanceId,
+            dir: result.dir,
+            domainId: domain.id,
+            serverId: srv.id || '',
+            packId: pack.id,
+            active: true,
+            version: latest,
+            origin: 'install',
+          },
           upToDate: true, outdated: false,
         },
       });
@@ -576,10 +615,11 @@
     let bound = srv && srv.pack && srv.pack.policy === 'required' ? null : remembered(srv);
     if (bound && srv.pack && srv.pack.id) {
       const allPacks = await installedPacks();
-      if (allPacks.some((item) => item.packId === srv.pack.id
-        && item.origin === 'publish'
-        && item.id === bound.id
-        && (item.dir || '') === (bound.dir || ''))) {
+      const installed = matchingInstalledPacks(allPacks, srv);
+      const installedKeys = new Set(installed.map((item) => instKey(item)));
+      if (allPacks.some((item) => packEntryMatches(item, srv, srv.pack)
+        && sameInstance(item, bound)
+        && !installedKeys.has(instKey(item)))) {
         forget(srv);
         bound = null;
       }
