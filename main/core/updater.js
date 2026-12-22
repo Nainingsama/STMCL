@@ -298,6 +298,26 @@ async function fetchPreferredManifest(channel, loader = fetchManifest) {
   return manifest;
 }
 
+let latestChannelsCache = { at: 0, data: null };
+
+/**
+ * 读取皮肤站正式版 / 测试版两个通道各自的最新版本号（设置页更新通道卡片展示用）。
+ * 单通道未发布或失败不影响另一个通道；离线时返回空串，由渲染层回退本地更新日志。
+ */
+async function latestChannels(opts = {}) {
+  const loader = typeof opts.loader === 'function' ? opts.loader : fetchManifest;
+  const cached = latestChannelsCache.data;
+  if (loader === fetchManifest && !opts.force && cached && Date.now() - latestChannelsCache.at < 60 * 1000) return cached;
+  const results = await Promise.allSettled([loader('stable'), loader('beta')]);
+  const versionOf = (result) => {
+    if (result.status !== 'fulfilled' || !result.value) return '';
+    return String(result.value.version || '').replace(/^v/, '');
+  };
+  const data = { stable: versionOf(results[0]), beta: versionOf(results[1]) };
+  if (loader === fetchManifest && (data.stable || data.beta)) latestChannelsCache = { at: Date.now(), data };
+  return data;
+}
+
 /**
  * 检查更新
  * @returns {{available:boolean, version:string, notes:string, asset:object|null, manual:object[], url:string}}
@@ -728,4 +748,4 @@ async function showChangelogIfUpdated(mainWindow, checkResult) {
   }
 }
 
-module.exports = { check, prepare, apply, cachedPrepared, install, cleanupStaleUpdates, updateCacheInfo, clearUpdateCache, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };
+module.exports = { check, latestChannels, prepare, apply, cachedPrepared, install, cleanupStaleUpdates, updateCacheInfo, clearUpdateCache, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };

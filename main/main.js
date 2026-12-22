@@ -3602,6 +3602,8 @@ ipcMain.handle('update:check', async (_e, opts = {}) => {
 
 ipcMain.handle('update:state', () => updateStatePayload());
 
+ipcMain.handle('update:channels', () => core.updater.latestChannels());
+
 ipcMain.handle('update:cancel', () => {
   if (bgUpdateAbort) {
     try { bgUpdateAbort.abort(); } catch {}

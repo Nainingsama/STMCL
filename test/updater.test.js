@@ -105,6 +105,26 @@ const AdmZip = require('adm-zip');
     assert.equal(updater.selectNewestManifest([beta('1.0.2-beta.1'), stable('1.0.1')]).version, '1.0.2-beta.1');
   });
 
+  await test('通道卡片最新版本：分别读取 stable/beta 清单并允许单通道失败', async () => {
+    const partial = await updater.latestChannels({
+      loader: async (channel) => {
+        if (channel === 'beta') throw new Error('404');
+        return { schema: 1, version: '1.0.3', channel: 'stable' };
+      },
+    });
+    assert.equal(partial.stable, '1.0.3');
+    assert.equal(partial.beta, '');
+    const both = await updater.latestChannels({
+      loader: async (channel) => ({
+        schema: 1,
+        version: channel === 'beta' ? 'v1.0.4-beta.2' : '1.0.3',
+        channel,
+      }),
+    });
+    assert.equal(both.stable, '1.0.3');
+    assert.equal(both.beta, '1.0.4-beta.2');
+  });
+
   await test('更新地址只允许皮肤站 HTTPS 域名', () => {
     assert.equal(updater.isAllowedUpdateUrl('https://www.swustmc.com/launcher-updates/1.2.3/app.zip'), true);
     assert.equal(updater.isAllowedUpdateUrl('https://github.com/a/b.zip'), false);

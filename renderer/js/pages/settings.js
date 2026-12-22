@@ -2487,23 +2487,39 @@
       return btn;
     };
     const fillChannelVersions = async () => {
+      let stableVersion = '';
+      let betaVersion = '';
+      // 优先读取皮肤站各通道最新清单，避免运行旧版本时“最新测试版”停留在安装包内置日志的版本。
       try {
-        let r = null;
-        if (window.smcl.releaseNotesAll) {
-          r = await window.smcl.releaseNotesAll();
-        } else if (window.smcl.releaseNotes) {
-          const one = await window.smcl.releaseNotes();
-          r = one && one.ok ? { entries: [one] } : { entries: [] };
+        if (window.smcl.updateChannels) {
+          const r = await window.smcl.updateChannels();
+          stableVersion = String((r && r.stable) || '').replace(/^v/, '');
+          betaVersion = String((r && r.beta) || '').replace(/^v/, '');
         }
-        const entries = (r && r.entries) || [];
-        const latestOfficial = entries.find((e) => !isBetaVersionTag(e.version));
-        const latestBeta = entries.find((e) => isBetaVersionTag(e.version));
-        if (channelLatest.stable) channelLatest.stable.textContent = '最新正式版：' + (latestOfficial ? 'v' + latestOfficial.version : '暂无');
-        if (channelLatest.beta) channelLatest.beta.textContent = '最新测试版：' + (latestBeta ? 'v' + latestBeta.version : '暂无');
-      } catch {
-        if (channelLatest.stable) channelLatest.stable.textContent = '最新正式版：—';
-        if (channelLatest.beta) channelLatest.beta.textContent = '最新测试版：—';
+      } catch {}
+      // 离线或接口不可用时回退到内置更新日志的版本列表。
+      if (!stableVersion || !betaVersion) {
+        try {
+          let r = null;
+          if (window.smcl.releaseNotesAll) {
+            r = await window.smcl.releaseNotesAll();
+          } else if (window.smcl.releaseNotes) {
+            const one = await window.smcl.releaseNotes();
+            r = one && one.ok ? { entries: [one] } : { entries: [] };
+          }
+          const entries = (r && r.entries) || [];
+          if (!stableVersion) {
+            const latestOfficial = entries.find((e) => !isBetaVersionTag(e.version));
+            if (latestOfficial) stableVersion = String(latestOfficial.version || '');
+          }
+          if (!betaVersion) {
+            const latestBeta = entries.find((e) => isBetaVersionTag(e.version));
+            if (latestBeta) betaVersion = String(latestBeta.version || '');
+          }
+        } catch {}
       }
+      if (channelLatest.stable) channelLatest.stable.textContent = '最新正式版：' + (stableVersion ? 'v' + stableVersion : '暂无');
+      if (channelLatest.beta) channelLatest.beta.textContent = '最新测试版：' + (betaVersion ? 'v' + betaVersion : '暂无');
     };
     fillChannelVersions();
     const updateBtn = h('button.btn.btn-sm.btn-primary.pressable', { onclick: checkUpdateFlow }, '检查启动器更新');

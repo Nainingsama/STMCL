@@ -246,6 +246,7 @@ contextBridge.exposeInMainWorld('smcl', {
   // 启动器更新
   appInfo: () => ipcRenderer.invoke('app:info'),
   checkUpdate: (opts) => ipcRenderer.invoke('update:check', opts || {}),
+  updateChannels: () => ipcRenderer.invoke('update:channels'),
   prepareUpdate: (payload) => ipcRenderer.invoke('update:prepare', payload || {}),
   cancelUpdate: () => ipcRenderer.invoke('update:cancel'),
   applyUpdate: () => ipcRenderer.invoke('update:apply'),
