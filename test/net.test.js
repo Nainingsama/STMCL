@@ -99,6 +99,32 @@ async function run() {
       mirror.rewrite('https://libraries.minecraft.net/net/x/y.jar', 'bmcl'),
       'https://bmclapi2.bangbang93.com/maven/net/x/y.jar',
     );
+    assert.equal(
+      mirror.rewrite('https://maven.neoforged.net/releases/net/neoforged/bus/8.0.5/bus-8.0.5.jar', 'bmcl'),
+      'https://bmclapi2.bangbang93.com/maven/net/neoforged/bus/8.0.5/bus-8.0.5.jar',
+      'NeoForge Maven 应走 BMCLAPI 镜像（去掉 /releases 前缀）',
+    );
+    assert.equal(
+      mirror.rewrite('https://maven.neoforged.net/snapshots/net/neoforged/x/1.0/x-1.0.jar', 'bmcl'),
+      'https://bmclapi2.bangbang93.com/maven/net/neoforged/x/1.0/x-1.0.jar',
+    );
+    assert.equal(
+      mirror.rewrite('https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-universal.jar', 'bmcl'),
+      'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-universal.jar',
+    );
+    assert.equal(
+      mirror.rewrite('https://files.minecraftforge.net/maven/net/minecraftforge/forge/x.jar', 'bmcl'),
+      'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/x.jar',
+    );
+    assert.equal(
+      mirror.rewrite('https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar', 'bmcl'),
+      'https://bmclapi2.bangbang93.com/maven/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar',
+    );
+    assert.equal(
+      mirror.rewrite('https://maven.neoforged.net/releases/net/neoforged/bus/8.0.5/bus-8.0.5.jar', 'mojang'),
+      'https://maven.neoforged.net/releases/net/neoforged/bus/8.0.5/bus-8.0.5.jar',
+      '官方源不改写 Maven 地址',
+    );
     assert.equal(mirror.rewrite('https://piston-data.mojang.com/v1/objects/aa/client.jar', 'mojang'), 'https://piston-data.mojang.com/v1/objects/aa/client.jar', '官方源不改写');
   });
 

@@ -20,6 +20,18 @@ const MANIFEST = {
 
 const BMCL = 'https://bmclapi2.bangbang93.com';
 
+/**
+ * 加载器 Maven 仓库 → BMCLAPI /maven 反代。
+ * 国内直连 maven.neoforged.net 经常超时（NeoForge 安装器与补全都卡在这里），
+ * 各级仓库的路径前缀不一样，改写到 /maven 前先归一化。
+ */
+const MAVEN_RULES = [
+  ['maven.neoforged.net', (p) => p.replace(/^\/(?:releases|snapshots)(?=\/)/, '')],
+  ['maven.minecraftforge.net', (p) => p],
+  ['files.minecraftforge.net', (p) => p.replace(/^\/maven(?=\/)/, '')],
+  ['maven.fabricmc.net', (p) => p],
+];
+
 /** 把官方 URL 改写到指定源 */
 function rewrite(url, source) {
   if (!url || source === 'mojang') return url;
@@ -28,6 +40,11 @@ function rewrite(url, source) {
     for (const [host, mirror, prefix] of RULES) {
       if (u.hostname === host) {
         return `https://${mirror}${prefix + u.pathname}${u.search || ''}`;
+      }
+    }
+    for (const [host, normalize] of MAVEN_RULES) {
+      if (u.hostname === host) {
+        return `${BMCL}/maven${normalize(u.pathname)}${u.search || ''}`;
       }
     }
     return url;

@@ -1928,7 +1928,7 @@ async function launchGame(payload, signal) {
       await core.repair.fix(dir, id, (p) => {
         const pct = Math.max(1, Math.min(99, Math.round((p.done / Math.max(1, p.total)) * 100)));
         send('install:progress', { id, stage: 'preflight', cancelKey: 'launch', message: p.message || `补全依赖 ${p.done}/${p.total}`, percent: pct });
-      }, s.downloadSource === 'bmcl' ? 'bmcl' : 'mojang', { signal });
+      }, s.downloadSource === 'mojang' ? 'mojang' : 'bmcl', { signal });
       const after = core.repair.check(dir, id);
       const modAfter = core.repair.modCheck(dir, id);
       if (!after.ok || modAfter.missing.length) {

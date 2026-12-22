@@ -450,6 +450,36 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     installedId = instanceId;
   }
 
+  // 安装器从 maven.neoforged.net 拉取运行库，国内直连常超时：JSON 已生成但库还缺 21 个。
+  // 安装器退出后用带 BMCLAPI 镜像的补全流程把缺失库补齐，避免整合包导入完还报依赖缺失。
+  try {
+    const repair = require('./repair');
+    const check = repair.check(mcDir, installedId);
+    if (!check.ok && check.missing.length) {
+      const missingCount = check.missing.length;
+      report({ stage: 'libraries', message: `补全加载器库（缺 ${missingCount} 个）…`, percent: 90 });
+      const r = await repair.fix(mcDir, installedId, (p) => {
+        const done = Math.min(Number(p.done) || 0, missingCount);
+        report({ stage: 'libraries', message: p.message || `补全加载器库 ${done}/${missingCount}`, percent: 90 + Math.round((done / Math.max(1, missingCount)) * 8) });
+      }, 'bmcl', { signal: opts.signal });
+      if (r.remaining.length) {
+        steps.push(`仍有 ${r.remaining.length} 个加载器库未补齐`);
+        log.warn(`加载器库补全未完成：仍缺 ${r.remaining.length} 个`);
+      } else {
+        steps.push(`已补齐 ${missingCount} 个加载器库`);
+        log.info(`已补齐 ${missingCount} 个加载器库：${installedId}`);
+      }
+    }
+  } catch (e) {
+    if (e && (e.aborted || (opts.signal && opts.signal.aborted))) {
+      const err = new Error('已取消安装');
+      err.aborted = true;
+      throw err;
+    }
+    steps.push('补全加载器库失败：' + ((e && e.message) || e));
+    log.warn('补全加载器库失败：' + ((e && e.message) || e));
+  }
+
   report({ stage: 'done', message: '安装完成', percent: 100 });
   log.info(`加载器安装完成：${loader} ${loaderVersion} → ${installedId}`);
   return { ok: true, id: installedId, needsVanilla, log: steps };

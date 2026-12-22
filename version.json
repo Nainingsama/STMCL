@@ -1,27 +1,27 @@
 {
-  "version": "1.0.3",
-  "notes": "1.0.3 正式版：新增启动默认值、自动安装前置、代理与连接测试、用户协议与免责声明、实例内存分配新样式、模组列表分类与操作、双源合并搜索、个人域免 Key CurseForge；修复域整合包安全更新与发布绑定、安装器日志残留、版本列表同步及多项界面可读性问题。",
+  "version": "1.0.4-beta.1",
+  "notes": "1.0.4-beta.1 测试版：修复国内网络环境下导入 NeoForge / Forge 整合包时部分加载器运行库下载失败（例如 NeoForge 21.1.268 的 21 个依赖文件），以及随后「体检 → 补全文件」反复提示仍有文件未补齐的问题；加载器 Maven 仓库支持 BMCLAPI 镜像下载，加载器安装完成后与启动前体检会自动补齐缺失运行库。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.3.zip",
-      "size": 125631780,
-      "sha256": "abfadacb9147dadd08b388dcf8680be30a66858fb6b1ce183a2eceab7bc6a468",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3/app-1.0.3.zip"
+      "name": "app-1.0.4-beta.1.zip",
+      "size": 125632725,
+      "sha256": "f8e1630312fefc70cbb062977e3bef53f11e0a2fff88de35ab5de5ec37086919",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.1/app-1.0.4-beta.1.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.3-win-x64.zip",
-      "size": 125636724,
-      "sha256": "703db7d50ab8dacc977a51d62d65feb9f77ae2ebaddace41dbcd0850dafa9eac",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3/STMCL-1.0.3-win-x64.zip"
+      "name": "STMCL-1.0.4-beta.1-win-x64.zip",
+      "size": 125637669,
+      "sha256": "9d9d0ee777c16b89409e12963323219421935d10e45e573daeb9c1c24348f6cc",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.1/STMCL-1.0.4-beta.1-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.3-Setup-x64.exe",
-      "size": 95004362,
-      "sha256": "24742d315d1259f540312b6dc767244ac14e3d44bbaba26f9c0bfc8dbc5b1626",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.3/STMCL-1.0.3-Setup-x64.exe"
+      "name": "STMCL-1.0.4-beta.1-Setup-x64.exe",
+      "size": 95004608,
+      "sha256": "02e3e407fc800db8c397077c5b2edebe4e1c761df1609de8633059945cc2ed39",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.1/STMCL-1.0.4-beta.1-Setup-x64.exe"
     }
   ]
 }
