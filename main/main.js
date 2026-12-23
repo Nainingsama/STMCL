@@ -1031,6 +1031,7 @@ async function startManifestWatch() {
 let bgUpdate = { status: 'idle', version: '', percent: 0, message: '', asset: null };
 let bgPreparePromise = null;
 let bgUpdateAbort = null;
+let updatePromptedThisRun = false; // 每次启动只自动弹一次更新提醒
 
 function updateStatePayload() {
   return {
@@ -1099,20 +1100,31 @@ function prepareUpdate(version, asset, notes) {
 
 function startUpdateWatch() {
   if (!app.isPackaged || !settingsLib.all().autoUpdateCheck) return;
-  const run = async () => {
+  const run = async (allowPrompt = false) => {
     try {
       const r = await core.updater.check({ silent: true, channel: settingsLib.all().updateChannel });
       if (!r.available) clearStaleUpdateState();
       if (r.available && r.asset) {
-        send('update:available', r);
+        // 先后台下载更新包，再把可用事件发给渲染层；弹窗首次出现时就能显示真实下载状态
         prepareUpdate(r.version, r.asset, r.notes).catch((e) => {
           log.warn('后台下载更新失败：' + (e && e.message));
         });
+        const prompt = Boolean(allowPrompt && !updatePromptedThisRun);
+        if (prompt) updatePromptedThisRun = true;
+        send('update:available', prompt ? { ...r, prompt: true } : r);
       }
     } catch {}
   };
-  setTimeout(run, 15000);
-  setInterval(run, 60 * 60 * 1000);
+  const startupCheck = () => {
+    // 冷启动较慢时等渲染层就绪再检查，避免首次弹窗事件丢失
+    if (!win || win.isDestroyed() || !win.__rendererReady) {
+      setTimeout(startupCheck, 300);
+      return;
+    }
+    run(true);
+  };
+  setTimeout(startupCheck, 5000);
+  setInterval(() => run(false), 5 * 60 * 1000);
 }
 
 // ================================================================ IPC
@@ -3595,8 +3607,10 @@ ipcMain.handle('gpu:applyAll', async (_e, payload) => {
 ipcMain.handle('update:check', async (_e, opts = {}) => {
   const channel = opts.channel || settingsLib.all().updateChannel || 'stable';
   const r = await core.updater.check({ ...opts, channel });
-  if (r.available) send('update:available', r);
-  else clearStaleUpdateState();
+  if (r.available) {
+    updatePromptedThisRun = true; // 手动检查已弹过窗，本次启动的自动提醒不再重复弹
+    send('update:available', r);
+  } else clearStaleUpdateState();
   return r;
 });
 

@@ -2532,7 +2532,7 @@
         h('div.card-head', null, h('div.card-title', null, '启动器更新')),
         h('div.card-body', null,
           row('检查更新', `当前版本 v${window.Store.state.version || ''} · 从皮肤站检查更新（体积 / SHA-256 / zip 结构三重校验）`, updateBtn),
-          row('自动检查更新', '启动器启动时自动检查新版本，并在后台下载更新包', autoUpdate),
+          row('自动检查更新', '启动 5 秒后检查新版本，发现更新时弹窗提醒一次（每次启动仅一次）；之后每 5 分钟静默检查并在后台下载更新包', autoUpdate),
           row('Minecraft 新版本提醒', '后台每 5 分钟检查 Minecraft 新正式版，弹系统通知', autoCheck),
         ),
       ),

@@ -1044,6 +1044,10 @@
     window.smcl.onUpdateAvailable((r) => {
       window.Store.set({ updateInfo: r });
       Pages.home.onShow && Pages.home.onShow();
+      // 首次打开启动器 5 秒自动检查发现新版本时弹一次提醒；后续 5 分钟巡查只更新顶栏
+      if (r && r.prompt) {
+        try { window.app.showUpdateModal(r); } catch {}
+      }
     });
     window.smcl.onUpdateState((s) => {
       if (!s) return;
