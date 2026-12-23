@@ -1,27 +1,27 @@
 {
-  "version": "1.0.4-beta.4",
-  "notes": "1.0.4-beta.4 测试版：启动器自动更新检查改为启动 5 秒后检查一次，发现新版本时后台下载并弹窗提醒一次（每次重启仅提醒一次；已是最新版本不弹窗）；后续每 5 分钟静默巡查且不再弹窗，仅在顶栏显示更新状态。",
+  "version": "1.0.4-beta.5",
+  "notes": "1.0.4-beta.5 测试版：修复域整合包更新时根目录 confluxmap 地图标注/路径点以及 .voxy、xaerowaypoints 玩家数据可能被新包覆盖或删除的问题，已有文件一律保留、仅本地缺失时补入包内新文件。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.4-beta.4.zip",
-      "size": 125634609,
-      "sha256": "7cf85cf9d4c1d551bfd9bbb8ea07f51c5c4d97574252a156af34e5adbd74f1ee",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.4/app-1.0.4-beta.4.zip"
+      "name": "app-1.0.4-beta.5.zip",
+      "size": 125634753,
+      "sha256": "db7013950c9374dbd53a2f6be64cc8dedf71472e48a72e4556e97131528cae57",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.5/app-1.0.4-beta.5.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.4-beta.4-win-x64.zip",
-      "size": 125639553,
-      "sha256": "6f0711d74e8deb4836c9b326a43762efd44502d216c608263d26cd43d8a58473",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.4/STMCL-1.0.4-beta.4-win-x64.zip"
+      "name": "STMCL-1.0.4-beta.5-win-x64.zip",
+      "size": 125639697,
+      "sha256": "9ba5bd8fb5cbe25eda9b2158f6cb0a9b81701010bd9abe06bcd91fc89c92afbd",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.5/STMCL-1.0.4-beta.5-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.4-beta.4-Setup-x64.exe",
-      "size": 95006071,
-      "sha256": "1fbd51075eec8d5e05c773df9453d624383d6e6cae6467a8b8591d268498709a",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.4/STMCL-1.0.4-beta.4-Setup-x64.exe"
+      "name": "STMCL-1.0.4-beta.5-Setup-x64.exe",
+      "size": 95006230,
+      "sha256": "b8ff9628c906d1fd4fb948a0dd18d5bfde1c7700db1708c6dd5e2e7bd2ff2922",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.5/STMCL-1.0.4-beta.5-Setup-x64.exe"
     }
   ]
 }

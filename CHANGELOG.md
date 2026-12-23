@@ -3,6 +3,11 @@
 本项目所有值得记录的变更都会写在这里，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.4-beta.5] - 2026-12-23
+
+### 修复
+- 修复域整合包更新时根目录 `confluxmap` 地图标注/路径点以及 `.voxy`、`xaerowaypoints` 玩家数据可能被新包覆盖或删除的问题：这些目录中的已有文件现在一律保留，仅本地缺失时补入包内新文件
+
 ## [1.0.4-beta.4] - 2026-12-23
 
 ### 变更

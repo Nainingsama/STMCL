@@ -686,8 +686,8 @@ async function applyExtendedAeCompat(instanceDir, files) {
 /** 玩家本地/个人数据目录：整合包更新时保留已有文件，不覆盖也不删除（全新安装仍按包内容写入）。 */
 const PRESERVED_UPDATE_DIRS = [
   'saves', 'screenshots', 'backups', 'shaderpacks', 'resourcepacks',
-  'schematics', 'litematica', 'xaero', 'xaerominimap', 'xaeroworldmap',
-  'journeymap', 'voxelmap', 'replay_recordings', 'replays',
+  'schematics', 'litematica', 'xaero', 'xaerominimap', 'xaeroworldmap', 'xaerowaypoints',
+  'journeymap', 'voxelmap', 'confluxmap', '.voxy', 'replay_recordings', 'replays',
   'logs', 'crash-reports', 'downloads',
   'config/dangomusic', 'config/confluxmap',
   'config/xaerominimap', 'config/xaeroworldmap', 'config/xaero',

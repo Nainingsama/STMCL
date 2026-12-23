@@ -265,14 +265,27 @@ async function run() {
     const playerProjection = Buffer.from('player-litematica');
     const oldScript = Buffer.from('old-kubejs-script');
     const newShaderAdded = Buffer.from('pack-new-shader');
+    const playerOptions = Buffer.from('options.txt player keybinds');
+    const packOptions = Buffer.from('options.txt pack default');
+    const playerConflux = Buffer.from('player-waypoint-data');
+    const oldConflux = Buffer.from('player-old-annotation');
+    const newConflux = Buffer.from('pack-waypoint-new');
+    const newConfluxAdded = Buffer.from('pack-annotation-added');
+    const playerExtraMod = Buffer.from('player-added-mod');
+    const playerExtraCfg = Buffer.from('player-added-config');
 
     put('mods/keep.jar', oldKeepMod);
     put('mods/old.jar', oldRemovedMod);
+    put('mods/player-extra.jar', playerExtraMod);
     put('config/pack.cfg', oldPackCfg);
     put('config/user.cfg', userCfg);
+    put('config/player-addon.toml', playerExtraCfg);
+    put('options.txt', playerOptions);
     put('shaderpacks/mine.zip', playerShader);
     put('xaero/map.dat', playerMap);
     put('schematics/build.litematic', playerProjection);
+    put('confluxmap/waypoints/player.json', playerConflux);
+    put('confluxmap/old-annotation.json', oldConflux);
     put('kubejs/old.js', oldScript);
 
     const oldMarker = { files: [
@@ -282,6 +295,8 @@ async function run() {
       { path: 'config/user.cfg', hash: sha(oldUserCfg), size: oldUserCfg.length },
       { path: 'shaderpacks/mine.zip', hash: sha(oldPackShader), size: oldPackShader.length },
       { path: 'schematics/build.litematic', hash: sha(playerProjection), size: playerProjection.length },
+      { path: 'confluxmap/waypoints/player.json', hash: sha(playerConflux), size: playerConflux.length },
+      { path: 'confluxmap/old-annotation.json', hash: sha(oldConflux), size: oldConflux.length },
       { path: 'kubejs/old.js', hash: sha(oldScript), size: oldScript.length },
     ] };
     const packContents = new Map([
@@ -289,10 +304,13 @@ async function run() {
       ['mods/added.jar', addedMod],
       ['config/pack.cfg', newPackCfg],
       ['config/user.cfg', Buffer.from('pack-user-cfg-new')],
+      ['options.txt', packOptions],
       ['shaderpacks/mine.zip', newPackShader],
       ['shaderpacks/newpack.zip', newShaderAdded],
       ['xaero/map.dat', Buffer.from('pack-map-new')],
       ['schematics/build.litematic', Buffer.from('pack-projection-new')],
+      ['confluxmap/waypoints/player.json', newConflux],
+      ['confluxmap/new-annotation.json', newConfluxAdded],
     ]);
     const packFiles = [...packContents.entries()].map(([rel, buf]) => ({ path: rel, hash: sha(buf), size: buf.length }));
     const byHash = new Map([...packContents.entries()].map(([rel, buf]) => [sha(buf), buf]));
@@ -316,16 +334,24 @@ async function run() {
     assert.deepEqual(read('mods/keep.jar'), newKeepMod, '模组版本变化应替换');
     assert.deepEqual(read('mods/added.jar'), addedMod, '新增模组应下载');
     assert.ok(!fs.existsSync(path.join(instDir, 'mods', 'old.jar')), '整合包移除的模组应删除');
+    assert.deepEqual(read('mods/player-extra.jar'), playerExtraMod, '玩家自己添加的模组应保留');
     assert.deepEqual(read('config/pack.cfg'), newPackCfg, '玩家未修改的旧配置应随更新');
     assert.deepEqual(read('config/user.cfg'), userCfg, '玩家修改过的配置应保留');
+    assert.deepEqual(read('config/player-addon.toml'), playerExtraCfg, '玩家自行新增的配置/数据文件应保留');
+    assert.deepEqual(read('options.txt'), playerOptions, '玩家设置与快捷键文件应保留，不被包覆盖');
     assert.deepEqual(read('shaderpacks/mine.zip'), playerShader, '玩家光影文件应保留，不被包覆盖');
     assert.deepEqual(read('shaderpacks/newpack.zip'), newShaderAdded, '本地缺失的新增光影应补入');
     assert.deepEqual(read('xaero/map.dat'), playerMap, '玩家地图数据不应被覆盖');
     assert.deepEqual(read('schematics/build.litematic'), playerProjection, '玩家投影文件不应被覆盖');
+    assert.deepEqual(read('confluxmap/waypoints/player.json'), playerConflux, '玩家路径点/地图数据不应被覆盖');
+    assert.deepEqual(read('confluxmap/old-annotation.json'), oldConflux, '玩家旧地图标注文件即使不在新包也应保留');
+    assert.deepEqual(read('confluxmap/new-annotation.json'), newConfluxAdded, '本地缺失的新增地图文件应补入');
     assert.ok(!fs.existsSync(path.join(instDir, 'kubejs', 'old.js')), '未修改的旧包脚本应随更新移除');
     const keepHash = sha(newKeepMod);
     assert.ok(downloads.includes(keepHash), '变化的模组应实际下载');
     assert.ok(!downloads.includes(sha(newPackShader)), '已有玩家光影不应下载替换');
+    assert.ok(!downloads.includes(sha(packOptions)), '已有玩家设置/快捷键不应下载替换');
+    assert.ok(!downloads.includes(sha(newConflux)), '已有玩家路径点数据不应下载替换');
   });
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });
