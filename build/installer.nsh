@@ -10,6 +10,15 @@
   ; 清理旧品牌残留（SWUSTMCL 时代的 exe 与卸载器）
   Delete "$INSTDIR\SWUSTMCL.exe"
   Delete "$INSTDIR\Uninstall SWUSTMCL.exe"
+  ; 安装包仅提供 icon.ico，清理历史更新累积的 icon-<version>.ico
+  FindFirst $R0 $R1 "$INSTDIR\icon-*.ico"
+  stmcl_icon_cleanup_loop:
+    StrCmp $R1 "" stmcl_icon_cleanup_done
+    Delete "$INSTDIR\$R1"
+    FindNext $R0 $R1
+    Goto stmcl_icon_cleanup_loop
+  stmcl_icon_cleanup_done:
+  FindClose $R0
 !macroend
 
 !macro customUnInstall

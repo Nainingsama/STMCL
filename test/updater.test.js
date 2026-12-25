@@ -171,6 +171,20 @@ const AdmZip = require('adm-zip');
     assert.equal(updater.cachedPrepared(), null, '缺少 .ready 不应恢复');
   });
 
+  await test('清理旧版本 icon-<version>.ico，仅保留当前版本与 icon.ico', () => {
+    const dir = path.join(tmpRoot, 'icon-cleanup');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const name of ['icon.ico', 'icon-1.0.0.ico', 'icon-1.0.4-beta.5.ico', 'other.ico']) {
+      fs.writeFileSync(path.join(dir, name), 'x', 'utf8');
+    }
+    const result = updater.cleanupLegacyIcons(dir, '1.0.4-beta.5');
+    assert.equal(result.removed, 1, '应只删除 1 个旧版本图标');
+    assert.equal(fs.existsSync(path.join(dir, 'icon-1.0.0.ico')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'icon-1.0.4-beta.5.ico')), true);
+    assert.equal(fs.existsSync(path.join(dir, 'icon.ico')), true);
+    assert.equal(fs.existsSync(path.join(dir, 'other.ico')), true);
+  });
+
   summary();
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 })().catch((e) => {

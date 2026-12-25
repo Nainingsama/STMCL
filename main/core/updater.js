@@ -606,6 +606,9 @@ async function apply() {
     '  }',
     "  Copy-Item -Path (Join-Path $staged '*') -Destination $app -Recurse -Force",
     "  if (-not (Test-Path -LiteralPath (Join-Path $app 'STMCL.exe'))) { throw '新版本缺少 STMCL.exe' }",
+    // 清理历史版本遗留的 icon-<version>.ico，只保留当前版本图标与 icon.ico
+    `  $keepIcon = ${psQuote(`icon-${prepared.version}.ico`)}`,
+    "  Get-ChildItem -LiteralPath $app -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'icon-*.ico' -and $_.Name -ne $keepIcon } | Remove-Item -Force -ErrorAction SilentlyContinue",
     // 清理自更新包自带的辅助文件，避免安装目录里残留重复 exe 和标记文件
     "  Remove-Item -LiteralPath (Join-Path $app '.ready') -Force -ErrorAction SilentlyContinue",
     "  Remove-Item -LiteralPath (Join-Path $app 'SWUSTMCL.exe') -Force -ErrorAction SilentlyContinue",
@@ -651,6 +654,24 @@ async function apply() {
 
   log.info('更新包已就绪，即将重启完成换装');
   return { ok: true, restarting: true };
+}
+
+/** 清理安装目录里历史版本遗留的 icon-<version>.ico，仅保留当前版本图标与 icon.ico。 */
+function cleanupLegacyIcons(dir, version) {
+  const root = path.resolve(String(dir || ''));
+  const keep = `icon-${String(version || '').trim()}.ico`.toLowerCase();
+  let removed = 0;
+  try {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isFile() || !/^icon-.*\.ico$/i.test(entry.name)) continue;
+      if (entry.name.toLowerCase() === keep) continue;
+      try {
+        fs.unlinkSync(path.join(root, entry.name));
+        removed += 1;
+      } catch {}
+    }
+  } catch {}
+  return { removed };
 }
 
 /** 清理旧版本更新缓存：删除所有 app-*.zip 与不再需要的 staged 目录，保留比当前版本新的待安装包。 */
@@ -748,4 +769,4 @@ async function showChangelogIfUpdated(mainWindow, checkResult) {
   }
 }
 
-module.exports = { check, latestChannels, prepare, apply, cachedPrepared, install, cleanupStaleUpdates, updateCacheInfo, clearUpdateCache, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };
+module.exports = { check, latestChannels, prepare, apply, cachedPrepared, install, cleanupStaleUpdates, cleanupLegacyIcons, updateCacheInfo, clearUpdateCache, compareVersion, releaseStage, isNewerVersion, selectNewestManifest, fetchPreferredManifest, explain, isAllowedUpdateUrl, UPDATE_BASE };

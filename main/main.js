@@ -748,6 +748,11 @@ app.on('open-url', (event, url) => {
 });
 
 app.whenReady().then(async () => {
+  // 清理历史版本累积的 icon-<version>.ico，只保留当前版本图标
+  try {
+    const cleaned = core.updater.cleanupLegacyIcons(path.dirname(process.execPath), app.getVersion());
+    if (cleaned && cleaned.removed) log.info(`已清理旧版本图标文件 ${cleaned.removed} 个`);
+  } catch {}
   // 应用启动器代理设置（Chromium 会话 + 主进程网络）
   try { applyRuntimeProxy(settingsLib.all()); } catch (e) { log.warn('初始化代理设置失败：' + e.message); }
   // 上次已下载但未确认的更新：启动后直接恢复「确认更新」入口
