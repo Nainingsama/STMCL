@@ -97,9 +97,41 @@ function dedupePaths(list) {
   return out;
 }
 
+/** 同 group:artifact[:classifier] 的不同版本只保留最高版本（与 PCL 一致） */
+function libraryCoordinate(lib) {
+  const parts = String((lib && lib.name) || '').split(':');
+  if (parts.length < 3) return '';
+  return `${parts[0]}:${parts[1]}:${parts[3] || ''}`;
+}
+
+function libraryVersion(lib) {
+  const parts = String((lib && lib.name) || '').split(':');
+  return parts.length >= 3 ? parts[2] : '';
+}
+
+function compareLibraryVersions(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split(/[^0-9A-Za-z]+/).filter(Boolean);
+  const pb = String(b || '').replace(/^v/i, '').split(/[^0-9A-Za-z]+/).filter(Boolean);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa[i] === undefined ? '0' : pa[i];
+    const y = pb[i] === undefined ? '0' : pb[i];
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) {
+      const d = Number(x) - Number(y);
+      if (d) return d;
+    } else {
+      const d = x.localeCompare(y);
+      if (d) return d;
+    }
+  }
+  return 0;
+}
+
 function libraryEntries(meta, mcDir) {
-  const classpath = [];
   const nativeJars = [];
+  const classpathCandidates = [];
   for (const lib of meta.libraries || []) {
     if (!rules.allowed(lib.rules, {})) continue;
     const name = lib.name || '';
@@ -109,11 +141,14 @@ function libraryEntries(meta, mcDir) {
     if (art && art.path) {
       const p = path.join(mcDir, 'libraries', art.path);
       if (classifier.startsWith('natives-')) nativeJars.push(p);
-      else classpath.push(p);
+      else classpathCandidates.push({ lib, path: p });
     } else if (!lib.downloads && name) {
       const parts = name.split(':');
       const file = `${parts[1]}-${parts[2]}${parts[3] ? `-${parts[3]}` : ''}.jar`;
-      classpath.push(path.join(mcDir, 'libraries', parts[0].replace(/\./g, '/'), parts[1], parts[2], file));
+      classpathCandidates.push({
+        lib,
+        path: path.join(mcDir, 'libraries', parts[0].replace(/\./g, '/'), parts[1], parts[2], file),
+      });
     }
     const nativeKey = lib.natives && lib.natives[OS_NAME];
     if (nativeKey) {
@@ -122,8 +157,27 @@ function libraryEntries(meta, mcDir) {
       if (d && d.path) nativeJars.push(path.join(mcDir, 'libraries', d.path));
     }
   }
+  // 合并后的版本 JSON（尤其是 PCL 导出的整合包/实例）可能同时包含原版与 Fabric 的两个 ASM 版本，
+  // 仅按路径去重不够：Fabric Loader 会检测 classpath 上重复的 org.objectweb.asm 类并直接崩溃。
+  const chosen = new Map();
+  for (const item of classpathCandidates) {
+    if (!fs.existsSync(item.path)) continue;
+    const coord = libraryCoordinate(item.lib);
+    if (!coord) {
+      chosen.set(`path:${item.path.toLowerCase()}`, item);
+      continue;
+    }
+    const key = coord.toLowerCase();
+    const prev = chosen.get(key);
+    if (!prev) {
+      chosen.set(key, item);
+      continue;
+    }
+    const cmp = compareLibraryVersions(libraryVersion(item.lib), libraryVersion(prev.lib));
+    if (cmp > 0) chosen.set(key, item);
+  }
   return {
-    classpath: dedupePaths(classpath.filter((p) => fs.existsSync(p))),
+    classpath: dedupePaths([...chosen.values()].map((item) => item.path)),
     nativeJars: dedupePaths(nativeJars.filter((p) => fs.existsSync(p))),
   };
 }

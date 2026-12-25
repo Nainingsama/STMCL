@@ -484,7 +484,11 @@ function loadVersionJson(mcDir, id, depth = 0) {
     }
   }
   if (!json) throw new Error(`未找到版本 ${id} 的 JSON（${inst}），可能尚未安装或目录不正确`);
-  if (!json.inheritsFrom) return { ...json, id: effectiveId };
+  if (!json.inheritsFrom) {
+    const out = { ...json, id: effectiveId };
+    if (Array.isArray(json.libraries)) out.libraries = dedupeLibraries(json.libraries);
+    return out;
+  }
   const parent = loadVersionJson(mcDir, json.inheritsFrom, depth + 1);
   return mergeVersion(parent, { ...json, id: effectiveId });
 }
@@ -500,6 +504,58 @@ function libraryKey(lib) {
   if (parts.length < 2) return name;
   const classifier = parts[3] || '';
   return `${parts[0]}:${parts[1]}${classifier ? ':' + classifier : ''}`;
+}
+
+function compareLibraryVersions(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split(/[^0-9A-Za-z]+/).filter(Boolean);
+  const pb = String(b || '').replace(/^v/i, '').split(/[^0-9A-Za-z]+/).filter(Boolean);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa[i] === undefined ? '0' : pa[i];
+    const y = pb[i] === undefined ? '0' : pb[i];
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) {
+      const d = Number(x) - Number(y);
+      if (d) return d;
+    } else {
+      const d = x.localeCompare(y);
+      if (d) return d;
+    }
+  }
+  return 0;
+}
+
+/**
+ * 同一份版本 JSON 内相同坐标只保留最高版本：PCL 导出的整合/实例 JSON 会同时带
+ * 原版 ASM 9.6 与 Fabric 的 ASM 9.9/9.10.1，发布到域前必须先清理，否则玩家一启动就报重复类。
+ */
+function dedupeLibraries(libraries) {
+  const list = Array.isArray(libraries) ? libraries : [];
+  const order = [];
+  const byKey = new Map();
+  for (const lib of list) {
+    if (!lib || typeof lib !== 'object') continue;
+    const key = libraryKey(lib).toLowerCase();
+    const prev = byKey.get(key);
+    if (!prev) {
+      const entry = { lib, version: libraryVersionOf(lib) };
+      byKey.set(key, entry);
+      order.push(entry);
+      continue;
+    }
+    const version = libraryVersionOf(lib);
+    if (compareLibraryVersions(version, prev.version) > 0) {
+      prev.lib = lib;
+      prev.version = version;
+    }
+  }
+  return order.map((entry) => entry.lib);
+}
+
+function libraryVersionOf(lib) {
+  const parts = String((lib && lib.name) || '').split(':');
+  return parts.length >= 3 ? parts[2] : '';
 }
 
 function mergeLibraries(parent = [], child = []) {
@@ -521,7 +577,7 @@ function mergeVersion(parent, child) {
   const merged = { ...parent, ...child };
   merged.id = child.id;
   merged.inheritsFrom = child.inheritsFrom;
-  merged.libraries = mergeLibraries(parent.libraries, child.libraries);
+  merged.libraries = mergeLibraries(dedupeLibraries(parent.libraries), dedupeLibraries(child.libraries));
   merged.assetIndex = child.assetIndex || parent.assetIndex;
   merged.assets = child.assets || parent.assets;
   merged.downloads = { ...(parent.downloads || {}), ...(child.downloads || {}) };
@@ -560,6 +616,6 @@ function uniqueInstanceId(mcDir, base, options = {}) {
 
 module.exports = {
   getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson,
-  instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId, packIconDataUrl,
+  instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId, packIconDataUrl, dedupeLibraries,
   ymclLayout, resourceDirOf, logConfigDirOf, clientJarPath,
 };

@@ -1,27 +1,27 @@
 {
-  "version": "1.0.4-beta.6",
-  "notes": "1.0.4-beta.6 测试版：修复启动器安装目录在多次更新后累积大量历史版本 icon-<版本>.ico 文件的问题；安装/覆盖安装、自更新换装与启动器启动时都会自动清理旧版本图标，仅保留当前版本图标与 icon.ico。",
+  "version": "1.0.4-beta.7",
+  "notes": "1.0.4-beta.7 测试版：修复 Fabric 实例启动时 duplicate ASM classes found on classpath 崩溃（启动 classpath、版本读取与域整合包发布/安装按 Maven 坐标去重并保留最高版本）；修复域整合包下载个别文件卡住（缩短连接/空闲超时、增加重试、启用真正的 Range 断点续传）。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.4-beta.6.zip",
-      "size": 125635976,
-      "sha256": "038696225a4560600b7c6374b55bafea19d7190b5700f7c1e2e0bbfeec391fcb",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.6/app-1.0.4-beta.6.zip"
+      "name": "app-1.0.4-beta.7.zip",
+      "size": 125637067,
+      "sha256": "d146004a365a070ccb7b8d3278ffcb4b3d14a7eb59ef96c8e8c45ed80ebbebb4",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.7/app-1.0.4-beta.7.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.4-beta.6-win-x64.zip",
-      "size": 125640920,
-      "sha256": "c6f84016835cc30ffc6e3b1bcda60900225d27a5b2ef048705d06ecb8925f169",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.6/STMCL-1.0.4-beta.6-win-x64.zip"
+      "name": "STMCL-1.0.4-beta.7-win-x64.zip",
+      "size": 125642011,
+      "sha256": "dd9e3415ac38d9a61262816a8fa2fa6fb29d40886064ba4da34b9c2a344bba1a",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.7/STMCL-1.0.4-beta.7-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.4-beta.6-Setup-x64.exe",
-      "size": 94921027,
-      "sha256": "66eb8995ecd98d7e3173024241bdf2f4e189111cd76a63974aad5ffb05cda5c5",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.6/STMCL-1.0.4-beta.6-Setup-x64.exe"
+      "name": "STMCL-1.0.4-beta.7-Setup-x64.exe",
+      "size": 95007681,
+      "sha256": "4ef6f3e82dfcc6df4423074e08948cfc247bd74a63a082c3b6317647038ab34e",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.7/STMCL-1.0.4-beta.7-Setup-x64.exe"
     }
   ]
 }

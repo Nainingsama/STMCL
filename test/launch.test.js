@@ -102,6 +102,48 @@ async function run() {
     assert.equal(entries.classpath.length, 0, '文件不存在的不进 classpath');
   });
 
+  await test('classpath 同坐标多版本只保留最高版本（Fabric 重复 ASM 修复）', () => {
+    const putLib = (rel) => {
+      const p = path.join(mcDir, 'libraries', rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, Buffer.from('jar'));
+      return p;
+    };
+    const asmOld = putLib('org/ow2/asm/asm/9.6/asm-9.6.jar');
+    const asmNew = putLib('org/ow2/asm/asm/9.9/asm-9.9.jar');
+    const other = putLib('com/example/other/1.0/other-1.0.jar');
+    const meta = { libraries: [
+      { name: 'org.ow2.asm:asm:9.6', downloads: { artifact: { path: 'org/ow2/asm/asm/9.6/asm-9.6.jar', url: 'https://libraries.minecraft.net/org/ow2/asm/asm/9.6/asm-9.6.jar', size: 0, sha1: '' } } },
+      { name: 'org.ow2.asm:asm:9.9', url: 'https://maven.fabricmc.net/' },
+      { name: 'com.example:other:1.0', downloads: { artifact: { path: 'com/example/other/1.0/other-1.0.jar', url: 'https://libraries.minecraft.net/com/example/other/1.0/other-1.0.jar', size: 0, sha1: '' } } },
+    ] };
+    const entries = launch.libraryEntries(meta, mcDir);
+    assert.ok(entries.classpath.includes(asmNew), '应保留 Fabric 的 ASM 9.9');
+    assert.ok(!entries.classpath.includes(asmOld), '原版 ASM 9.6 不应再进入 classpath');
+    assert.ok(entries.classpath.includes(other), '其他库不受影响');
+  });
+
+  await test('版本 JSON 读取去重：同坐标只留最高版本（域上传不再带重复 ASM）', () => {
+    const versions = require('../main/core/versions');
+    const id = 'dup-raw-pcl';
+    const vdir = path.join(mcDir, 'versions', id);
+    fs.mkdirSync(vdir, { recursive: true });
+    fs.writeFileSync(path.join(vdir, `${id}.json`), JSON.stringify({
+      id,
+      mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+      libraries: [
+        { name: 'org.ow2.asm:asm:9.6', downloads: { artifact: { path: 'org/ow2/asm/asm/9.6/asm-9.6.jar', url: 'https://libraries.minecraft.net/x.jar', size: 0, sha1: '' } } },
+        { name: 'org.ow2.asm:asm:9.9', url: 'https://maven.fabricmc.net/' },
+        { name: 'com.example:other:1.0', downloads: { artifact: { path: 'com/example/other/1.0/other-1.0.jar', url: 'https://libraries.minecraft.net/y.jar', size: 0, sha1: '' } } },
+      ],
+    }), 'utf8');
+    const meta = versions.loadVersionJson(mcDir, id);
+    const names = meta.libraries.map((lib) => lib.name);
+    assert.ok(names.includes('org.ow2.asm:asm:9.9'), '应保留最高版本 ASM 9.9');
+    assert.ok(!names.includes('org.ow2.asm:asm:9.6'), '旧版本 ASM 9.6 应在读取/发布前被去掉');
+    assert.ok(names.includes('com.example:other:1.0'), '其他库保留');
+  });
+
   await test('继承合并：inheritsFrom + 同坐标库覆盖', () => {
     const versions = require('../main/core/versions');
     const id = 'forge-inherit';

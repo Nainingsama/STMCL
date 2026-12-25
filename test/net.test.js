@@ -141,6 +141,45 @@ async function run() {
     fast.close();
   });
 
+  await test('断点续传：已有 .part 时携带 Range 并只补缺失字节', async () => {
+    const full = crypto.randomBytes(4096);
+    const sha256 = crypto.createHash('sha256').update(full).digest('hex');
+    let seenRange = '';
+    const srv = await serve(18325, (req, res) => {
+      const range = String(req.headers.range || '');
+      if (!range) {
+        res.writeHead(200, { 'Content-Length': full.length });
+        res.end(full);
+        return;
+      }
+      seenRange = range;
+      const m = /^bytes=(\d+)-$/.exec(range);
+      const start = m ? Number(m[1]) : 0;
+      const rest = full.subarray(start);
+      res.writeHead(206, {
+        'Content-Length': rest.length,
+        'Content-Range': `bytes ${start}-${full.length - 1}/${full.length}`,
+      });
+      res.end(rest);
+    });
+    const dest = path.join(tmp, 'resume.bin');
+    fs.writeFileSync(`${dest}.part`, full.subarray(0, 1500));
+    try {
+      const r = await net.download('http://127.0.0.1:18325/resume', dest, {
+        expectedSize: full.length,
+        expectedSha256: sha256,
+        retries: 0,
+        timeout: 5000,
+        idleTimeout: 3000,
+      });
+      assert.equal(r.skipped, false);
+      assert.equal(seenRange, 'bytes=1500-', '续传请求应带 Range 头');
+      assert.ok(fs.readFileSync(dest).equals(full), '合并后的文件应完整');
+    } finally {
+      srv.close();
+    }
+  });
+
   await test('代理信息解析与连接测试目标', () => {
     const direct = net.buildProxyInfo({ proxyMode: 'direct' });
     assert.equal(direct.mode, 'direct');

@@ -434,14 +434,26 @@ async function download(url, dest, opts = {}) {
     };
     try {
       const t0 = Date.now();
-      const res = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: controller.signal });
+      const reqHeaders = { 'User-Agent': UA, ...headers };
+      if (resumeFrom > 0) reqHeaders.Range = `bytes=${resumeFrom}-`;
+      const res = await fetch(url, { headers: reqHeaders, signal: controller.signal });
       if (opts.ttfbTo) opts.ttfbTo(Date.now() - t0);
       clearTimeout(connectTimer);
       connectTimer = null;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const e = new Error(`HTTP ${res.status}`);
+        // 4xx 重试同一地址通常也不会好（408/429 除外）；尽快把错误交给上层换源/提示
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) e.noRetry = true;
+        throw e;
+      }
       armIdle(); // 响应头已到，切到空闲超时
 
       const append = resumeFrom > 0 && res.status === 206;
+      if (!append && resumeFrom > 0) {
+        // 服务器不支持 Range 返回了 200 全量：重置续传计数，避免进度重复累加
+        if (onBytes) { try { onBytes(-resumeFrom); } catch {} }
+        resumeFrom = 0;
+      }
       const handle = await fsp.open(tmp, append ? 'a' : 'w');
       let received = append ? resumeFrom : 0;
       try {

@@ -3,6 +3,12 @@
 本项目所有值得记录的变更都会写在这里，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.4-beta.7] - 2026-12-26
+
+### 修复
+- 修复 Fabric 实例启动时报 `duplicate ASM classes found on classpath` 崩溃的问题：启动 classpath 与版本 JSON 读取均按 Maven 坐标去重，同坐标只保留最高版本；发布/安装域整合包时同步清理重复依赖（兼容 PCL 导出的实例与旧整合包）
+- 修复域整合包下载时个别文件长时间卡住的问题：缩短连接与空闲超时并增加重试，启用真正的 Range 断点续传，已有 `.part` 重试不再从头下载；4xx 错误不再无意义重试
+
 ## [1.0.4-beta.6] - 2026-12-26
 
 ### 修复

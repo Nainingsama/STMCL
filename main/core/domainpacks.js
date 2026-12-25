@@ -825,10 +825,12 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
         await net.download(url, stage, {
           expectedSize: size,
           expectedSha256: hash,
-          retries: 2,
-          timeout: 60000,
+          retries: 3,
+          timeout: 20000,
+          idleTimeout: 10000,
           onBytes: (n) => {
-            partial.set(relative, Math.min(size, (partial.get(relative) || 0) + n));
+            const next = Math.max(0, Math.min(size, (partial.get(relative) || 0) + n));
+            partial.set(relative, next);
             report();
           },
         });
@@ -895,6 +897,10 @@ async function installPack({ domainId, packId, serverId, mcDir, instanceId, onPr
   const oldMarker = readMarker(instanceDir);
   const versionJson = pack.instance && pack.instance.versionJson;
   if (!versionJson || typeof versionJson !== 'object') throw new Error('整合包缺少版本配置，无法安装');
+  // 兼容旧版本已上传的重复依赖清单（如原版 ASM 9.6 + Fabric ASM 9.9）：安装时同坐标只保留最高版本。
+  if (Array.isArray(versionJson.libraries)) {
+    versionJson.libraries = versions.dedupeLibraries(versionJson.libraries);
+  }
   const source = settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang';
   // 服务端导出的 Forge 整合包往往缺少安装器本地生成的 client srg/extra/forge-client，
   // 直接启动会报 “contained no existing paths”，安装时先补齐。
