@@ -55,7 +55,9 @@
         btn.title = '下载并安装整合包（不自动进服）';
       } else if (outdated) {
         btn.textContent = '更新整合包';
-        btn.title = `更新整合包 v${st.currentVersion || 0} → v${st.latest || 0}`
+        btn.title = (st.packChanged
+          ? `更新整合包：本地是旧整合包 v${st.currentVersion || 0}，将原地更新到重新发布的 v${st.latest || 0}`
+          : `更新整合包 v${st.currentVersion || 0} → v${st.latest || 0}`)
           + (st.pack && st.pack.policy === 'required' ? '（必装包，更新后才能进服）' : '（可选更新）');
       } else if (upToDate) {
         // 已是最新整合包时不单独显示「启动」按钮，统一由「进服」进入服务器
@@ -92,10 +94,14 @@
         return;
       }
       badge.style.display = 'inline-flex';
-      badge.textContent = `可更新 v${st.currentVersion || 0} → v${st.latest || 0}`;
-      badge.title = st.pack && st.pack.policy === 'required'
-        ? '必装整合包需更新到最新版本后才能进服'
-        : '整合包有新版本，可点击「更新整合包」升级';
+      badge.textContent = st.packChanged
+        ? `可更新到 v${st.latest || 0}`
+        : `可更新 v${st.currentVersion || 0} → v${st.latest || 0}`;
+      badge.title = st.packChanged
+        ? '整合包已重新发布，本地是旧整合包，可点击「更新整合包」原地升级并保留玩家文件'
+        : (st.pack && st.pack.policy === 'required'
+          ? '必装整合包需更新到最新版本后才能进服'
+          : '整合包有新版本，可点击「更新整合包」升级');
     };
     const cached = window.DomainPackJoin.cachedState(srv);
     if (cached) sync(cached);
@@ -116,9 +122,13 @@
       const required = st.pack && st.pack.policy === 'required';
       el.style.display = 'block';
       el.classList.toggle('required', required);
-      el.textContent = required
-        ? `必装整合包需更新 v${st.currentVersion || 0} → v${st.latest || 0}：请点击「更新整合包」，未更新前无法进服`
-        : `整合包有新版本 v${st.latest || 0}（本地 v${st.currentVersion || 0}）：点击「更新整合包」升级，或继续使用当前版本`;
+      el.textContent = st.packChanged
+        ? (required
+          ? `必装整合包已重新发布为 v${st.latest || 0}（本地旧整合包 v${st.currentVersion || 0}）：请点击「更新整合包」原地升级，未更新前无法进服`
+          : `整合包已重新发布为 v${st.latest || 0}（本地旧整合包 v${st.currentVersion || 0}）：点击「更新整合包」原地升级并保留玩家文件，或继续使用当前版本`)
+        : (required
+          ? `必装整合包需更新 v${st.currentVersion || 0} → v${st.latest || 0}：请点击「更新整合包」，未更新前无法进服`
+          : `整合包有新版本 v${st.latest || 0}（本地 v${st.currentVersion || 0}）：点击「更新整合包」升级，或继续使用当前版本`);
     };
     const cached = window.DomainPackJoin.cachedState(srv);
     if (cached) sync(cached);

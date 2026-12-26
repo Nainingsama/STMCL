@@ -153,18 +153,35 @@ async function run() {
     const vm = require('vm');
     const code = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'js', 'domain-pack-join.js'), 'utf8');
     let installed = [];
+    let capturedInstall = null;
+    const fakeNode = () => ({
+      style: {}, dataset: {}, textContent: '', title: '', hidden: false,
+      classList: { add() {}, remove() {}, toggle() {} },
+      append() {}, appendChild() {}, remove() {}, focus() {}, querySelector() { return null; },
+    });
     const domain = { id: 'https://www.swustmc.com', name: '测试域', personal: false, manifest: { servers: [] } };
     const win = {
-      Dom: { h: () => ({}), fmtSize: () => '' },
+      Dom: { h: () => fakeNode(), fmtSize: () => '' },
       Store: { get: () => [] },
       DomainContext: { active: () => domain },
-      smcl: { domainPackInstalled: async () => installed },
+      Modal: { open: () => Promise.resolve(true) },
+      Toast: { success() {}, warn() {}, info() {}, error() {} },
+      app: { refreshInstalled: async () => {} },
+      smcl: {
+        domainPackInstalled: async () => installed,
+        domainPackInstall: async (payload) => {
+          capturedInstall = payload;
+          return { instanceId: payload.instanceId, dir: payload.mcDir, version: 1, packId: payload.packId, minJava: 0 };
+        },
+        onDomainPackProgress: () => () => {},
+      },
       dispatchEvent() {},
       addEventListener() {},
     };
     win.window = win;
     const ctx = vm.createContext({
       window: win,
+      document: { body: { append() {} } },
       localStorage: { getItem: () => null, setItem() {} },
       CustomEvent: function CustomEvent() {},
       console,
@@ -183,6 +200,7 @@ async function run() {
     ];
     let st = await join.state(srv);
     assert.equal(st.current && st.current.id, 'OldInst', '同 packId 应识别 v2 实例');
+    assert.equal(st.packChanged, false, '同一整合包 ID 属于正常版本更新');
     assert.equal(st.outdated, true, '本地 v2、服务器 v3 应显示可更新');
     assert.equal(st.upToDate, false);
 
@@ -191,8 +209,20 @@ async function run() {
     ];
     st = await join.state(srv);
     assert.equal(st.current && st.current.id, 'OldInst', 'packId 变化时应按 serverId 回退识别同一实例，不应下载新实例');
+    assert.equal(st.packChanged, true, '撤回后重新发布会保留旧 marker，packId 变化应标记为旧包而非 v2→v1');
     assert.equal(st.outdated, true, 'packId 变化后旧版本号不可比，应强制合并更新一次');
     assert.equal((await join.installedFor(srv)).id, 'OldInst');
+
+    // 其他人本地旧 v2 实例（旧 packId）点击更新到重新发布的新包 v1：必须原地更新同一个实例目录
+    const republished = {
+      ...srv,
+      pack: { ...srv.pack, id: 'pack_republished', latestVersion: 1 },
+    };
+    const updated = await join.update(republished);
+    assert.equal(updated && updated.instanceId, 'OldInst', '旧 v2 实例应原地更新为 v1 并重绑新包');
+    assert.equal(capturedInstall && capturedInstall.instanceId, 'OldInst', '更新必须传回原实例 ID，不能新建实例');
+    assert.equal(capturedInstall && capturedInstall.mcDir, 'D:/mc', '必须继续更新原实例所在目录');
+    assert.equal(capturedInstall && capturedInstall.packId, 'pack_republished', '更新后应绑定新整合包 ID');
 
     installed = [
       { id: 'CopiedInst', dir: 'D:/mc', packId: 'pack_new', serverId: 'srv_1', domainId: domain.id, version: 2, origin: 'publish' },

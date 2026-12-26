@@ -44,8 +44,13 @@
   function isUpToDate(current, pack) {
     if (!current || !pack) return false;
     // packId 变化（站点重建整合包）时旧版本号不可比，需要合并更新一次把实例重新绑定到新包。
-    if (current.packId && pack.id && current.packId !== pack.id) return false;
+    if (packReplaced(current, pack)) return false;
     return (Number(current.version) || 0) >= (Number(pack.latestVersion) || 0);
+  }
+
+  /** 本地 marker 的整合包 ID 与站点当前不同：旧包被撤回/重建后保留的旧标志，版本号不可直接比较。 */
+  function packReplaced(current, pack) {
+    return Boolean(current && current.packId && pack && pack.id && current.packId !== pack.id);
   }
 
   // 域服务器未绑定整合包时，玩家为它手动指定的本地实例（按域 + 服务器记忆）
@@ -281,16 +286,19 @@
       const pack = st.pack || {};
       const required = pack.policy === 'required';
       const size = pack.totalSize ? `，约 ${fmtSize(pack.totalSize)}` : '';
+      const replaced = Boolean(st.packChanged);
       let modal = null;
       modal = window.Modal.open({
         title: required ? '更新必装整合包' : '更新整合包',
         body: (el) => el.append(
           h('div.muted', { style: { lineHeight: '1.8' } },
-            `「${pack.name || '整合包'}」当前 v${st.currentVersion || 0}，服务器最新 v${st.latest || 0}${size}。`),
+            replaced
+              ? `「${pack.name || '整合包'}」本地是此前撤回/重建前的旧整合包 v${st.currentVersion || 0}，服务器已重新发布 v${st.latest || 0}${size}。`
+              : `「${pack.name || '整合包'}」当前 v${st.currentVersion || 0}，服务器最新 v${st.latest || 0}${size}。`),
           h('div.faint', { style: { marginTop: '8px', lineHeight: '1.7' } },
             required
-              ? '这是必装整合包：必须更新到最新版本才能进入服务器。更新会直接替换当前整合包实例，玩家自己新增的文件会保留。'
-              : '更新会直接替换当前整合包实例，玩家自己新增的文件会保留。不更新也可以继续使用当前版本。'),
+              ? `这是必装整合包：必须更新到最新版本才能进入服务器。更新会原地合并到${replaced ? '重新发布的整合包并重新绑定，' : '当前整合包实例，'}玩家自己新增的文件会保留。`
+              : `更新会原地合并到${replaced ? '重新发布的整合包并重新绑定，' : '当前整合包实例，'}玩家自己新增的文件会保留。不更新也可以继续使用当前版本。`),
         ),
         footer: [
           h('button.btn', { onclick: () => modal.close(false) }, '取消'),
@@ -306,14 +314,19 @@
     return new Promise((resolve) => {
       const pack = st.pack || {};
       const size = pack.totalSize ? `，约 ${fmtSize(pack.totalSize)}` : '';
+      const replaced = Boolean(st.packChanged);
       let modal = null;
       modal = window.Modal.open({
-        title: '整合包有新版本',
+        title: replaced ? '整合包已重新发布' : '整合包有新版本',
         body: (el) => el.append(
           h('div.muted', { style: { lineHeight: '1.8' } },
-            `服务器「${pack.name || '可选整合包'}」提供 v${st.latest || 0}${size}，本地当前为 v${st.currentVersion || 0}。`),
+            replaced
+              ? `服务器「${pack.name || '可选整合包'}」已重新发布 v${st.latest || 0}${size}，本地是此前撤回/重建前的旧整合包 v${st.currentVersion || 0}。`
+              : `服务器「${pack.name || '可选整合包'}」提供 v${st.latest || 0}${size}，本地当前为 v${st.currentVersion || 0}。`),
           h('div.faint', { style: { marginTop: '8px' } },
-            '可以直接用当前版本进服；也可以先更新到最新版本。'),
+            replaced
+              ? '更新会原地合并到新整合包并重新绑定，玩家自己新增的文件会保留；也可以先用旧整合包进服。'
+              : '可以直接用当前版本进服；也可以先更新到最新版本。'),
         ),
         footer: [
           h('button.btn', { onclick: () => modal.close(null) }, '取消'),
@@ -496,7 +509,7 @@
         return { id: current.id, dir: current.dir };
       }
       if (current) {
-        const choice = await chooseOutdatedOptional({ pack, currentVersion, latest });
+        const choice = await chooseOutdatedOptional({ pack, currentVersion, latest, packChanged: packReplaced(current, pack) });
         if (!choice) return null;
         if (choice === 'use') return { id: current.id, dir: current.dir };
       }
@@ -537,12 +550,13 @@
   async function state(srv) {
     const pack = srv && srv.pack;
     if (!pack || !pack.id) {
-      return { pack: null, installed: [], current: null, latest: 0, currentVersion: 0, upToDate: false, outdated: false };
+      return { pack: null, installed: [], current: null, latest: 0, currentVersion: 0, packChanged: false, upToDate: false, outdated: false };
     }
     const installed = matchingInstalledPacks(await installedPacks(), srv);
     const current = currentInstalled(installed);
     const latest = Number(pack.latestVersion) || 0;
     const currentVersion = current ? (Number(current.version) || 0) : 0;
+    const packChanged = packReplaced(current, pack);
     const upToDate = Boolean(current && isUpToDate(current, pack));
     const value = {
       pack,
@@ -550,6 +564,7 @@
       current,
       latest,
       currentVersion,
+      packChanged,
       upToDate,
       outdated: Boolean(current && !upToDate),
     };
@@ -588,6 +603,7 @@
             version: latest,
             origin: 'install',
           },
+          packChanged: false,
           upToDate: true, outdated: false,
         },
       });
