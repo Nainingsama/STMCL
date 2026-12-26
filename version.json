@@ -1,27 +1,27 @@
 {
-  "version": "1.0.4-beta.10",
-  "notes": "1.0.4-beta.10 测试版：修复启动 1.8.9 Forge 等旧版 Java/LWJGL2 实例时进程已运行但游戏窗口被隐藏、启动器显示已启动且实例不弹出/日志无变化的问题。",
+  "version": "1.0.4",
+  "notes": "1.0.4 正式版：整合包导入支持单层目录包裹 zip 与取消清理；导入、域整合包下载与发布新增百分比和实时速率；小文件并发、overrides 并行解包、CurseForge 批量解析和域发布批量上传优化；修复 1.8.9 Forge 窗口被隐藏、Fabric 重复 ASM 崩溃、域整合包旧实例识别与玩家数据保留、Forge/NeoForge 缺失库补全、下载卡顿及历史图标残留等问题。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.4-beta.10.zip",
-      "size": 125647393,
-      "sha256": "08ce7f86f9b10ba559455ced598e9d39e357e2e3081a1243381c7749e806578b",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.10/app-1.0.4-beta.10.zip"
+      "name": "app-1.0.4.zip",
+      "size": 125647514,
+      "sha256": "96151db2ee4476ccdad3b7a097d1e82b5727e64279cdf900019a35dbc4390507",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4/app-1.0.4.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.4-beta.10-win-x64.zip",
-      "size": 125652349,
-      "sha256": "12db08a3f2d79954ec76189dd58dd84855ca8c1d7fda052ac425955ff0db4a0a",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.10/STMCL-1.0.4-beta.10-win-x64.zip"
+      "name": "STMCL-1.0.4-win-x64.zip",
+      "size": 125652470,
+      "sha256": "771bde4257327e83e63241560d08521a36881a503b6e3e9f138d3570fd98f685",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4/STMCL-1.0.4-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.4-beta.10-Setup-x64.exe",
-      "size": 95014985,
-      "sha256": "4f96f01ff0e116a9f34527fe3d6731cc3ab002b2a6bfebbc1ac31f5ed2cf370d",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.10/STMCL-1.0.4-beta.10-Setup-x64.exe"
+      "name": "STMCL-1.0.4-Setup-x64.exe",
+      "size": 95014918,
+      "sha256": "1dea67b71615f03a146652f9f3b928c07e2b8e3c6eff747485ee80c827be071c",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4/STMCL-1.0.4-Setup-x64.exe"
     }
   ]
 }

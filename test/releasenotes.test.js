@@ -19,10 +19,10 @@ const notes = require('../main/core/releasenotes');
 (async () => {
   console.log('—— 公告版本选择');
   await test('当前正式版版本显示自己的更新日志', () => {
-    version = '1.0.3';
+    version = '1.0.4';
     const r = notes.latest();
     assert.equal(r.ok, true);
-    assert.equal(r.version, '1.0.3');
+    assert.equal(r.version, '1.0.4');
   });
 
   await test('当前测试版版本显示自己的更新日志', () => {
@@ -51,8 +51,9 @@ const notes = require('../main/core/releasenotes');
   await test('全部更新日志按顺序返回当前版本与往期版本', () => {
     const r = notes.all();
     assert.equal(r.ok, true);
-    assert.equal(r.entries[0].version, '1.0.4-beta.10');
+    assert.equal(r.entries[0].version, '1.0.4');
     const versions = new Set(r.entries.map((x) => x.version));
+    assert.equal(versions.has('1.0.4'), true);
     assert.equal(versions.has('1.0.4-beta.10'), true);
     assert.equal(versions.has('1.0.4-beta.7'), true);
     assert.equal(versions.has('1.0.4-beta.6'), true);
@@ -85,7 +86,7 @@ const notes = require('../main/core/releasenotes');
     assert.equal(versions.has('1.0.0'), true);
     assert.equal(versions.has('1.0.0-beta.51'), true);
     assert.equal(versions.has('1.0.0-beta.41'), true);
-    assert.equal(r.entries.length, 83);
+    assert.equal(r.entries.length, 84);
   });
 
   summary();
