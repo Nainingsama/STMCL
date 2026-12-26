@@ -3,6 +3,11 @@
 本项目所有值得记录的变更都会写在这里，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.4-beta.10] - 2026-12-26
+
+### 修复
+- 修复启动 1.8.9 Forge 等旧版 Java / LWJGL2 实例时进程已经运行但游戏窗口被隐藏的问题：启动器不再给游戏子进程设置 `windowsHide`，避免 Windows 的 `SW_HIDE` 覆盖游戏窗口首次显示，导致界面显示「已启动」、实例不弹出且日志看似没有变化
+
 ## [1.0.4-beta.9] - 2026-12-26
 
 ### 新增

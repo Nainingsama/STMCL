@@ -93,6 +93,13 @@ async function run() {
     assert.deepEqual(cleaned, ['-Xmx1G', '-ok']);
   });
 
+  await test('启动游戏不隐藏窗口（避免 1.8.9 LWJGL2 窗口被 SW_HIDE 隐藏）', () => {
+    const opts = launch._internal.gameSpawnOptions('C:/mc');
+    assert.equal(opts.windowsHide, false, '不能隐藏子进程窗口，否则旧版 Java 游戏窗口不显示');
+    assert.equal(opts.detached, true, '关闭启动器后游戏应继续运行');
+    assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'pipe'], '仍需捕获 stdout/stderr 写入实例日志');
+  });
+
   await test('classpath 去重（Forge Duplicate key 防护）', () => {
     const meta = { libraries: [
       { name: 'a:lib:1.0', downloads: { artifact: { path: 'a/lib/1.0/lib-1.0.jar', url: 'https://libraries.minecraft.net/a/lib/1.0/lib-1.0.jar', size: 0, sha1: '' } } },

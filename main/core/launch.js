@@ -418,6 +418,15 @@ function assertJavaPath(java) {
 }
 
 /**
+ * 游戏进程 spawn 参数。
+ * Windows 不能设置 windowsHide: true：STARTUPINFO 的 SW_HIDE 会覆盖 Java AWT/LWJGL2
+ * 首次 ShowWindow，导致旧版（如 1.8.9 Forge）进程正常运行但游戏窗口一直被隐藏。
+ */
+function gameSpawnOptions(cwd) {
+  return { cwd, windowsHide: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] };
+}
+
+/**
  * 启动游戏进程
  * @param {string} id
  * @param {object} options
@@ -429,7 +438,7 @@ function launch(id, options, handlers = {}) {
   assertJavaPath(java);
 
   // detached：关闭启动器后游戏继续运行（Windows 上子进程默认随父进程退出）
-  const child = spawn(java, args, { cwd, windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(java, args, gameSpawnOptions(cwd));
   try { child.unref(); } catch {}
 
   const pipe = (stream, isError) => {
@@ -458,4 +467,5 @@ function launch(id, options, handlers = {}) {
 module.exports = {
   launch, build, offlineUuid, extractNatives, sanitizeJvmArgs, assertJavaPath,
   libraryEntries, resolveClientJar, nativesAllowed,
+  _internal: { gameSpawnOptions },
 };
