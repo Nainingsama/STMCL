@@ -325,11 +325,17 @@ async function run() {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, buf);
     };
+    const progressEvents = [];
     try {
-      await domainpacks.syncPackFiles({ url: 'http://127.0.0.1:9' }, { files: packFiles }, instDir, oldMarker, null);
+      await domainpacks.syncPackFiles({ url: 'http://127.0.0.1:9' }, { files: packFiles }, instDir, oldMarker, (p) => progressEvents.push(p));
     } finally {
       net.download = origDownload;
     }
+    assert.ok(progressEvents.length > 0, '同步文件应上报进度');
+    const lastProgress = progressEvents[progressEvents.length - 1];
+    assert.equal(lastProgress.percent, 100, '同步结束应上报 100%');
+    assert.ok(/%/.test(lastProgress.message) && /B\/s/.test(lastProgress.message), '进度文案应包含百分比和速率');
+    assert.equal(typeof lastProgress.speed, 'number');
 
     assert.deepEqual(read('mods/keep.jar'), newKeepMod, '模组版本变化应替换');
     assert.deepEqual(read('mods/added.jar'), addedMod, '新增模组应下载');
@@ -352,6 +358,252 @@ async function run() {
     assert.ok(!downloads.includes(sha(newPackShader)), '已有玩家光影不应下载替换');
     assert.ok(!downloads.includes(sha(packOptions)), '已有玩家设置/快捷键不应下载替换');
     assert.ok(!downloads.includes(sha(newConflux)), '已有玩家路径点数据不应下载替换');
+  });
+
+  await test('单层目录包裹的 CurseForge 整合包可识别并正确解包 overrides', async () => {
+    const z = new AdmZip();
+    const mc = '1.20.1-nested';
+    const packRoot = 'NestedPack_Beta_1.2.3/';
+    z.addFile(packRoot + 'manifest.json', Buffer.from(JSON.stringify({
+      manifestType: 'minecraftModpack',
+      name: 'Nested Pack',
+      version: '1.2.3',
+      minecraft: { version: mc, modLoaders: [{ id: 'forge-47.4.10', primary: true }] },
+      overrides: 'overrides',
+      files: [],
+    })));
+    z.addFile(packRoot + 'modlist.html', Buffer.from('<ul></ul>'));
+    z.addFile(packRoot + 'overrides/config/nested.cfg', Buffer.from('nested=1\n'));
+    z.addFile(packRoot + 'overrides/mods/local-in-override.jar', smallJar());
+    z.addFile(packRoot + 'overrides/options.txt', Buffer.from('fov:0.5\n'));
+    z.addFile('__MACOSX/' + packRoot + '._manifest.json', Buffer.from('junk'));
+    const zipNested = path.join(tmpRoot, 'nested-pack.zip');
+    z.writeZip(zipNested);
+
+    const info = modpack.inspect(zipNested);
+    assert.equal(info.format, 'curseforge');
+    assert.equal(info.rootPrefix, packRoot);
+    assert.equal(info.name, 'Nested Pack');
+    assert.equal(info.version, '1.2.3');
+    assert.equal(info.mcVersion, mc);
+    assert.equal(info.loader, 'Forge');
+    assert.equal(info.loaderVersion, '47.4.10');
+    assert.equal(info.modCount, 1, 'overrides/mods 下的 jar 应计入模组数');
+
+    const nestedProgress = [];
+    const result = await modpack.importPack(zipNested, info, {
+      onProgress: (p) => nestedProgress.push(p),
+      installVanilla: async (ver) => {
+        const baseDir = path.join(mcDir, 'versions', ver);
+        fs.mkdirSync(baseDir, { recursive: true });
+        fs.writeFileSync(path.join(baseDir, `${ver}.jar`), smallJar());
+        fs.writeFileSync(path.join(baseDir, `${ver}.json`), JSON.stringify({
+          id: ver, type: 'release', mainClass: 'net.minecraft.client.main.Main',
+          arguments: { game: [], jvm: [] }, libraries: [],
+        }));
+        return { ok: true };
+      },
+      installLoader: async (loader, ver, lv, instanceId) => {
+        const instDir = path.join(mcDir, 'versions', instanceId);
+        fs.mkdirSync(instDir, { recursive: true });
+        fs.writeFileSync(path.join(instDir, `${instanceId}.json`), JSON.stringify({
+          id: instanceId, inheritsFrom: ver, mainClass: 'net.minecraft.client.main.Main',
+          arguments: { game: [], jvm: [] }, libraries: [],
+        }));
+      },
+    });
+    const overrideEvents = nestedProgress.filter((p) => p.stage === 'overrides');
+    assert.ok(overrideEvents.length >= 2, '解包 overrides 应持续上报进度');
+    assert.ok(overrideEvents.some((p) => /%/.test(p.message) && /B\/s/.test(p.message)), '解包进度应包含百分比与速率');
+    assert.ok(overrideEvents.every((p) => typeof p.percent === 'number'));
+    assert.equal(result.id, 'Nested Pack');
+    const instDir = path.join(mcDir, 'versions', 'Nested Pack');
+    assert.ok(fs.existsSync(path.join(instDir, 'config', 'nested.cfg')), 'overrides 应解到实例根目录');
+    assert.ok(fs.existsSync(path.join(instDir, 'mods', 'local-in-override.jar')), 'overrides 里的 mods 应保留');
+    assert.ok(fs.existsSync(path.join(instDir, 'options.txt')), 'overrides 根文件应解出');
+    assert.ok(!fs.existsSync(path.join(instDir, 'NestedPack_Beta_1.2.3')), '不应把包裹目录解进实例');
+    assert.ok(!fs.existsSync(path.join(mcDir, 'versions', mc)), '导入完成后应清理临时底座');
+  });
+
+  await test('单层目录包裹的裸目录整合包可识别并去掉包裹层解包', async () => {
+    const z = new AdmZip();
+    z.addFile('RawPack/mods/raw.jar', smallJar());
+    z.addFile('RawPack/config/raw.cfg', Buffer.from('raw=1\n'));
+    z.addFile('RawPack/stmcl-pack.json', Buffer.from(JSON.stringify({ name: 'Raw Nested' })));
+    const rawZip = path.join(tmpRoot, 'raw-nested.zip');
+    z.writeZip(rawZip);
+
+    const info = modpack.inspect(rawZip);
+    assert.equal(info.format, 'raw');
+    assert.equal(info.rootPrefix, 'RawPack/');
+    assert.equal(info.name, 'Raw Nested');
+    assert.equal(info.modCount, 1);
+
+    const result = await modpack.importPack(rawZip, info, { onProgress() {} });
+    assert.equal(result.id, 'Raw Nested');
+    const instDir = path.join(mcDir, 'versions', 'Raw Nested');
+    assert.ok(fs.existsSync(path.join(instDir, 'mods', 'raw.jar')), '裸目录包的 mods 应解到实例根目录');
+    assert.ok(fs.existsSync(path.join(instDir, 'config', 'raw.cfg')));
+    assert.ok(!fs.existsSync(path.join(instDir, 'RawPack')), '不应残留包裹层目录');
+    assert.ok(!fs.existsSync(path.join(instDir, '.swustmcl-importing')), '导入完成应移除进行中标记');
+  });
+
+  await test('整合包下载阶段上报百分比与下载速率', async () => {
+    const http = require('http');
+    const crypto = require('crypto');
+    const jar = smallJar();
+    const sha1 = crypto.createHash('sha1').update(jar).digest('hex');
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/java-archive', 'Content-Length': jar.length });
+      res.end(jar);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = server.address().port;
+      const z = new AdmZip();
+      z.addFile('modrinth.index.json', Buffer.from(JSON.stringify({
+        formatVersion: 1,
+        name: 'Progress Pack',
+        versionId: '1.0.0',
+        dependencies: {},
+        files: [{
+          path: 'mods/hello.jar',
+          hashes: { sha1 },
+          fileSize: jar.length,
+          downloads: [`http://127.0.0.1:${port}/hello.jar`],
+        }],
+      })));
+      const mrpack = path.join(tmpRoot, 'progress-pack.mrpack');
+      z.writeZip(mrpack);
+      const info = modpack.inspect(mrpack);
+      assert.equal(info.format, 'modrinth');
+      const events = [];
+      const result = await modpack.importPack(mrpack, info, { onProgress: (p) => events.push(p) });
+      assert.equal(result.id, 'Progress Pack');
+      assert.ok(fs.existsSync(path.join(mcDir, 'versions', 'Progress Pack', 'mods', 'hello.jar')));
+      const downloadEvents = events.filter((p) => p.stage === 'files');
+      assert.ok(downloadEvents.length >= 2, '下载开始与结束都应上报进度');
+      assert.ok(downloadEvents.some((p) => /%/.test(p.message) && /\/s/.test(p.message)), '下载进度应包含百分比与速率');
+      const last = downloadEvents[downloadEvents.length - 1];
+      assert.equal(last.percent, 96, '下载完成后应进入收尾进度');
+      assert.ok(last.speedText, '应带下载速率字段');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  await test('取消导入会清理未完成实例目录与本次安装的临时底座', async () => {
+    const z = new AdmZip();
+    const mc = '1.20.1-cancel-test';
+    z.addFile('CancelPack/manifest.json', Buffer.from(JSON.stringify({
+      manifestType: 'minecraftModpack',
+      name: 'Cancel Pack',
+      version: '1.0',
+      minecraft: { version: mc, modLoaders: [{ id: 'forge-47.4.10', primary: true }] },
+      overrides: 'overrides',
+      files: [],
+    })));
+    z.addFile('CancelPack/overrides/config/a.cfg', Buffer.from('a=1\n'));
+    const cancelZip = path.join(tmpRoot, 'cancel-pack.zip');
+    z.writeZip(cancelZip);
+    const info = modpack.inspect(cancelZip);
+
+    const ctl = new AbortController();
+    let thrown = null;
+    try {
+      await modpack.importPack(cancelZip, info, {
+        signal: ctl.signal,
+        onProgress() {},
+        installVanilla: async (ver) => {
+          const baseDir = path.join(mcDir, 'versions', ver);
+          fs.mkdirSync(path.join(baseDir, 'natives'), { recursive: true });
+          fs.writeFileSync(path.join(baseDir, `${ver}.jar`), smallJar());
+          fs.writeFileSync(path.join(baseDir, `${ver}.json`), JSON.stringify({
+            id: ver, type: 'release', mainClass: 'net.minecraft.client.main.Main',
+            libraries: [],
+          }));
+          fs.writeFileSync(path.join(baseDir, 'natives', 'lwjgl.dll'), 'native');
+          return { ok: true };
+        },
+        installLoader: async (loader, ver, lv, instanceId) => {
+          const instDir = path.join(mcDir, 'versions', instanceId);
+          fs.mkdirSync(path.join(instDir, 'mods'), { recursive: true });
+          fs.writeFileSync(path.join(instDir, `${instanceId}.json`), JSON.stringify({
+            id: instanceId, inheritsFrom: ver, libraries: [],
+          }));
+          fs.writeFileSync(path.join(instDir, 'mods', 'partial.jar.part'), 'partial');
+          ctl.abort();
+        },
+      });
+    } catch (e) { thrown = e; }
+    assert.ok(thrown && thrown.aborted, '取消导入应抛出 cancelled/aborted 错误');
+    assert.ok(!fs.existsSync(path.join(mcDir, 'versions', 'Cancel Pack')), '应删除未完成的实例目录及文件');
+    assert.ok(!fs.existsSync(path.join(mcDir, 'versions', mc)), '应删除本次导入创建的临时底座');
+    assert.ok(!fs.existsSync(path.join(mcDir, 'versions', mc, '.swustmcl-import-base')), '不应残留底座标记');
+  });
+
+  await test('发布批量上传：多个小文件合并为一个请求并校验协议', async () => {
+    const http = require('http');
+    const crypto = require('crypto');
+    const domainpacks = require('../main/core/domainpacks');
+    const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+    const srcDir = path.join(tmpRoot, 'batch-files');
+    fs.mkdirSync(srcDir, { recursive: true });
+    const entries = [
+      { path: 'config/a.txt', data: Buffer.from('alpha') },
+      { path: 'config/b.txt', data: Buffer.from('bravo-bravo') },
+    ].map((item) => {
+      const file = path.join(srcDir, item.path.replace(/\//g, '_'));
+      fs.writeFileSync(file, item.data);
+      return { ...item, file, size: item.data.length, hash: sha256(item.data) };
+    });
+    const planned = domainpacks._internal.planBlobBatches(entries);
+    assert.equal(planned.length, 1, '小文件应合并为一批');
+    const bigItems = Array.from({ length: 5 }, () => ({ size: 1024 * 1024, hash: 'x' }));
+    assert.equal(domainpacks._internal.planBlobBatches(bigItems).length, 2, '超过 4MB 应拆批');
+
+    let seen = null;
+    const server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        seen = {
+          method: req.method,
+          url: req.url,
+          token: req.headers['x-swustmcl-publish-token'],
+          body: Buffer.concat(chunks),
+        };
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: true, data: { done: true, stored: entries.length, count: entries.length } }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await domainpacks._internal.uploadBlobBatch(
+        { url: `http://127.0.0.1:${server.address().port}` },
+        'spt_test_token',
+        entries
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    assert.ok(seen, '服务端应收到批量上传请求');
+    assert.equal(seen.method, 'PUT');
+    assert.equal(seen.url, '/api/plugins/launcher-domain/admin/pack/blob-batch');
+    assert.equal(seen.token, 'spt_test_token');
+    assert.equal(seen.body.subarray(0, 4).toString('ascii'), 'SMBL');
+    assert.equal(seen.body.readUInt32BE(4), 2);
+    let pos = 8;
+    for (const item of entries) {
+      assert.equal(seen.body.subarray(pos, pos + 64).toString('ascii'), item.hash);
+      pos += 64;
+      const size = seen.body.readUInt32BE(pos);
+      pos += 4;
+      assert.equal(size, item.size);
+      assert.deepEqual(seen.body.subarray(pos, pos + size), item.data);
+      pos += size;
+    }
+    assert.equal(pos, seen.body.length);
   });
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });

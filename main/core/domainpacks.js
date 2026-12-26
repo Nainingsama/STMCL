@@ -20,6 +20,7 @@ const installLib = require('./install');
 const loaders = require('./loaders');
 const modpack = require('./modpack');
 const log = require('./log');
+const progressUtil = require('./progress');
 
 const API_PREFIX = '/api/plugins/launcher-domain';
 const MARKER = '.swustmcl-pack.json';
@@ -27,6 +28,9 @@ const CHUNK = 8 * 1024 * 1024;
 const MAX_FILES = 50_000;
 const MAX_FILE = 2 * 1024 * 1024 * 1024;
 const MAX_TOTAL = 20 * 1024 * 1024 * 1024;
+const BATCH_BLOB_MAX_BYTES = 4 * 1024 * 1024;
+const BATCH_BLOB_MAX_FILES = 300;
+const BATCH_BLOB_MAX_FILE_SIZE = 512 * 1024;
 
 function formatBytes(value) {
   const bytes = Math.max(0, Number(value) || 0);
@@ -197,7 +201,7 @@ async function collectFiles(instanceDir, instanceId, extraFiles = []) {
   }
   const out = new Array(files.length);
   let cursor = 0;
-  const workers = new Array(Math.min(8, files.length || 1)).fill(0).map(async () => {
+  const workers = new Array(Math.min(16, files.length || 1)).fill(0).map(async () => {
     for (;;) {
       const index = cursor++;
       const item = files[index];
@@ -444,6 +448,54 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
   }
 }
 
+/**
+ * 批量上传小文件块：一次 HTTP 请求携带多个文件，格式：
+ *   "SMBL" + uint32(count) + 重复 [64 字节 SHA-256 十六进制 + uint32(size) + 文件内容]
+ * 旧版皮肤站插件没有该接口时由上层回退逐文件上传。
+ */
+async function uploadBlobBatch(domain, token, items) {
+  if (!items.length) return;
+  const header = Buffer.alloc(8);
+  header.write('SMBL', 0, 'ascii');
+  header.writeUInt32BE(items.length, 4);
+  const parts = [header];
+  for (const item of items) {
+    if (!/^[0-9a-f]{64}$/.test(item.hash)) throw new Error('批量上传哈希不合法');
+    const data = await fsp.readFile(item.file);
+    if (data.length !== Number(item.size)) throw new Error(`文件已变化，请重新发布：${item.path || item.hash}`);
+    const meta = Buffer.alloc(68);
+    meta.write(item.hash, 0, 64, 'ascii');
+    meta.writeUInt32BE(data.length, 64);
+    parts.push(meta, data);
+  }
+  const result = await siteFetch(domain, '/admin/pack/blob-batch', {
+    method: 'PUT',
+    token,
+    body: Buffer.concat(parts),
+    timeout: 300000,
+  });
+  if (!result || result.done !== true) throw new Error('服务器未确认批量上传完成');
+}
+
+function planBlobBatches(items) {
+  const batches = [];
+  let current = [];
+  let bytes = 0;
+  const flush = () => {
+    if (!current.length) return;
+    batches.push(current);
+    current = [];
+    bytes = 0;
+  };
+  for (const item of items) {
+    if (current.length && (current.length >= BATCH_BLOB_MAX_FILES || bytes + item.size > BATCH_BLOB_MAX_BYTES)) flush();
+    current.push(item);
+    bytes += item.size;
+  }
+  flush();
+  return batches;
+}
+
 function normalizeManifestFiles(manifestFiles, scan) {
   const scannedByPath = new Map(scan.files.map((file) => [file.path, file]));
   const out = [];
@@ -515,7 +567,7 @@ async function publish({
     instance: scan.instance,
     files: publishFiles.map((file) => ({ path: file.path, hash: file.hash, size: file.size })),
   };
-  if (onProgress) onProgress({ stage: 'prepare', message: '正在比对站点版本…' });
+  if (onProgress) onProgress({ stage: 'prepare', message: '正在比对站点版本…', percent: 1 });
   let prepared;
   try {
     prepared = await siteFetch(domain, '/admin/pack/prepare', {
@@ -539,6 +591,7 @@ async function publish({
   if (onProgress) onProgress({
     stage: 'diff',
     message: `新增 ${diff.added || 0} · 修改 ${diff.modified || 0} · 移动 ${diff.moved || 0} · 删除 ${diff.deleted || 0}`,
+    percent: 2,
     diff,
   });
 
@@ -553,30 +606,116 @@ async function publish({
     throw new Error(`服务器缺少文件且本地已不存在，无法上传：${(entry && entry.path) || noLocal}`);
   }
   const uploadTotal = missing.reduce((sum, hash) => sum + ((byHash.get(hash) || {}).size || 0), 0);
+  const uploadItems = missing
+    .map((hash) => {
+      const file = byHash.get(hash);
+      return file ? { ...file, hash } : null;
+    })
+    .filter(Boolean);
   let uploaded = 0;
   let completed = 0;
-  await net.pool(missing, 3, async (hash) => {
-    const file = byHash.get(hash);
-    if (!file) return;
-    await uploadBlob(domain, token, hash, file.file, file.size, (bytes) => {
-      uploaded += bytes;
-      if (onProgress) onProgress({
-        stage: 'upload',
-        message: `上传新文件 ${completed + 1}/${missing.length}`,
-        uploaded,
-        total: uploadTotal,
-      });
-    });
-    completed += 1;
+  let lastUploadEmit = 0;
+  const uploadMeter = progressUtil.createRateMeter();
+  const emitUpload = (force = false) => {
+    if (!uploadItems.length) return;
+    const now = Date.now();
+    uploadMeter.update(uploaded, now, force);
+    if (!force && now - lastUploadEmit < 140) return;
+    lastUploadEmit = now;
+    const pct = uploadTotal > 0
+      ? Math.min(100, Math.floor((uploaded / uploadTotal) * 100))
+      : Math.round((completed / uploadItems.length) * 100);
     if (onProgress) onProgress({
       stage: 'upload',
-      message: `上传新文件 ${completed}/${missing.length}`,
+      message: `上传新文件 ${completed}/${uploadItems.length} · ${pct}% · ${uploadMeter.text()} · ${formatBytes(uploaded)}/${formatBytes(uploadTotal)}`,
       uploaded,
       total: uploadTotal,
+      percent: pct,
+      speed: uploadMeter.speed,
+      speedText: uploadMeter.text(),
+      done: completed,
+      totalFiles: uploadItems.length,
     });
-  });
+  };
+  if (uploadItems.length) {
+    emitUpload(true);
+    const uploadSingle = async (item) => {
+      await uploadBlob(domain, token, item.hash, item.file, item.size, (bytes) => {
+        uploaded += Math.max(0, Number(bytes) || 0);
+        emitUpload();
+      });
+      completed += 1;
+      emitUpload();
+    };
+    const uploadSingles = async (list) => {
+      if (!list.length) return;
+      const small = list.filter((item) => Number(item.size) <= BATCH_BLOB_MAX_FILE_SIZE).length;
+      const limit = Math.max(
+        4,
+        Math.min(24, net.effectiveDownloadConcurrency({
+          taskCount: list.length,
+          smallFileRatio: Math.max(0.5, small / list.length),
+        }))
+      );
+      await net.pool(list, limit, uploadSingle);
+    };
+    const uploadBatch = async (batch) => {
+      await uploadBlobBatch(domain, token, batch);
+      for (const item of batch) {
+        uploaded += Math.max(0, Number(item.size) || 0);
+        completed += 1;
+      }
+      emitUpload();
+    };
+    const smallItems = uploadItems.filter((item) => Number(item.size) <= BATCH_BLOB_MAX_FILE_SIZE);
+    const largeItems = uploadItems.filter((item) => Number(item.size) > BATCH_BLOB_MAX_FILE_SIZE);
+    const batches = planBlobBatches(smallItems);
+    let batchUsable = batches.length > 0;
+    if (batchUsable) {
+      const first = batches.shift();
+      try {
+        await uploadBatch(first);
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        const unsupported = /HTTP\s*(404|405|501)|接口不存在|not\s*found|不支持|not implemented/i.test(msg);
+        let recovered = false;
+        if (!unsupported) {
+          try {
+            await uploadBatch(first);
+            recovered = true;
+          } catch (e2) {
+            log.warn('批量上传失败，回退逐文件上传：' + ((e2 && e2.message) || e2));
+          }
+        } else {
+          log.warn('站点插件不支持批量上传，已回退逐文件上传：' + msg);
+        }
+        if (!recovered) {
+          batchUsable = false;
+          batches.unshift(first);
+        }
+      }
+    }
+    if (batchUsable && batches.length) {
+      const uploadBatchSafe = async (batch) => {
+        try {
+          await uploadBatch(batch);
+        } catch (e) {
+          log.warn('批量上传中断，回退逐文件上传：' + ((e && e.message) || e));
+          for (const item of batch) await uploadSingle(item);
+        }
+      };
+      await Promise.all([
+        net.pool(batches, 3, uploadBatchSafe),
+        largeItems.length ? net.pool(largeItems, 3, uploadSingle) : Promise.resolve(),
+      ]);
+    } else {
+      const remaining = [...batches.flat(), ...largeItems];
+      if (remaining.length) await uploadSingles(remaining);
+    }
+    emitUpload(true);
+  }
 
-  if (onProgress) onProgress({ stage: 'commit', message: '正在提交新版本…' });
+  if (onProgress) onProgress({ stage: 'commit', message: '正在提交新版本…', percent: 99 });
   const result = await siteFetch(domain, '/admin/pack/commit', {
     method: 'POST', token, body: { ...payload, packId }, timeout: 120000,
   });
@@ -742,18 +881,36 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
   const loaded = () => Math.min(totalBytes, doneBytes + [...partial.values()].reduce((a, b) => a + b, 0));
   let preservedLocal = 0;
   let skippedProtected = 0;
-  const report = () => {
+  let lastEmit = 0;
+  const meter = progressUtil.createRateMeter();
+  const report = (force = false) => {
+    const now = Date.now();
+    const bytes = loaded();
+    meter.update(bytes, now, force);
+    if (!force && now - lastEmit < 140) return;
+    lastEmit = now;
+    const pct = totalBytes > 0
+      ? Math.min(100, Math.round((bytes / totalBytes) * 100))
+      : (files.length ? Math.round((done / files.length) * 100) : 100);
     if (onProgress) onProgress({
       stage: 'files',
-      message: `同步整合包文件 ${formatBytes(loaded())} / ${formatBytes(totalBytes)}`,
+      message: `同步整合包文件 ${done}/${files.length} · ${pct}% · ${meter.text()} · ${formatBytes(bytes)}/${formatBytes(totalBytes)}`,
       done,
       total: files.length,
-      bytes: loaded(),
+      bytes,
       totalBytes,
+      percent: pct,
+      speed: meter.speed,
+      speedText: meter.text(),
     });
   };
-  report();
-  await net.pool(files, 4, async (entry) => {
+  report(true);
+  const smallCount = files.filter((file) => (Number(file.size) || 0) <= 512 * 1024).length;
+  const threads = net.effectiveDownloadConcurrency({
+    taskCount: files.length,
+    smallFileRatio: files.length ? smallCount / files.length : 0.5,
+  });
+  await net.pool(files, threads, async (entry) => {
     const relative = String(entry.path || '');
     const dest = safe.safeJoin(instanceDir, relative);
     const hash = String(entry.hash || '').toLowerCase();
@@ -851,6 +1008,7 @@ async function syncPackFiles(domain, pack, instanceDir, oldMarker, onProgress) {
     done += 1;
     report();
   });
+  report(true);
   let removedOld = 0;
   let preservedRemoved = 0;
   if (isUpdate) {
@@ -1009,4 +1167,5 @@ module.exports = {
   markerActive,
   apiBase,
   domainById,
+  _internal: { uploadBlobBatch, planBlobBatches },
 };

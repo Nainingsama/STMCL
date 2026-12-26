@@ -13,6 +13,7 @@ const AdmZip = require('adm-zip');
 const net = require('./net');
 const settingsLib = require('./settings');
 const log = require('./log');
+const progressUtil = require('./progress');
 
 const TUNA_DIR = (major, kind = 'jre') => `https://mirrors.tuna.tsinghua.edu.cn/Adoptium/${major}/${kind}/x64/windows/`;
 const ADOPTIUM_API = (major, kind = 'jre') => `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=x64&image_type=${kind}&os=windows&vendor=eclipse`;
@@ -87,9 +88,13 @@ async function remoteContentLength(url) {
 /** 下载 Adoptium 压缩包（清华镜像优先，失败回退官方 API） */
 async function downloadAdoptiumZip(major, kind, zipPath, report, signal) {
   const fallbackSize = kind === 'jdk' ? 190 * 1024 * 1024 : 45 * 1024 * 1024;
-  const reportBytes = (label, received, totalSize) => {
+  const meter = progressUtil.createRateMeter();
+  let received = 0;
+  const reportBytes = (label, bytes, totalSize) => {
     const total = totalSize || fallbackSize;
-    report('download', `${label} ${(received / 1048576).toFixed(1)}/${(total / 1048576).toFixed(1)} MB`, Math.min(90, 5 + Math.round((received / total) * 85)));
+    const now = Date.now();
+    meter.update(bytes, now);
+    report('download', `${label} ${(bytes / 1048576).toFixed(1)}/${(total / 1048576).toFixed(1)} MB · ${meter.text()}`, Math.min(90, 5 + Math.round((bytes / total) * 85)));
   };
   let usedMirror = true;
   let lastErr = null;
@@ -104,8 +109,8 @@ async function downloadAdoptiumZip(major, kind, zipPath, report, signal) {
       signal,
       onBytes: (n) => {
         // onBytes 是本次增量，内部维护已接收字节
-        downloadAdoptiumZip._received = (downloadAdoptiumZip._received || 0) + n;
-        reportBytes(`下载 ${name}（清华镜像）`, downloadAdoptiumZip._received, size);
+        received = Math.max(0, received + (Number(n) || 0));
+        reportBytes(`下载 ${name}（清华镜像）`, received, size);
       },
     });
   } catch (e) {
@@ -115,18 +120,17 @@ async function downloadAdoptiumZip(major, kind, zipPath, report, signal) {
     report('download', '清华镜像失败，切换 Adoptium 官方源', 5);
     const link = await adoptiumLink(major, kind);
     const size = await remoteContentLength(link);
-    downloadAdoptiumZip._received = 0;
+    received = 0;
+    meter.reset(0);
     await net.download(link, zipPath, {
       retries: 1,
       timeout: 60000,
       signal,
       onBytes: (n) => {
-        downloadAdoptiumZip._received = (downloadAdoptiumZip._received || 0) + n;
-        reportBytes('下载 Adoptium 官方包', downloadAdoptiumZip._received, size);
+        received = Math.max(0, received + (Number(n) || 0));
+        reportBytes('下载 Adoptium 官方包', received, size);
       },
     });
-  } finally {
-    downloadAdoptiumZip._received = 0;
   }
   if (lastErr && !usedMirror) log.info('Adoptium 官方源下载成功');
   return { usedMirror };
@@ -203,13 +207,15 @@ async function installMojang(major, report, options = {}) {
   fs.mkdirSync(runtimeRoot, { recursive: true });
   let received = 0;
   let lastReport = 0;
-  const reportProgress = () => {
+  const meter = progressUtil.createRateMeter();
+  const reportProgress = (force = false) => {
     const now = Date.now();
-    if (now - lastReport < 160 && received < totalBytes) return;
+    if (!force && now - lastReport < 160 && received < totalBytes) return;
     lastReport = now;
-    report('download', `下载 Java ${major} 运行时（Mojang）${(received / 1048576).toFixed(1)}/${Math.max(1, totalBytes / 1048576).toFixed(1)} MB`, Math.min(95, 5 + Math.round((received / Math.max(1, totalBytes)) * 88)));
+    meter.update(received, now);
+    report('download', `下载 Java ${major} 运行时（Mojang）${(received / 1048576).toFixed(1)}/${Math.max(1, totalBytes / 1048576).toFixed(1)} MB · ${meter.text()}`, Math.min(95, 5 + Math.round((received / Math.max(1, totalBytes)) * 88)));
   };
-  reportProgress();
+  reportProgress(true);
   const concurrency = net.effectiveDownloadConcurrency({ taskCount: files.length, smallFileRatio: 0.8 });
   await net.pool(files, concurrency, async (file) => {
     if (options.signal && options.signal.aborted) {

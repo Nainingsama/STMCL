@@ -714,7 +714,9 @@ function cleanupStaleImportDirs() {
   try {
     for (const d of core.dirs.all(settingsLib.all())) {
       const vroot = path.join(d.path, 'versions');
-      for (const name of fs.readdirSync(vroot).slice(0, 500)) {
+      let names = [];
+      try { names = fs.readdirSync(vroot).slice(0, 500); } catch { continue; }
+      for (const name of names) {
         const inst = path.join(vroot, name);
         if (!fs.existsSync(path.join(inst, '.swustmcl-importing'))) continue;
         try {
@@ -723,6 +725,28 @@ function cleanupStaleImportDirs() {
           fs.rmSync(inst, { recursive: true, force: true });
           log.info('已清理过期的未完成导入目录：' + inst);
         } catch (e) { log.warn('清理未完成的导入目录失败：' + inst + ' — ' + e.message); }
+      }
+      // 清理以前取消/失败导入残留的临时原版底座（只删除带导入标记且没有其它实例继承的目录）
+      if (busy.modpack) continue; // 正在导入时不能动它正在使用的底座
+      for (const name of names) {
+        const baseDir = path.join(vroot, name);
+        try {
+          if (!fs.statSync(baseDir).isDirectory()) continue;
+          const marked = fs.existsSync(path.join(baseDir, '.swustmcl-import-base'))
+            || fs.existsSync(path.join(baseDir, '.swustmcl-prism-base'));
+          if (!marked) continue;
+          let inheritedByOther = false;
+          for (const other of names) {
+            if (other === name) continue;
+            try {
+              const j = JSON.parse(fs.readFileSync(path.join(vroot, other, `${other}.json`), 'utf8'));
+              if (j && j.inheritsFrom === name) { inheritedByOther = true; break; }
+            } catch {}
+          }
+          if (inheritedByOther) continue;
+          fs.rmSync(baseDir, { recursive: true, force: true });
+          log.info('已清理导入残留的临时底座：' + baseDir);
+        } catch (e) { log.warn('清理导入残留底座失败：' + baseDir + ' — ' + e.message); }
       }
     }
   } catch {}
@@ -2337,6 +2361,7 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
   busy.modpack = info.name;
   const ctl = startTask('modpack');
   let createdDir = '';
+  let imported = false;
   try {
     const r = await core.modpack.importPack(file, info, {
       signal: ctl.signal,
@@ -2352,14 +2377,26 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
         await core.loaders.install(loader, mc, lv, instanceId, (settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang'), onProgress, { signal: ctl.signal, exact: true });
       },
       resolveCurseforgeFile: (projectId, fileId) => core.content.resolveCurseforgeFile(projectId, fileId),
+      resolveCurseforgeFiles: (items, opts) => core.content.resolveCurseforgeFiles(items, opts),
     });
+    imported = true;
     // 校验依赖完整性（含 Fabric 模组前置）
     if (r.id) {
+      send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'verify', message: '正在校验依赖完整性…', percent: 97 });
       const c = core.repair.check(settingsLib.all().mcDir, r.id);
       let modMissing = 0;
       try {
         const api = await core.repair.ensureFabricApi(settingsLib.all().mcDir, r.id, (p) => {
-          send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'repair', message: p.message || '正在补齐 Fabric API…', percent: 99 });
+          const sub = Math.max(0, Math.min(100, Number(p.percent) || 0));
+          send('modpack:progress', {
+            name: info.name,
+            cancelKey: 'modpack',
+            stage: 'repair',
+            message: p.message || '正在补齐 Fabric API…',
+            percent: 97 + Math.round((sub / 100) * 2),
+            speed: p.speed,
+            speedText: p.speedText,
+          });
         }, ctl.signal);
         modMissing = (api.remaining || []).length;
       } catch (e) {
@@ -2370,15 +2407,25 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
     }
     if (r && r.ok !== false && r.id) {
       r.java = await autoEnsureJavaForInstance(settingsLib.ensureGameDir(), r.id, {
-        onProgress: (p) => send('modpack:progress', { name: info.name, cancelKey: 'modpack', ...p }),
+        onProgress: (p) => send('modpack:progress', {
+          name: info.name,
+          cancelKey: 'modpack',
+          stage: 'java',
+          message: p.message || '正在检查 Java 运行时…',
+          percent: 98 + Math.min(1, Math.round((Math.max(0, Math.min(100, Number(p.percent) || 0)) / 100))),
+          speed: p.speed,
+          speedText: p.speedText,
+        }),
         signal: ctl.signal,
       });
     }
+    try {
+      send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'done', message: '导入完成', percent: 100 });
+    } catch {}
     return r;
   } catch (e) {
-    // 导入失败/取消：清掉这次新建的半成品实例目录，避免留下 26.3-BINGO / (2)
-    // 取消/中断：保留目录与已下载的 .part，下次同名导入可续传（列表里不会显示）
-    if (createdDir) log.info('导入已中断，保留用于续传：' + createdDir);
+    // 导入阶段失败/取消已在 importPack 内清理实例与临时底座；这里只记录导入后处理中断的情况。
+    if (createdDir && imported) log.info('导入后处理中断，保留已导入实例：' + createdDir);
     try { send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: e && e.aborted ? 'cancelled' : 'failed', message: String((e && e.message) || e), percent: 100 }); } catch {}
     if (e && e.aborted) throw new Error('已取消导入');
     throw e;

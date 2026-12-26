@@ -1,27 +1,27 @@
 {
-  "version": "1.0.4-beta.8",
-  "notes": "1.0.4-beta.8 测试版：修复整合包撤回后重新发布时旧实例 marker 保留旧包 ID/版本导致显示「可更新 v2 → v1」的问题；现在标记为重建前旧包、徽章显示「可更新到 v1」，更新确认说明原地合并重新绑定并保留玩家设置与投影；其他玩家携带旧 v2 marker 时同样原地更新到新 v1，不新建实例。",
+  "version": "1.0.4-beta.9",
+  "notes": "1.0.4-beta.9 测试版：整合包导入支持单层目录包裹的 zip（如 DeceasedCraft），取消/失败导入自动清理半成品实例与残留底座；导入、域整合包下载与发布新增阶段百分比和实时速率；小文件下载与解包并发提升，CurseForge 文件信息批量解析，发布到域支持批量上传小文件（旧版皮肤站插件自动兼容，配套插件 1.0.14）。",
   "assets": [
     {
       "kind": "app",
-      "name": "app-1.0.4-beta.8.zip",
-      "size": 125637637,
-      "sha256": "0d7f4b5ef5e63e76cc56a20c5015809db60592d37f9787026dd67751072bf950",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.8/app-1.0.4-beta.8.zip"
+      "name": "app-1.0.4-beta.9.zip",
+      "size": 125647070,
+      "sha256": "06223ffc04d7fbd1238944238013b4cfd5411e63410b8f85239aba20444d4fc7",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.9/app-1.0.4-beta.9.zip"
     },
     {
       "kind": "portable",
-      "name": "STMCL-1.0.4-beta.8-win-x64.zip",
-      "size": 125642581,
-      "sha256": "736e3d087b66da11b875c6786af6fa182196b6262249d0d4ce1756aae77e79cb",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.8/STMCL-1.0.4-beta.8-win-x64.zip"
+      "name": "STMCL-1.0.4-beta.9-win-x64.zip",
+      "size": 125652026,
+      "sha256": "a303b8c1c4e5175615d2b0f113005c72433618d1c404ef4055a0ca7dc5457f5c",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.9/STMCL-1.0.4-beta.9-win-x64.zip"
     },
     {
       "kind": "setup",
-      "name": "STMCL-1.0.4-beta.8-Setup-x64.exe",
-      "size": 95008026,
-      "sha256": "9abfc01449920f2d74bc560b54089f83fa7dc45dc6123546b6f7527346c13156",
-      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.8/STMCL-1.0.4-beta.8-Setup-x64.exe"
+      "name": "STMCL-1.0.4-beta.9-Setup-x64.exe",
+      "size": 95014687,
+      "sha256": "9c5f4d77a486bb5a383909250cde542314270690e6131990180a14bf2d32da68",
+      "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4-beta.9/STMCL-1.0.4-beta.9-Setup-x64.exe"
     }
   ]
 }

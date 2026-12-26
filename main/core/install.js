@@ -17,6 +17,7 @@ const rules = require('./rules');
 const safe = require('./safe');
 const settingsLib = require('./settings');
 const log = require('./log');
+const progressUtil = require('./progress');
 
 const OS_ARCH = process.arch === 'x64' ? '64' : process.arch === 'arm64' ? '64' : '32';
 
@@ -246,7 +247,7 @@ async function install(id, entry, source, onProgress, opts = {}) {
   let lastEmit = 0;
   let lastBytesAt = 0;
   let lastBytesVal = 0;
-  let speedText = '';
+  let speedText = '0 B/s';
   // 资源（assets）都是小文件，吃并发不吃带宽：按自动/手动并发设置计算
   const assetCount = tasks.filter((t) => t.kind === 'asset').length;
   const threads = net.effectiveDownloadConcurrency({
@@ -258,7 +259,7 @@ async function install(id, entry, source, onProgress, opts = {}) {
     const now = Date.now();
     if (now - lastBytesAt > 500) {
       const dt = (now - lastBytesAt) / 1000;
-      if (lastBytesAt > 0 && dt > 0) speedText = Math.round((bytes - lastBytesVal) / 1024 / dt) + ' KB/s';
+      if (lastBytesAt > 0 && dt > 0) speedText = progressUtil.formatSpeed((bytes - lastBytesVal) / dt);
       lastBytesAt = now;
       lastBytesVal = bytes;
     }
@@ -267,7 +268,7 @@ async function install(id, entry, source, onProgress, opts = {}) {
     const percent = total > 0
       ? Math.min(99, Math.round((done / total) * 96) + 2)
       : Math.min(99, Math.round((bytes / Math.max(1, totalBytes)) * 96) + 2);
-    report({ stage: 'download', message: `下载中 ${done}/${total} · ${speedText}`, done, total, bytes, totalBytes, percent });
+    report({ stage: 'download', message: `下载中 ${done}/${total} · 进度 ${percent}% · ${speedText}`, done, total, bytes, totalBytes, percent, speedText });
   };
 
   emit(true);

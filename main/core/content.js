@@ -1985,6 +1985,186 @@ async function resolveCurseforgeViaWidget(projectId, fileId) {
 const cfResolveCache = new Map();
 const cfResolveInflight = new Map();
 
+async function normalizeCurseforgeFile(file, fileId, projectId) {
+  if (!file || !file.fileName) throw new Error('CurseForge 文件信息不完整');
+  const fileName = safe.safeEntryName(String(file.fileName));
+  if (!fileName) throw new Error('CurseForge 文件名不合法');
+  const urls = [];
+  if (file.downloadUrl) urls.push(String(file.downloadUrl));
+  // 作者关闭第三方下载时 API 不返直链；按 CF 文件 CDN 规则补一个（与 PCL 相同）
+  const fallback = cfFileCdnUrl(file.id || fileId, file.fileName);
+  if (fallback && !urls.includes(fallback)) urls.push(fallback);
+  const hashes = {};
+  for (const h of file.hashes || []) {
+    if (!h || !h.value) continue;
+    if (h.algo === 1 || String(h.algo).toLowerCase() === 'sha1') hashes.sha1 = String(h.value).toLowerCase();
+    if (h.algo === 2 || String(h.algo).toLowerCase() === 'md5') hashes.md5 = String(h.value).toLowerCase();
+  }
+  // 模组 jar 直接放 mods，省掉每个模组额外一次项目信息查询，降低中转触发限流的概率
+  const dir = /\.jar$/i.test(fileName) ? 'mods' : await cfProjectDir(file.modId || projectId);
+  return {
+    fileName,
+    dir,
+    urls,
+    hashes,
+    size: Number(file.fileLength) || 0,
+  };
+}
+
+/** 执行一次批量文件查询请求（含一次重试与超时/取消处理）。 */
+async function postCurseforgeBatch(url, headers, ids, signal) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= 1; attempt += 1) {
+    if (signal && signal.aborted) {
+      const e = new Error('已取消');
+      e.aborted = true;
+      throw e;
+    }
+    let response;
+    try {
+      const timeout = AbortSignal.timeout(30000);
+      const requestSignal = signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([signal, timeout])
+        : timeout;
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ fileIds: ids }),
+        signal: requestSignal,
+      });
+    } catch (e) {
+      if (signal && signal.aborted) {
+        const aborted = new Error('已取消');
+        aborted.aborted = true;
+        throw aborted;
+      }
+      lastErr = new Error(`CurseForge 批量查询失败：${e.message}`);
+      if (attempt < 1) await new Promise((r) => setTimeout(r, 700));
+      continue;
+    }
+    const text = await response.text();
+    let payload = null;
+    try { payload = text ? JSON.parse(text) : null; } catch {}
+    if (!response.ok) {
+      const message = payload && ((payload.error && payload.error.message) || payload.message);
+      const error = new Error(message || `CurseForge 批量查询返回 HTTP ${response.status}`);
+      error.status = response.status;
+      lastErr = error;
+      if (response.status >= 400 && response.status < 500
+        && response.status !== 408 && response.status !== 429) break;
+      if (attempt < 1) await new Promise((r) => setTimeout(r, 800));
+      continue;
+    }
+    if (payload && payload.ok === true && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+      payload = payload.data;
+    }
+    const list = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.data) ? payload.data : null);
+    if (!list) throw new Error('CurseForge 批量查询返回格式异常');
+    return list;
+  }
+  throw lastErr || new Error('CurseForge 批量查询失败');
+}
+
+/**
+ * CurseForge 批量查询文件信息：POST /mods/files。
+ * 站点中转走新增的 /files 接口；旧版插件返回 404 时回退公共元数据镜像，
+ * 仍失败则由调用方回退逐文件查询。
+ */
+async function cfFetchBatch(fileIds, signal) {
+  const target = curseforgeTarget();
+  if (target.kind === 'domain' && !target.configured) {
+    throw new Error('当前域尚未配置 CurseForge API Key，请联系域管理员');
+  }
+  const ids = [...new Set(fileIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+  if (!ids.length) return [];
+  if (target.kind === 'domain') {
+    const relay = String(target.relayUrl || '').replace(/\/+$/, '');
+    const proxyHeaders = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'SWUSTMCL',
+    };
+    try {
+      return await postCurseforgeBatch(`${relay}/files`, proxyHeaders, ids, signal);
+    } catch (e) {
+      if (e && e.aborted) throw e;
+      const unsupported = e && (e.status === 404 || e.status === 405 || e.status === 501
+        || /HTTP\s*(404|405|501)|接口不存在|not\s*found|不支持|not implemented/i.test(String(e.message || '')));
+      if (!unsupported) throw e;
+      log.warn('站点插件不支持 CurseForge 批量查询，已回退公共元数据镜像');
+    }
+  }
+  const base = target.kind === 'direct' ? CURSEFORGE : PUBLIC_CF_MIRROR;
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    'User-Agent': 'SWUSTMCL',
+    ...(target.kind === 'direct' ? { 'x-api-key': target.key } : {}),
+  };
+  return postCurseforgeBatch(`${base}/mods/files`, headers, ids, signal);
+}
+
+async function resolveCurseforgeFiles(items, options = {}) {
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+  const signal = options.signal || null;
+  const pairs = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(items) ? items : []) {
+    if (!raw) continue;
+    const projectId = String(raw.projectID != null ? raw.projectID : (raw.projectId || '')).trim();
+    const fileId = String(raw.fileID != null ? raw.fileID : (raw.fileId || '')).trim();
+    if (!/^\d+$/.test(projectId) || !/^\d+$/.test(fileId)) continue;
+    const key = `${projectId}/${fileId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pairs.push({ projectId, fileId, key });
+  }
+  const result = new Map();
+  const pending = [];
+  for (const pair of pairs) {
+    const cached = cfResolveCache.get(pair.key);
+    if (cached) result.set(pair.key, cached);
+    else if (!cfResolveInflight.has(pair.key)) pending.push(pair);
+  }
+  const total = pairs.length;
+  let processed = total - pending.length;
+  const emit = () => {
+    if (onProgress) onProgress({ done: processed, total, percent: total ? Math.round((processed / total) * 100) : 100 });
+  };
+  emit();
+  const CHUNK_IDS = 100;
+  for (let i = 0; i < pending.length; i += CHUNK_IDS) {
+    if (signal && signal.aborted) {
+      const e = new Error('已取消');
+      e.aborted = true;
+      throw e;
+    }
+    const chunk = pending.slice(i, i + CHUNK_IDS);
+    const byFileId = new Map();
+    for (const pair of chunk) {
+      if (!byFileId.has(pair.fileId)) byFileId.set(pair.fileId, []);
+      byFileId.get(pair.fileId).push(pair);
+    }
+    const list = await cfFetchBatch([...byFileId.keys()], signal);
+    for (const file of list) {
+      if (!file || file.id == null) continue;
+      const targets = byFileId.get(String(file.id));
+      if (!targets) continue;
+      for (const pair of targets) {
+        try {
+          const normalized = await normalizeCurseforgeFile(file, pair.fileId, pair.projectId);
+          if (cfResolveCache.size >= 5000) cfResolveCache.delete(cfResolveCache.keys().next().value);
+          cfResolveCache.set(pair.key, normalized);
+          result.set(pair.key, normalized);
+        } catch {}
+      }
+    }
+    processed = Math.min(total, processed + chunk.length);
+    emit();
+  }
+  return result;
+}
+
 async function doResolveCurseforgeFile(projectId, fileId) {
   let f;
   try {
@@ -2002,28 +2182,7 @@ async function doResolveCurseforgeFile(projectId, fileId) {
     }
   }
   const file = (f && f.data) ? f.data : f;
-  if (!file || !file.fileName) throw new Error('CurseForge 文件信息不完整');
-  const fileName = safe.safeEntryName(String(file.fileName));
-  const urls = [];
-  if (file.downloadUrl) urls.push(String(file.downloadUrl));
-  // 作者关闭第三方下载时 API 不返直链；按 CF 文件 CDN 规则补一个（与 PCL 相同）
-  const fallback = cfFileCdnUrl(file.id || fileId, file.fileName);
-  if (fallback && !urls.includes(fallback)) urls.push(fallback);
-  const hashes = {};
-  for (const h of file.hashes || []) {
-    if (!h || !h.value) continue;
-    if (h.algo === 1 || String(h.algo).toLowerCase() === 'sha1') hashes.sha1 = String(h.value).toLowerCase();
-    if (h.algo === 2 || String(h.algo).toLowerCase() === 'md5') hashes.md5 = String(h.value).toLowerCase();
-  }
-  // 模组 jar 直接放 mods，省掉每个模组额外一次项目信息查询，降低中转触发限流的概率
-  const dir = /\.jar$/i.test(fileName) ? 'mods' : await cfProjectDir(projectId);
-  return {
-    fileName,
-    dir,
-    urls,
-    hashes,
-    size: Number(file.fileLength) || 0,
-  };
+  return normalizeCurseforgeFile(file, fileId, projectId);
 }
 
 async function resolveCurseforgeFile(projectId, fileId) {
@@ -2032,7 +2191,7 @@ async function resolveCurseforgeFile(projectId, fileId) {
   if (cfResolveInflight.has(key)) return cfResolveInflight.get(key);
   const p = (async () => {
     const result = await doResolveCurseforgeFile(projectId, fileId);
-    if (cfResolveCache.size >= 400) cfResolveCache.delete(cfResolveCache.keys().next().value);
+    if (cfResolveCache.size >= 5000) cfResolveCache.delete(cfResolveCache.keys().next().value);
     cfResolveCache.set(key, result);
     return result;
   })();
@@ -2044,4 +2203,4 @@ async function resolveCurseforgeFile(projectId, fileId) {
   }
 }
 
-module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, localizeProjects, hasCfKey, resolveCurseforgeFile, cacheDir, cacheInfo, clearCache, isSafeCacheDir };
+module.exports = { search, searchCached, prefetchDefaultSearch, versions, projectMeta, planInstall, install, chineseAlias, localizeProjects, hasCfKey, resolveCurseforgeFile, resolveCurseforgeFiles, cacheDir, cacheInfo, clearCache, isSafeCacheDir };

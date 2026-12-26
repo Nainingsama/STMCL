@@ -15,6 +15,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const net = require('./net');
 const safe = require('./safe');
@@ -22,6 +23,7 @@ const rules = require('./rules');
 const mirror = require('./mirror');
 const versionLib = require('./versions');
 const log = require('./log');
+const progressUtil = require('./progress');
 
 const SKIP_TOP = new Set([
   'launcher_profiles.json', 'launcher_accounts.json', 'logs', 'crash-reports', 'screenshots',
@@ -546,7 +548,7 @@ function candidateUrls(rawUrl, downloadSource) {
   return urls;
 }
 
-async function downloadOne(task, downloadSource, signal) {
+async function downloadOne(task, downloadSource, signal, onBytes) {
   const urls = candidateUrls(task.url, downloadSource);
   let lastErr = null;
   for (const url of urls) {
@@ -560,6 +562,7 @@ async function downloadOne(task, downloadSource, signal) {
         timeout: 60000,
         idleTimeout: 15000,
         signal,
+        ...(onBytes ? { onBytes } : {}),
       };
       if ((task.size || 0) > 8 * 1024 * 1024) await net.downloadLarge(url, task.dest, opts);
       else await net.download(url, task.dest, opts);
@@ -584,19 +587,55 @@ async function extractGameDir(pkg, entries, instanceDir, report, signal) {
     const safeRel = safe.safeEntryName(rel);
     if (!safeRel) continue;
     if (SKIP_TOP.has(safeRel.split('/')[0])) continue;
-    list.push({ e, rel: safeRel });
+    list.push({ e, rel: safeRel, size: Number(e.header && e.header.size) || 0 });
   }
+  const totalBytes = list.reduce((sum, item) => sum + item.size, 0);
   let done = 0;
-  for (const item of list) {
-    if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
-    const dest = safe.safeJoin(instanceDir, item.rel);
-    await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.writeFile(dest, item.e.getData());
-    done += 1;
-    if (done % 250 === 0 || done === list.length) {
-      const pct = 86 + Math.round((done / Math.max(1, list.length)) * 12);
-      report({ stage: 'overrides', message: `解包实例文件 ${done}/${list.length}`, percent: Math.min(98, pct) });
-    }
+  let doneBytes = 0;
+  let lastEmit = 0;
+  const meter = progressUtil.createRateMeter();
+  const emit = (force = false) => {
+    const now = Date.now();
+    meter.update(doneBytes, now, force);
+    if (!force && now - lastEmit < 120) return;
+    lastEmit = now;
+    const countPct = list.length ? Math.round((done / list.length) * 100) : 100;
+    const fraction = list.length ? done / list.length : 1;
+    report({
+      stage: 'overrides',
+      message: `解包实例文件 ${done}/${list.length} · ${countPct}% · ${meter.text()}`,
+      percent: Math.min(98, 86 + Math.round(fraction * 12)),
+      done,
+      total: list.length,
+      bytes: doneBytes,
+      totalBytes,
+      speed: meter.speed,
+      speedText: meter.text(),
+    });
+  };
+  emit(true);
+  if (list.length) {
+    const ensuredDirs = new Map();
+    const ensureDir = (dir) => {
+      let task = ensuredDirs.get(dir);
+      if (!task) {
+        task = fsp.mkdir(dir, { recursive: true });
+        ensuredDirs.set(dir, task);
+        task.catch(() => ensuredDirs.delete(dir));
+      }
+      return task;
+    };
+    const threads = Math.max(4, Math.min(16, ((os.cpus() || []).length || 4) * 2));
+    await net.pool(list, Math.min(threads, list.length), async (item) => {
+      if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
+      const dest = safe.safeJoin(instanceDir, item.rel);
+      await ensureDir(path.dirname(dest));
+      await fsp.writeFile(dest, item.e.getData());
+      done += 1;
+      doneBytes += item.size;
+      emit();
+    });
+    emit(true);
   }
   return done;
 }
@@ -635,6 +674,7 @@ async function install({ zip, entries, pkg, instanceId, instanceDir, mcDir, base
   // 3. 实例包内本地依赖库（如 lwjgl3ify forgePatches）
   const libRoot = path.join(mcDir, 'libraries');
   for (const item of prepared.localCopies) {
+    if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
     const dest = safe.safeJoin(libRoot, item.destRel);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
     await fsp.writeFile(dest, item.entry.getData());
@@ -642,23 +682,60 @@ async function install({ zip, entries, pkg, instanceId, instanceDir, mcDir, base
 
   // 4. 下载依赖库与 natives
   const tasks = collectDownloadTasks(meta, mcDir);
+  const totalBytes = tasks.reduce((sum, task) => sum + (Number(task.size) || 0), 0);
   let done = 0;
+  let received = 0;
+  let lastEmit = 0;
   const errors = [];
-  report({ stage: 'files', message: `下载实例依赖库 0/${tasks.length}`, percent: 50 });
-  await net.pool(tasks, net.effectiveDownloadConcurrency({ taskCount: tasks.length, smallFileRatio: 0.4 }), async (task) => {
+  const meter = progressUtil.createRateMeter();
+  const emit = (force = false) => {
+    const now = Date.now();
+    meter.update(received, now, force);
+    if (!force && now - lastEmit < 120) return;
+    lastEmit = now;
+    const fraction = tokensFraction(done, tasks.length, received, totalBytes);
+    const stagePct = Math.round(fraction * 100);
+    report({
+      stage: 'files',
+      message: `下载实例依赖库 ${done}/${tasks.length} · ${stagePct}% · ${meter.text()} · ${progressUtil.formatBytes(received)}${totalBytes ? '/' + progressUtil.formatBytes(totalBytes) : ''}`,
+      percent: Math.min(84, 50 + Math.round(fraction * 34)),
+      done,
+      total: tasks.length,
+      bytes: received,
+      totalBytes,
+      speed: meter.speed,
+      speedText: meter.text(),
+    });
+  };
+  const tokensFraction = (completed, count, bytes, bytesTotal) => {
+    if (bytesTotal > 0) return Math.min(1, bytes / bytesTotal);
+    return count ? Math.min(1, completed / count) : 1;
+  };
+  emit(true);
+  const smallRatio = totalBytes > 0 ? tasks.filter((t) => (Number(t.size) || 0) <= 512 * 1024).length / Math.max(1, tasks.length) : 0.7;
+  await net.pool(tasks, net.effectiveDownloadConcurrency({ taskCount: tasks.length, smallFileRatio: smallRatio }), async (task) => {
     if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
+    let taskBytes = 0;
+    const size = Number(task.size) || 0;
+    const onBytes = (n) => {
+      const prev = taskBytes;
+      if (n > 0) taskBytes += n;
+      else taskBytes = Math.max(0, taskBytes + n);
+      if (size > 0) taskBytes = Math.min(size, taskBytes);
+      received += Math.max(0, taskBytes - prev);
+      emit();
+    };
     try {
-      await downloadOne(task, downloadSource, signal);
+      await downloadOne(task, downloadSource, signal, onBytes);
     } catch (e) {
       if (e && e.aborted) throw e;
       errors.push(`${task.name}：${e.message}`);
     }
+    if (size > 0 && taskBytes < size) received += size - taskBytes;
     done += 1;
-    if (done % 4 === 0 || done === tasks.length) {
-      const pct = 50 + Math.round((done / Math.max(1, tasks.length)) * 34);
-      report({ stage: 'files', message: `下载实例依赖库 ${done}/${tasks.length}`, percent: Math.min(84, pct) });
-    }
+    emit();
   });
+  emit(true);
   if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
   if (errors.length) {
     throw new Error(`实例依赖库下载失败 ${errors.length} 个：${errors.slice(0, 4).join('；')}`);

@@ -682,6 +682,66 @@ async function run() {
     assert.deepEqual(result.hits.map((h) => h.source), ['modrinth', 'modrinth', 'modrinth']);
   });
 
+  await test('CurseForge 批量解析文件信息：一次请求解析多个模组并上报进度', async () => {
+    settings.save({ cfApiKey: '' }); // 个人域默认走公开镜像
+    const origFetch = global.fetch;
+    const requests = [];
+    const sha = 'a'.repeat(40);
+    global.fetch = async (url, opts = {}) => {
+      requests.push({ url: String(url), opts });
+      const body = JSON.parse(String(opts.body || '{}'));
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            data: body.fileIds.map((id) => ({
+              id,
+              modId: id + 10,
+              fileName: `mod-${id}.jar`,
+              fileLength: 1234 + id,
+              downloadUrl: `https://edge.forgecdn.net/files/${id}/mod-${id}.jar`,
+              hashes: [{ value: sha, algo: 1 }],
+            })),
+          });
+        },
+      };
+    };
+    try {
+      const progressEvents = [];
+      const resolved = await content.resolveCurseforgeFiles([
+        { projectID: 881001, fileID: 991001 },
+        { projectID: 881002, fileID: 991002 },
+      ], { onProgress: (p) => progressEvents.push(p) });
+      assert.equal(requests.length, 1, '多个文件应合并为一次批量请求');
+      assert.ok(requests[0].url.endsWith('/mods/files'), '应调用 CurseForge 批量文件接口');
+      assert.equal(requests[0].opts.method, 'POST');
+      assert.deepEqual(JSON.parse(requests[0].opts.body).fileIds, [991001, 991002]);
+      assert.equal(resolved.size, 2);
+      const one = resolved.get('881001/991001');
+      assert.equal(one.fileName, 'mod-991001.jar');
+      assert.equal(one.dir, 'mods');
+      assert.equal(one.size, 1234 + 991001);
+      assert.equal(one.hashes.sha1, sha);
+      assert.ok(one.urls[0].includes('mod-991001.jar'));
+      assert.ok(progressEvents.length >= 2);
+      const last = progressEvents[progressEvents.length - 1];
+      assert.equal(last.done, 2);
+      assert.equal(last.total, 2);
+      assert.equal(last.percent, 100);
+
+      // 再次解析应命中内存缓存，不再发起请求
+      const again = await content.resolveCurseforgeFiles([
+        { projectID: 881001, fileID: 991001 },
+        { projectID: 881002, fileID: 991002 },
+      ]);
+      assert.equal(requests.length, 1, '缓存命中不应重复请求');
+      assert.equal(again.size, 2);
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
   net.fetchJson = origFetchJson;
   net.download = origDownload;
   fs.rmSync(tmpRoot, { recursive: true, force: true });

@@ -15,6 +15,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const os = require('os');
 const AdmZip = require('adm-zip');
 
 const safe = require('./safe');
@@ -23,6 +24,7 @@ const versionLib = require('./versions');
 const log = require('./log');
 const net = require('./net');
 const prismpack = require('./prismpack');
+const progressUtil = require('./progress');
 
 const SKIP_TOP = new Set(['launcher_profiles.json', 'launcher_accounts.json', 'logs', 'crash-reports', 'screenshots', '.fabric', 'CACHE', 'usercache.json']);
 
@@ -44,6 +46,67 @@ const ICON_SKIP_DIRS = new Set([
 
 function normalizeEntryPath(name) {
   return String(name || '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+}
+
+function isJunkZipPath(name) {
+  return name === '__MACOSX' || name.startsWith('__MACOSX/')
+    || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(name);
+}
+
+/**
+ * 识别整合包根目录：有些 zip（例如 CurseForge 整合包被资源管理器重新压缩）
+ * 会把 manifest.json / overrides 全部包在一层同名目录里。
+ * 返回 '' 或带结尾斜杠的根前缀。
+ */
+function detectRootPrefix(entries) {
+  const files = [];
+  const topDirs = new Set();
+  for (const e of entries) {
+    if (!e || e.isDirectory) continue;
+    const n = normalizeEntryPath(e.entryName).replace(/^\/+/, '');
+    if (!n || isJunkZipPath(n)) continue;
+    files.push(n);
+    const slash = n.indexOf('/');
+    if (slash > 0) topDirs.add(n.slice(0, slash));
+  }
+  const known = ['modrinth.index.json', 'manifest.json', 'mcbbs.packmeta', 'pack.mcmeta'];
+  if (files.some((n) => known.includes(n))) return '';
+  if (topDirs.size !== 1) return '';
+  const prefix = [...topDirs][0] + '/';
+  const rels = files
+    .filter((n) => n.startsWith(prefix) && n.length > prefix.length)
+    .map((n) => n.slice(prefix.length));
+  if (!rels.length) return '';
+  if (rels.some((n) => known.includes(n))) return prefix;
+  const hasPackContent = rels.some((n) =>
+    /^(mods|config|saves|resourcepacks|shaderpacks)\//.test(n)
+    || /^options(?:of)?\.txt$/.test(n)
+    || /^\.minecraft\/(mods|config|saves|resourcepacks|shaderpacks)\//.test(n)
+    || /^\.minecraft\/options(?:of)?\.txt$/.test(n));
+  return hasPackContent ? prefix : '';
+}
+
+function normalizeRootPrefix(value) {
+  const raw = normalizeEntryPath(value).replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!raw) return '';
+  const parts = raw.split('/').filter(Boolean);
+  if (!parts.length || parts.some((seg) => seg === '.' || seg === '..')) return '';
+  return parts.join('/') + '/';
+}
+
+function safeRelativeDir(value, fallback = '') {
+  const cleaned = normalizeEntryPath(value).replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!cleaned) return fallback;
+  const safeName = safe.safeEntryName(cleaned);
+  return safeName || fallback;
+}
+
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) {
+    const e = new Error('已取消');
+    e.aborted = true;
+    throw e;
+  }
 }
 
 function sniffImageMime(buf) {
@@ -213,7 +276,9 @@ function inspect(file) {
     throw new Error('无法读取整合包文件（需要 .mrpack 或 .zip）');
   }
 
-  const findEntry = (name) => entries.find((e) => e.entryName.replace(/\\/g, '/') === name && !e.isDirectory);
+  const rootPrefix = detectRootPrefix(entries);
+  const findEntry = (name) => entries.find((e) => !e.isDirectory
+    && normalizeEntryPath(e.entryName) === rootPrefix + normalizeEntryPath(name));
   let manifest = null;
   let format = '';
   let overridesDir = 'overrides';
@@ -237,23 +302,36 @@ function inspect(file) {
     const prism = prismpack.detect(zip, entries);
     if (prism) {
       const prefix = String(prism.info.prismRoot || '');
+      prism.info.rootPrefix = prefix;
       return attachPackIcon(prism.info, zip, entries, {
         roots: [prefix, prefix + String(prism.info.gameDirPrefix || '.minecraft/'), ''],
         iconKey: prism.info.iconKey || '',
       });
     }
-    // PCL / HMCL 导出的裸目录包：根目录直接是 mods/ config/ 等
+    // PCL / HMCL 导出的裸目录包：根目录直接是 mods/ config/ 等（也支持被一层目录包裹）
+    const relativeName = (e) => {
+      const n = normalizeEntryPath(e.entryName);
+      if (!rootPrefix) return n;
+      return n.startsWith(rootPrefix) ? n.slice(rootPrefix.length) : '';
+    };
     const hasOverrides = entries.some((e) => {
-      const n = e.entryName.replace(/\\/g, '/');
-      return /^mods\//.test(n) || /^config\//.test(n) || /^saves\//.test(n) || /^options\.txt$/.test(n);
+      if (e.isDirectory) return false;
+      const n = relativeName(e);
+      return /^mods\//.test(n) || /^config\//.test(n) || /^saves\//.test(n) || /^options\.txt$/.test(n)
+        || /^\.minecraft\/(mods|config|saves)\//.test(n) || /^\.minecraft\/options\.txt$/.test(n);
     });
     if (!hasOverrides) throw new Error('无法识别的整合包格式（缺少 modrinth.index.json / manifest.json / mmc-pack.json / mods 目录）');
     format = 'raw';
-    const modCount = entries.filter((e) => /^mods\/[^/]+\.jar$/i.test(e.entryName.replace(/\\/g, '/'))).length;
+    const modCount = entries.filter((e) => {
+      if (e.isDirectory) return false;
+      const n = relativeName(e);
+      return /^mods\/[^/]+\.jar$/i.test(n) || /^\.minecraft\/mods\/[^/]+\.jar$/i.test(n);
+    }).length;
     let mcVersion = '', loader = '', loaderVersion = '', packName = '';
     let packMeta = {};
     try {
-      const metaEntry = findEntry('stmcl-pack.json');
+      const metaEntry = findEntry('stmcl-pack.json')
+        || (rootPrefix ? entries.find((e) => !e.isDirectory && normalizeEntryPath(e.entryName) === 'stmcl-pack.json') : null);
       if (metaEntry) {
         packMeta = JSON.parse(zip.readAsText(metaEntry)) || {};
         mcVersion = packMeta.minecraft || '';
@@ -262,9 +340,9 @@ function inspect(file) {
         packName = packMeta.name || '';
       }
     } catch {}
-    const rawInfo = { format, name: packName || path.basename(file).replace(/\.(zip|mrpack)$/i, ''), mcVersion, loader, loaderVersion, modCount, files: [], overridesDir: '' };
+    const rawInfo = { format, rootPrefix, name: packName || path.basename(file).replace(/\.(zip|mrpack)$/i, ''), mcVersion, loader, loaderVersion, modCount, files: [], overridesDir: '' };
     return attachPackIcon(rawInfo, zip, entries, {
-      roots: ['', '.minecraft', 'minecraft', 'PCL'],
+      roots: [rootPrefix, rootPrefix + '.minecraft', rootPrefix + 'minecraft', rootPrefix + 'PCL', '', '.minecraft', 'minecraft', 'PCL'],
       explicit: [packMeta.icon, packMeta.logo, packMeta.packIcon],
     });
   }
@@ -299,7 +377,7 @@ function inspect(file) {
         loaderVersion = mm[2];
       }
     }
-    overridesDir = manifest.overrides || 'overrides';
+    overridesDir = safeRelativeDir(manifest.overrides || 'overrides', 'overrides');
     for (const f of manifest.files || []) {
       files.push({ path: '', projectID: f.projectID, fileID: f.fileID, required: f.required !== false });
     }
@@ -321,16 +399,17 @@ function inspect(file) {
   }
 
   // overrides 里的 mod 数量
-  const ovPrefix = `${overridesDir.replace(/\/+$/, '')}/`;
+  const ovPrefix = `${rootPrefix}${overridesDir.replace(/\/+$/, '')}/`;
   const modCount =
     files.filter((f) => /\.jar$/i.test(f.path || '')).length +
     entries.filter((e) => {
-      const n = e.entryName.replace(/\\/g, '/');
+      const n = normalizeEntryPath(e.entryName);
       return n.startsWith(`${ovPrefix}mods/`) && /\.jar$/i.test(n);
     }).length;
 
   const result = {
     format,
+    rootPrefix,
     name: manifest.name || path.basename(file).replace(/\.(zip|mrpack)$/i, ''),
     version: manifest.version || '',
     author: manifest.author || (manifest.authors || []).map((a) => a.name).join(', '),
@@ -344,7 +423,13 @@ function inspect(file) {
     entryCount: entries.length,
   };
   return attachPackIcon(result, zip, entries, {
-    roots: ['', overridesDir, '.minecraft', 'minecraft'],
+    roots: [
+      rootPrefix,
+      rootPrefix + overridesDir,
+      rootPrefix + '.minecraft',
+      rootPrefix + 'minecraft',
+      '', overridesDir, '.minecraft', 'minecraft',
+    ],
     explicit: [
       manifest.icon, manifest.logo, manifest.packIcon,
       manifest.launcherMeta && manifest.launcherMeta.icon,
@@ -363,6 +448,8 @@ async function importPack(file, info, hooks = {}) {
   const warnings = [];
   const mcDir = settingsLib.ensureGameDir();
   const { zip, entries } = readZip(file);
+  const signal = hooks.signal || null;
+  const rootPrefix = normalizeRootPrefix(info.rootPrefix);
 
   const baseName = (info.name || path.basename(file).replace(/\.(zip|mrpack)$/i, '')).replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 48) || '整合包实例';
   // 同名目录若还带导入标记（上次取消/中断），直接复用，已下载的 .part 可以续传
@@ -384,10 +471,52 @@ async function importPack(file, info, hooks = {}) {
   if (!resuming) instanceId = versionLib.uniqueInstanceId(mcDir, baseName);
   safe.assertVersionId(instanceId);
   const instanceDir = safe.safeJoin(path.join(mcDir, 'versions'), instanceId);
+  const instanceExisted = fs.existsSync(instanceDir);
+  const hadImportingMarker = fs.existsSync(path.join(instanceDir, '.swustmcl-importing'));
   await fsp.mkdir(instanceDir, { recursive: true });
   if (hooks.onInstance) hooks.onInstance(instanceId, instanceDir);
   const importingMarker = path.join(instanceDir, '.swustmcl-importing');
   try { fs.writeFileSync(importingMarker, new Date().toISOString(), 'utf8'); } catch {}
+
+  // 取消/失败时回滚这次导入：删除未完成实例目录、本次安装的临时原版底座和部分文件。
+  const temporaryBaseIds = new Set();
+  const rollbackIncompleteImport = () => {
+    try {
+      if (!instanceExisted || hadImportingMarker) {
+        fs.rmSync(instanceDir, { recursive: true, force: true });
+        log.info('已清理未完成的导入实例：' + instanceDir);
+      } else {
+        try { fs.unlinkSync(importingMarker); } catch {}
+      }
+    } catch (e) { log.warn('清理未完成导入实例失败：' + e.message); }
+    for (const baseId of temporaryBaseIds) {
+      try {
+        if (!baseId || path.basename(baseId) !== baseId) continue;
+        const baseDir = path.join(mcDir, 'versions', baseId);
+        if (!fs.existsSync(baseDir)) continue;
+        const hasMarker = fs.existsSync(path.join(baseDir, '.swustmcl-import-base'))
+          || fs.existsSync(path.join(baseDir, '.swustmcl-prism-base'));
+        if (!hasMarker) continue;
+        let usedByOthers = false;
+        try {
+          for (const d of fs.readdirSync(path.join(mcDir, 'versions'))) {
+            if (d === baseId || d === instanceId) continue;
+            try {
+              const j = JSON.parse(fs.readFileSync(path.join(mcDir, 'versions', d, `${d}.json`), 'utf8'));
+              if (j.inheritsFrom === baseId) { usedByOthers = true; break; }
+            } catch {}
+          }
+        } catch {}
+        if (!usedByOthers) {
+          fs.rmSync(baseDir, { recursive: true, force: true });
+          log.info('已清理导入临时底座：' + baseId);
+        }
+      } catch (e) { log.warn('清理导入临时底座失败：' + e.message); }
+    }
+  };
+
+  try {
+  throwIfAborted(signal);
 
   // ---------- Prism / MultiMC 实例导出（例如 GTNH 官方导入包） ----------
   if (info.format === 'prism') {
@@ -406,6 +535,7 @@ async function importPack(file, info, hooks = {}) {
       needBase = true;
     }
     if (needBase) {
+      temporaryBaseIds.add(pkg.mcVersion);
       // 首次导入时标记临时原版底座；即使安装中断，下次重试完成导入后也能清理掉它。
       if (!baseManaged && !fs.existsSync(baseDir)) {
         try {
@@ -418,6 +548,7 @@ async function importPack(file, info, hooks = {}) {
       if (!hooks.installVanilla) throw new Error('缺少原版安装器，无法安装 Prism/MultiMC 实例');
       const r = await hooks.installVanilla(pkg.mcVersion, (p) => report({ ...p, stage: 'base', percent: Math.min(45, Math.round((p.percent || 0) * 0.45)) }));
       if (!r.ok) throw new Error(`原版底座安装失败：${r.error}`);
+      throwIfAborted(signal);
     } else {
       log.info(`底座 ${pkg.mcVersion} 已存在，跳过`);
     }
@@ -455,7 +586,7 @@ async function importPack(file, info, hooks = {}) {
     }
     await persistInstancePackMeta(instanceDir, info);
     try { fs.unlinkSync(importingMarker); } catch {}
-    report({ stage: 'done', message: '导入完成', percent: 100 });
+    report({ stage: 'verify', message: '整合包文件导入完成，正在校验依赖…', percent: 97 });
     log.info(`Prism/MultiMC 实例导入完成：${instanceId}${warnings.length ? `（${warnings.length} 个警告）` : ''}`);
     return { id: instanceId, dir: instanceDir, warnings };
   }
@@ -469,6 +600,7 @@ async function importPack(file, info, hooks = {}) {
     const baseDir = path.join(mcDir, 'versions', info.mcVersion);
     const baseMarker = path.join(baseDir, '.swustmcl-import-base');
     if (needBase) {
+      temporaryBaseIds.add(info.mcVersion);
       report({ stage: 'base', message: `安装原版 ${info.mcVersion}`, percent: 2 });
       try {
         fs.mkdirSync(baseDir, { recursive: true });
@@ -478,6 +610,7 @@ async function importPack(file, info, hooks = {}) {
         const r = await hooks.installVanilla(info.mcVersion, (p) => report({ ...p, stage: 'base', percent: Math.min(45, Math.round((p.percent || 0) * 0.45)) }));
         if (!r.ok) throw new Error(`原版底座安装失败：${r.error}`);
       }
+      throwIfAborted(signal);
     } else {
       log.info(`底座 ${info.mcVersion} 已存在，跳过`);
     }
@@ -488,8 +621,10 @@ async function importPack(file, info, hooks = {}) {
         instanceId,
         (p) => report({ ...p, stage: 'loader', percent: 46 + Math.min(24, Math.round((p.percent || 0) * 0.24)) })
       );
+      throwIfAborted(signal);
     }
   }
+  throwIfAborted(signal);
 
   // ---------- 1.5 合并底座：一个整合包实例只占一个 versions 目录 ----------
   if (info.mcVersion) {
@@ -560,7 +695,7 @@ async function importPack(file, info, hooks = {}) {
         try {
           const names = fs.readdirSync(parentDir);
           const allowed = new Set([`${parentId}.json`, `${parentId}.jar`, '.swustmcl-import-base', '.swustmcl-prism-base']);
-          pureBase = names.length > 0 && names.every((n) => allowed.has(n));
+          pureBase = names.length > 0 && names.every((n) => allowed.has(n) || n === 'natives');
         } catch {}
         if (!usedByOthers && pureBase) {
           try {
@@ -575,113 +710,229 @@ async function importPack(file, info, hooks = {}) {
     }
   }
 
-  // ---------- 2. 解包 overrides ----------
+  // ---------- 2. 解析清单 + 解包 overrides ----------
+  const dl = info.files || [];
+  const todo = dl.filter((f) => (f.downloads && f.downloads.length) || (hooks.resolveCurseforgeFile && f.projectID));
+  let cfResolved = null;
+  if (hooks.resolveCurseforgeFiles) {
+    const cfItems = todo.filter((f) => f && f.projectID && f.fileID);
+    if (cfItems.length) {
+      report({ stage: 'resolve', message: `解析 CurseForge 文件信息 0/${cfItems.length} · 0%`, percent: 70, done: 0, total: cfItems.length });
+      try {
+        cfResolved = await hooks.resolveCurseforgeFiles(cfItems, {
+          signal,
+          onProgress: (p) => {
+            const doneCount = Math.min(cfItems.length, Number(p && p.done) || 0);
+            const totalCount = Number(p && p.total) || cfItems.length;
+            const pct = totalCount ? Math.round((doneCount / totalCount) * 100) : 0;
+            report({
+              stage: 'resolve',
+              message: `解析 CurseForge 文件信息 ${doneCount}/${totalCount} · ${pct}%`,
+              percent: 70 + Math.round((doneCount / Math.max(1, totalCount)) * 2),
+              done: doneCount,
+              total: totalCount,
+            });
+          },
+        });
+      } catch (e) {
+        if (e && e.aborted) throw e;
+        log.warn('CurseForge 批量解析不可用，回退逐文件解析：' + ((e && e.message) || e));
+      }
+    }
+  }
+  throwIfAborted(signal);
+
   const ov = info.overridesDir || (info.format === 'modrinth' ? 'overrides' : info.format === 'curseforge' ? (info.overridesDir || 'overrides') : '');
-  report({ stage: 'overrides', message: '解包实例文件', percent: 72 });
-  if (ov) {
-    const prefix = `${ov.replace(/\/+$/, '')}/`;
-    let count = 0;
+  const ovDir = safeRelativeDir(ov, '');
+  const extractItems = [];
+  if (ovDir) {
+    const prefix = `${rootPrefix}${ovDir}/`;
     for (const e of entries) {
-      const n = e.entryName.replace(/\\/g, '/');
-      if (!n.startsWith(prefix) || e.isDirectory) continue;
+      if (!e || e.isDirectory) continue;
+      const n = normalizeEntryPath(e.entryName);
+      if (!n.startsWith(prefix)) continue;
       const rel = n.slice(prefix.length);
       const safeRel = safe.safeEntryName(rel);
       if (!safeRel) continue;
-      const top = safeRel.split('/')[0];
-      if (SKIP_TOP.has(top)) continue; // 启动器数据 / 日志不覆盖
-      const dest = safe.safeJoin(instanceDir, safeRel);
-      await fsp.mkdir(path.dirname(dest), { recursive: true });
-      await fsp.writeFile(dest, e.getData());
-      count += 1;
+      if (SKIP_TOP.has(safeRel.split('/')[0])) continue; // 启动器数据 / 日志不覆盖
+      extractItems.push({ e, safeRel, size: Number(e.header && e.header.size) || 0 });
     }
-    log.info(`整合包 overrides 解包 ${count} 个文件 → ${instanceId}`);
   } else {
     // raw 格式：根目录即 .minecraft 内容，直接解到实例目录
-    let count = 0;
     for (const e of entries) {
-      const n = e.entryName.replace(/\\/g, '/');
-      if (e.isDirectory) continue;
-      const safeRel = safe.safeEntryName(n);
+      if (!e || e.isDirectory) continue;
+      const n = normalizeEntryPath(e.entryName);
+      if (rootPrefix && !n.startsWith(rootPrefix)) continue;
+      const rel = rootPrefix ? n.slice(rootPrefix.length) : n;
+      if (!rel) continue;
+      const safeRel = safe.safeEntryName(rel);
       if (!safeRel) continue;
       if (SKIP_TOP.has(safeRel.split('/')[0])) continue;
-      if (safeRel.endsWith('.json') && safeRel.includes('/versions/')) {
-        // 版本 JSON 保留相对结构
-      }
-      const dest = safe.safeJoin(instanceDir, safeRel);
-      await fsp.mkdir(path.dirname(dest), { recursive: true });
-      await fsp.writeFile(dest, e.getData());
-      count += 1;
+      extractItems.push({ e, safeRel, size: Number(e.header && e.header.size) || 0 });
     }
-    log.info(`裸目录整合包解包 ${count} 个文件 → ${instanceId}`);
+  }
+  report({ stage: 'overrides', message: `解包实例文件 0/${extractItems.length} · 0%`, percent: 72, done: 0, total: extractItems.length });
+  if (extractItems.length) {
+    const totalExtractBytes = extractItems.reduce((sum, item) => sum + item.size, 0);
+    const extractMeter = progressUtil.createRateMeter();
+    const ensuredDirs = new Map();
+    const ensureDir = (dir) => {
+      let task = ensuredDirs.get(dir);
+      if (!task) {
+        task = fsp.mkdir(dir, { recursive: true });
+        ensuredDirs.set(dir, task);
+        task.catch(() => ensuredDirs.delete(dir));
+      }
+      return task;
+    };
+    const extractThreads = Math.max(4, Math.min(16, ((os.cpus() || []).length || 4) * 2));
+    let extracted = 0;
+    let extractedBytes = 0;
+    let lastExtractEmit = 0;
+    const emitExtract = (force = false) => {
+      const now = Date.now();
+      extractMeter.update(extractedBytes, now, force);
+      if (!force && now - lastExtractEmit < 120) return;
+      lastExtractEmit = now;
+      const pct = extractItems.length ? Math.round((extracted / extractItems.length) * 100) : 100;
+      report({
+        stage: 'overrides',
+        message: `解包实例文件 ${extracted}/${extractItems.length} · ${pct}% · ${extractMeter.text()}`,
+        percent: 72 + Math.round((extracted / Math.max(1, extractItems.length)) * 6),
+        done: extracted,
+        total: extractItems.length,
+        bytes: extractedBytes,
+        totalBytes: totalExtractBytes,
+        speed: extractMeter.speed,
+        speedText: extractMeter.text(),
+      });
+    };
+    emitExtract(true);
+    await net.pool(extractItems, Math.min(extractThreads, extractItems.length), async (item) => {
+      throwIfAborted(signal);
+      const dest = safe.safeJoin(instanceDir, item.safeRel);
+      await ensureDir(path.dirname(dest));
+      await fsp.writeFile(dest, item.e.getData());
+      extracted += 1;
+      extractedBytes += item.size;
+      emitExtract();
+    });
+    emitExtract(true);
+    if (ovDir) log.info(`整合包 overrides 解包 ${extracted} 个文件 → ${instanceId}`);
+    else log.info(`裸目录整合包解包 ${extracted} 个文件 → ${instanceId}`);
+  } else if (ovDir) {
+    log.info(`整合包 overrides 解包 0 个文件 → ${instanceId}`);
   }
 
   // ---------- 3. 下载清单文件（Modrinth / MCBBS 直链；CF 由 hooks 提供） ----------
-  const dl = info.files || [];
-  const todo = dl.filter((f) => (f.downloads && f.downloads.length) || (hooks.resolveCurseforgeFile && f.projectID));
+  const totalFiles = todo.length;
   let done = 0;
-  const progress = new Map(); // rel -> 0..1
+  let loadedBytes = 0;
   let lastEmit = 0;
+  const fileProgress = new Map(); // rel -> 0..1
+  const downloadMeter = progressUtil.createRateMeter();
   const emitProgress = (force = false) => {
     const now = Date.now();
-    if (!force && now - lastEmit < 180) return;
+    downloadMeter.update(loadedBytes, now, force);
+    if (!force && now - lastEmit < 160) return;
     lastEmit = now;
     let sum = 0;
-    for (const v of progress.values()) sum += Math.min(1, v || 0);
-    const pct = 72 + Math.round((sum / Math.max(1, todo.length)) * 24);
-    // 找出正在下载的文件，展示 已下载/总大小
-    let active = '';
-    for (const [rel, frac] of progress) {
-      if (frac > 0 && frac < 1) {
-        const f = todo.find((x) => String(x.path).endsWith(rel.replace(/^.*?mods\//, 'mods/')));
-        const size = f ? f.size : 0;
-        if (size) active = ` · ${(frac * size / 1048576).toFixed(1)}/${(size / 1048576).toFixed(1)} MB`;
-        break;
-      }
-    }
-    report({ stage: 'files', message: `下载清单文件 ${done}/${todo.length}${active}`, percent: Math.min(96, pct) });
+    for (const v of fileProgress.values()) sum += Math.min(1, v || 0);
+    const fraction = totalFiles ? sum / totalFiles : 1;
+    const stagePct = totalFiles ? Math.round(fraction * 100) : 100;
+    report({
+      stage: 'files',
+      message: `下载清单文件 ${done}/${totalFiles} · ${stagePct}% · ${downloadMeter.text()} · ${progressUtil.formatBytes(loadedBytes)}`,
+      percent: Math.min(97, 78 + Math.round(fraction * 18)),
+      done,
+      total: totalFiles,
+      bytes: loadedBytes,
+      speed: downloadMeter.speed,
+      speedText: downloadMeter.text(),
+    });
   };
-  const signal = hooks.signal || null;
-  await net.pool(todo, net.effectiveDownloadConcurrency({ taskCount: todo.length, smallFileRatio: 0.7 }), async (f) => {
-    if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
-    let rel = safe.safeEntryName(f.path);
-    let cf = null;
-    // CurseForge manifest 只有 projectID/fileID，没有文件名：先解析出真实文件名与目标目录
-    if (!rel && f.projectID && hooks.resolveCurseforgeFile) {
-      try {
-        cf = await hooks.resolveCurseforgeFile(f.projectID, f.fileID);
+  if (totalFiles) {
+    emitProgress(true);
+    const smallCount = todo.filter((f) => {
+      const size = Number(f.size) || 0;
+      return !size || size <= 512 * 1024;
+    }).length;
+    const threads = net.effectiveDownloadConcurrency({
+      taskCount: totalFiles,
+      smallFileRatio: Math.max(0.7, smallCount / totalFiles),
+    });
+    await net.pool(todo, threads, async (f) => {
+      throwIfAborted(signal);
+      let rel = safe.safeEntryName(f.path);
+      let cf = null;
+      // CurseForge manifest 只有 projectID/fileID，没有文件名：先解析出真实文件名与目标目录
+      if (!rel && f.projectID && hooks.resolveCurseforgeFile) {
+        const cfKey = `${f.projectID}/${f.fileID}`;
+        if (cfResolved) cf = typeof cfResolved.get === 'function' ? cfResolved.get(cfKey) : cfResolved[cfKey];
+        if (!cf) {
+          try {
+            cf = await hooks.resolveCurseforgeFile(f.projectID, f.fileID);
+          } catch (e) {
+            if (e && e.aborted) throw e;
+            warnings.push(`CurseForge ${f.projectID}/${f.fileID}：${e.message}`);
+            fileProgress.set(`${f.projectID}/${f.fileID}`, 1);
+            emitProgress();
+            return;
+          }
+        }
         const sub = (cf && (cf.dir === 'shaderpacks' || cf.dir === 'resourcepacks')) ? cf.dir : 'mods';
         rel = cf && cf.fileName ? sub + '/' + cf.fileName : '';
-      } catch (e) {
-        if (e && e.aborted) throw e;
-        warnings.push(`CurseForge ${f.projectID}/${f.fileID}：${e.message}`);
+      }
+      if (!rel) {
+        fileProgress.set(`missing:${f.projectID || ''}/${f.fileID || ''}`, 1);
+        emitProgress();
         return;
       }
-    }
-    if (!rel) return;
-    const dest = safe.safeJoin(instanceDir, rel);
-    await fsp.mkdir(path.dirname(dest), { recursive: true });
-    report({ stage: 'files', message: `下载清单文件 ${done + 1}/${todo.length} · ${path.basename(rel)}`, percent: Math.min(96, 72 + Math.round((done / Math.max(1, todo.length)) * 24)) });
-    try {
-      if (cf) {
-        await netDownloadFirst(cf.urls || [], dest, cf.hashes || {}, cf.size || 0, signal, (n) => { progress.set(rel, cf.size ? n / cf.size : 0); emitProgress(); });
-      } else if (f.downloads && f.downloads.length) {
-        await netDownloadFirst(f.downloads || [], dest, f.hashes || {}, f.size || 0, signal, (n) => { progress.set(rel, f.size ? n / f.size : 0); emitProgress(); });
+      const dest = safe.safeJoin(instanceDir, rel);
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      const size = Number((cf && cf.size) || f.size) || 0;
+      let got = 0;
+      const onBytes = (n) => {
+        const prev = got;
+        if (n > 0) got += n;
+        else got = Math.max(0, got + n);
+        if (size > 0) got = Math.min(size, got);
+        loadedBytes += Math.max(0, got - prev);
+        if (size > 0) fileProgress.set(rel, Math.min(1, got / size));
+        else if (n > 0) fileProgress.set(rel, Math.min(0.95, (fileProgress.get(rel) || 0) + 0.05));
+        emitProgress();
+      };
+      try {
+        if (cf) {
+          await netDownloadFirst(cf.urls || [], dest, cf.hashes || {}, cf.size || 0, signal, onBytes);
+        } else if (f.downloads && f.downloads.length) {
+          await netDownloadFirst(f.downloads || [], dest, f.hashes || {}, f.size || 0, signal, onBytes);
+        }
+      } catch (e) {
+        if (e && e.aborted) throw e;
+        warnings.push(`${path.basename(rel)}：${e.message}`);
+        fileProgress.set(rel, 1);
+        emitProgress();
+        return;
       }
-    } catch (e) {
-      if (e && e.aborted) throw e;
-      warnings.push(`${path.basename(rel)}：${e.message}`);
-      return;
-    }
-    done += 1;
-    progress.set(rel, 1);
+      if (size > 0 && got < size) loadedBytes += size - got;
+      done += 1;
+      fileProgress.set(rel, 1);
+      emitProgress();
+    });
     emitProgress(true);
-  });
+  }
 
+  throwIfAborted(signal);
   try { fs.unlinkSync(importingMarker); } catch {}
-  report({ stage: 'done', message: '导入完成', percent: 100 });
+  report({ stage: 'verify', message: '整合包文件导入完成，正在校验依赖…', percent: 97 });
   await persistInstancePackMeta(instanceDir, info);
   log.info(`整合包导入完成：${instanceId}${warnings.length ? `（${warnings.length} 个警告）` : ''}`);
   return { id: instanceId, dir: instanceDir, warnings };
+  } catch (e) {
+    rollbackIncompleteImport();
+    throw e;
+  }
 }
 
 /** 依次尝试多个下载地址（镜像竞速在上层已由 net.download 处理） */

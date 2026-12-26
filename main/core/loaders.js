@@ -369,7 +369,32 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     }
   } catch {}
 
+  const cleanupCanceledVersionDirs = async () => {
+    try {
+      const versionsRoot = path.join(mcDir, 'versions');
+      const tempHint = loader === 'neoforge' ? loaderVersion : `${mc}-${loaderVersion}`;
+      for (const ent of await fsp.readdir(versionsRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory() || preexistingDirs.has(ent.name)) continue;
+        if (ent.name !== tempHint && !ent.name.includes(loaderVersion)) continue;
+        let referenced = false;
+        for (const other of await fsp.readdir(versionsRoot, { withFileTypes: true })) {
+          if (!other.isDirectory() || other.name === ent.name) continue;
+          try {
+            const j = JSON.parse(await fsp.readFile(path.join(versionsRoot, other.name, `${other.name}.json`), 'utf8'));
+            if (j && j.inheritsFrom === ent.name) { referenced = true; break; }
+          } catch {}
+        }
+        if (!referenced) {
+          await fsp.rm(path.join(versionsRoot, ent.name), { recursive: true, force: true });
+          log.info(`取消安装后清理临时加载器目录：${ent.name}`);
+        }
+      }
+    } catch {}
+  };
+
   if (result.aborted || (opts.signal && opts.signal.aborted)) {
+    try { await fsp.unlink(tmp); } catch {}
+    await cleanupCanceledVersionDirs();
     const err = new Error('已取消安装');
     err.aborted = true;
     throw err;

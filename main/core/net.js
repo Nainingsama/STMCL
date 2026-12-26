@@ -272,13 +272,13 @@ function effectiveDownloadConcurrency(meta = {}) {
   if (s.autoDownloadThreads !== false) {
     const cores = (os.cpus() && os.cpus().length) || 4;
     n = smallRatio > 0.5
-      ? Math.max(16, Math.min(32, cores * 4))
-      : Math.max(4, Math.min(16, cores * 2));
+      ? Math.max(24, Math.min(64, cores * 4))
+      : Math.max(6, Math.min(24, cores * 2));
   } else {
     n = Math.max(1, Math.min(32, Number(s.downloadThreads) || 16));
     if (smallRatio > 0.5) n = Math.min(32, n * 2);
   }
-  return Math.max(1, Math.min(32, taskCount, Math.round(n)));
+  return Math.max(1, Math.min(64, taskCount, Math.round(n)));
 }
 
 /** 边读边算哈希，不把整个文件读进内存 */
@@ -693,17 +693,30 @@ async function downloadLarge(url, dest, opts = {}) {
   return { size: total, skipped: false };
 }
 
-/** 受控并发执行，避免把带宽和句柄打满 */
+/**
+ * 受控并发执行，避免把带宽和句柄打满。
+ * 任一任务失败后不再派发新任务，并等待已在执行的任务收尾后再抛错，
+ * 这样上层取消/回滚目录时不会还有后台写入。
+ */
 async function pool(items, limit, worker) {
   const queue = items.slice();
-  const runners = new Array(Math.min(limit, queue.length)).fill(0).map(async () => {
+  let firstErr = null;
+  const count = Math.min(Math.max(1, Number(limit) || 1), queue.length);
+  const runners = new Array(count).fill(0).map(async () => {
     for (;;) {
+      if (firstErr) return;
       const item = queue.shift();
       if (item === undefined) return;
-      await worker(item);
+      try {
+        await worker(item);
+      } catch (e) {
+        if (!firstErr) firstErr = e;
+        return;
+      }
     }
   });
   await Promise.all(runners);
+  if (firstErr) throw firstErr;
 }
 
 module.exports = { fetchJson, download, downloadLarge, pool, fileSize, sleep, sha1File, sha256File, isZipFile, UA, setDoh, dohResolve, fetchViaDoh, setSpeedLimit, getSpeedLimit, effectiveDownloadConcurrency, sourceHealth, betterSource, recordSource, configureProxy, getProxyState, buildProxyInfo, getSystemProxyUrl, createTestDispatcher, undiciRequest, isAbortError };

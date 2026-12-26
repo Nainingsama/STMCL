@@ -13,6 +13,7 @@ const versionLib = require('./versions');
 const rules = require('./rules');
 const safe = require('./safe');
 const { isZipFile } = require('./net');
+const progressUtil = require('./progress');
 
 const osName = rules.OS_NAME;
 
@@ -251,12 +252,20 @@ async function ensureFabricApi(mcDir, id, onProgress, signal) {
   const dest = path.join(versionLib.instanceDir(mcDir, id), 'mods', file.filename || 'fabric-api.jar');
   const total = Number(file.size) || 0;
   let received = 0;
+  let lastEmit = 0;
+  const meter = progressUtil.createRateMeter();
   const reportBytes = (n) => {
     received += Number(n) || 0;
     if (!onProgress) return;
+    const now = Date.now();
+    meter.update(received, now);
+    if (now - lastEmit < 140 && (!total || received < total)) return;
+    lastEmit = now;
     const pct = total ? Math.min(99, Math.round((received / total) * 100)) : 0;
-    const msg = total ? `正在补齐 Fabric API… ${pct}%` : `正在补齐 Fabric API… ${(received / 1048576).toFixed(1)} MB`;
-    onProgress({ done: received, total: total || 0, bytes: true, message: msg });
+    const msg = total
+      ? `正在补齐 Fabric API… ${pct}% · ${meter.text()}`
+      : `正在补齐 Fabric API… ${(received / 1048576).toFixed(1)} MB · ${meter.text()}`;
+    onProgress({ done: received, total: total || 0, bytes: true, message: msg, percent: pct, speed: meter.speed, speedText: meter.text() });
   };
   let lastErr = null;
   for (const url of urls) {
