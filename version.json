@@ -1,26 +1,26 @@
 {
   "version": "1.0.4",
-  "notes": "1.0.4 正式版：整合包导入支持单层目录包裹 zip 与取消清理；导入、域整合包下载与发布新增百分比和实时速率；小文件并发、overrides 并行解包、CurseForge 批量解析和域发布批量上传优化；修复 1.8.9 Forge 窗口被隐藏、Fabric 重复 ASM 崩溃、域整合包旧实例识别与玩家数据保留、Forge/NeoForge 缺失库补全、下载卡顿及历史图标残留等问题。",
+  "notes": "1.0.4 正式版：整合包导入支持单层目录包裹 zip 与取消清理；导入、域整合包下载与发布新增百分比和实时速率；小文件并发、overrides 并行解包、CurseForge 批量解析和域发布批量上传优化；修复 1.8.9 Forge 窗口被隐藏、中文路径下无游戏内声音、Fabric 重复 ASM 崩溃、域整合包旧实例识别与玩家数据保留、Forge/NeoForge 缺失库补全、下载卡顿及历史图标残留等问题。",
   "assets": [
     {
       "kind": "app",
       "name": "app-1.0.4.zip",
-      "size": 125647514,
-      "sha256": "96151db2ee4476ccdad3b7a097d1e82b5727e64279cdf900019a35dbc4390507",
+      "size": 125647816,
+      "sha256": "6e21b637fa82ab7cff2173bd832c895c0d1a5d1a996bf26178bc233816418e76",
       "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4/app-1.0.4.zip"
     },
     {
       "kind": "portable",
       "name": "STMCL-1.0.4-win-x64.zip",
-      "size": 125652470,
-      "sha256": "771bde4257327e83e63241560d08521a36881a503b6e3e9f138d3570fd98f685",
+      "size": 125652772,
+      "sha256": "70a63b005d8fe0dfbf538ac28b8a872660ed4d71dc45caf295e630611a3b4d0b",
       "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4/STMCL-1.0.4-win-x64.zip"
     },
     {
       "kind": "setup",
       "name": "STMCL-1.0.4-Setup-x64.exe",
-      "size": 95014918,
-      "sha256": "1dea67b71615f03a146652f9f3b928c07e2b8e3c6eff747485ee80c827be071c",
+      "size": 95015253,
+      "sha256": "b5b5bace82ebf2cdb658c70e3d4c080d74cf84b97ddaa2ece88aa7f431b8fda0",
       "url": "https://github.com/Nainingsama/STMCL/releases/download/v1.0.4/STMCL-1.0.4-Setup-x64.exe"
     }
   ]

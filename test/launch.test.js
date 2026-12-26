@@ -100,6 +100,13 @@ async function run() {
     assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'pipe'], '仍需捕获 stdout/stderr 写入实例日志');
   });
 
+  await test('启动参数不强制 file.encoding（中文路径下 LWJGL OpenAL 仍可加载）', () => {
+    const built = launch.build('legacy-1.7.10', {});
+    assert.ok(!built.args.some((a) => a === '-Dfile.encoding=UTF-8'), '不能注入 -Dfile.encoding=UTF-8');
+    assert.ok(built.args.includes('-Dstdout.encoding=UTF-8'), '保留 stdout 编码参数');
+    assert.ok(built.args.includes('-Dstderr.encoding=UTF-8'), '保留 stderr 编码参数');
+  });
+
   await test('classpath 去重（Forge Duplicate key 防护）', () => {
     const meta = { libraries: [
       { name: 'a:lib:1.0', downloads: { artifact: { path: 'a/lib/1.0/lib-1.0.jar', url: 'https://libraries.minecraft.net/a/lib/1.0/lib-1.0.jar', size: 0, sha1: '' } } },

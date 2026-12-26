@@ -353,9 +353,11 @@ function build(id, options = {}) {
     jvm.push('-cp', classpath);
   }
 
-  if (!jvm.includes('-Dfile.encoding=UTF-8')) {
-    jvm.push('-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8');
-  }
+  // 不强制 -Dfile.encoding=UTF-8：Java 8 在 Windows 下会按该编码把 java.library.path
+  // 转给 LWJGL 的原生加载器，中文游戏路径会导致 OpenAL64.dll 找不到（游戏无声）。
+  // 保留 stdout/stderr 编码参数，日志仍按 UTF-8 输出与采集。
+  if (!jvm.some((a) => a.startsWith('-Dstdout.encoding='))) jvm.push('-Dstdout.encoding=UTF-8');
+  if (!jvm.some((a) => a.startsWith('-Dstderr.encoding='))) jvm.push('-Dstderr.encoding=UTF-8');
   if (loggingConfig) {
     jvm.push(`-Dlog4j.configurationFile=${loggingConfig}`);
     jvm.push('-Dlog4j2.formatMsgNoLookups=true');
