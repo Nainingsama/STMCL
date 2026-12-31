@@ -98,7 +98,56 @@ function setPublishToken(domainId, token) {
   return Boolean(value);
 }
 
-async function siteFetch(domain, pathname, { method = 'GET', token = '', body, timeout = 60000 } = {}) {
+function abortedUpload() {
+  const error = new Error('已取消上传');
+  error.aborted = true;
+  error.noRetry = true;
+  return error;
+}
+
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) throw abortedUpload();
+}
+
+function abortableDelay(ms, signal) {
+  if (!signal) return net.sleep(ms);
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortedUpload());
+      return;
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      cleanup();
+      reject(abortedUpload());
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function signalWithTimeout(timeout, signal) {
+  const timeoutSignal = AbortSignal.timeout(timeout);
+  if (!signal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([timeoutSignal, signal]);
+  const controller = new AbortController();
+  const abort = (source) => {
+    if (!controller.signal.aborted) controller.abort(source && source.reason);
+  };
+  if (signal.aborted) abort(signal);
+  else signal.addEventListener('abort', () => abort(signal), { once: true });
+  timeoutSignal.addEventListener('abort', () => abort(timeoutSignal), { once: true });
+  return controller.signal;
+}
+
+async function siteFetch(domain, pathname, { method = 'GET', token = '', body, timeout = 60000, signal } = {}) {
+  throwIfAborted(signal);
   const headers = { Accept: 'application/json' };
   if (token) headers['X-SWUSTMCL-Publish-Token'] = token;
   let payload;
@@ -117,12 +166,20 @@ async function siteFetch(domain, pathname, { method = 'GET', token = '', body, t
       method,
       headers,
       body: payload,
-      signal: AbortSignal.timeout(timeout),
+      signal: signalWithTimeout(timeout, signal),
     });
   } catch (e) {
+    if (signal && signal.aborted) throw abortedUpload();
     throw new Error(`连接皮肤站失败：${e.message}`);
   }
-  const text = await response.text();
+  throwIfAborted(signal);
+  let text;
+  try {
+    text = await response.text();
+  } catch (e) {
+    if (signal && signal.aborted) throw abortedUpload();
+    throw new Error(`读取皮肤站响应失败：${e.message}`);
+  }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch {}
   if (!response.ok) {
@@ -452,12 +509,14 @@ function writeMarker(instanceDir, marker) {
   fs.writeFileSync(path.join(instanceDir, MARKER), JSON.stringify(normalized, null, 2), 'utf8');
 }
 
-async function uploadBlob(domain, token, hash, file, size, onBytes) {
+async function uploadBlob(domain, token, hash, file, size, onBytes, signal) {
+  throwIfAborted(signal);
   const handle = await fsp.open(file, 'r');
   let offset = 0;
   let resets = 0;
   try {
     while (offset < size) {
+      throwIfAborted(signal);
       const length = Math.min(CHUNK, size - offset);
       const buffer = Buffer.allocUnsafe(length);
       const read = await handle.read(buffer, 0, length, offset);
@@ -465,11 +524,12 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
       let advance = false;
       let reset = false;
       for (let attempt = 0; attempt < 3 && !advance; attempt += 1) {
+        throwIfAborted(signal);
         try {
           const result = await siteFetch(
             domain,
             `/admin/pack/blob?hash=${hash}&offset=${offset}&total=${size}`,
-            { method: 'PUT', token, body: buffer, timeout: 120000 }
+            { method: 'PUT', token, body: buffer, timeout: 120000, signal }
           );
           if (result && result.done) {
             if (onBytes) onBytes(Math.max(0, size - offset));
@@ -479,6 +539,7 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
           if (onBytes) onBytes(length);
           advance = true;
         } catch (e) {
+          if ((signal && signal.aborted) || (e && e.aborted)) throw abortedUpload();
           if (attempt >= 2) throw e;
           if (/不连续|重新上传|校验失败/.test(String((e && e.message) || e))) {
             // 不能把当前分片直接按 offset=0 重发（内容与位置会错位）；
@@ -486,9 +547,10 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
             reset = true;
             break;
           }
-          await net.sleep(500 * (attempt + 1));
+          await abortableDelay(500 * (attempt + 1), signal);
         }
       }
+      throwIfAborted(signal);
       if (reset) {
         resets += 1;
         if (resets > 6) throw new Error('上传分片多次不连续，请稍后重试');
@@ -507,13 +569,15 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
  *   "SMBL" + uint32(count) + 重复 [64 字节 SHA-256 十六进制 + uint32(size) + 文件内容]
  * 旧版皮肤站插件没有该接口时由上层回退逐文件上传。
  */
-async function uploadBlobBatch(domain, token, items) {
+async function uploadBlobBatch(domain, token, items, signal) {
   if (!items.length) return;
+  throwIfAborted(signal);
   const header = Buffer.alloc(8);
   header.write('SMBL', 0, 'ascii');
   header.writeUInt32BE(items.length, 4);
   const parts = [header];
   for (const item of items) {
+    throwIfAborted(signal);
     if (!/^[0-9a-f]{64}$/.test(item.hash)) throw new Error('批量上传哈希不合法');
     const data = await fsp.readFile(item.file);
     if (data.length !== Number(item.size)) throw new Error(`文件已变化，请重新发布：${item.path || item.hash}`);
@@ -527,6 +591,7 @@ async function uploadBlobBatch(domain, token, items) {
     token,
     body: Buffer.concat(parts),
     timeout: 300000,
+    signal,
   });
   if (!result || result.done !== true) throw new Error('服务器未确认批量上传完成');
 }
@@ -594,12 +659,14 @@ async function publish(options) {
 
 async function publishLocked({
   domainId, dir, instanceId, serverId, policy, minJava, notes, name, description,
-  selectedFiles, manifestFiles, packId: packIdOverride, includeSettings, onProgress,
+  selectedFiles, manifestFiles, packId: packIdOverride, includeSettings, onProgress, signal,
 }) {
+  throwIfAborted(signal);
   const domain = requireSiteDomain(domainById(domainId));
   const token = publishToken(domain.id);
   if (!token) throw new Error('尚未配置发布令牌，请先在域管理生成令牌');
   const scan = await scanInstance(dir, instanceId);
+  throwIfAborted(signal);
   const hasSelection = Array.isArray(selectedFiles);
   const selected = hasSelection ? new Set(selectedFiles.map((item) => String(item))) : null;
   const instanceDir = versions.instanceDir(dir, instanceId);
@@ -642,20 +709,22 @@ async function publishLocked({
   let prepared;
   try {
     prepared = await siteFetch(domain, '/admin/pack/prepare', {
-      method: 'POST', token, body: payload, timeout: 120000,
+      method: 'POST', token, body: payload, timeout: 120000, signal,
     });
   } catch (error) {
+    if ((signal && signal.aborted) || (error && error.aborted)) throw abortedUpload();
     // 站点已删除旧整合包、但本地/清单还缓存着旧 packId 时，自动改成新建包重试。
     if (targetPackId && /不存在|not found|HTTP 404/i.test(String((error && error.message) || error))) {
       targetPackId = '';
       payload.packId = '';
       prepared = await siteFetch(domain, '/admin/pack/prepare', {
-        method: 'POST', token, body: payload, timeout: 120000,
+        method: 'POST', token, body: payload, timeout: 120000, signal,
       });
     } else {
       throw error;
     }
   }
+  throwIfAborted(signal);
   const packId = prepared.packId;
   const diff = prepared.diff || {};
   const missing = Array.isArray(diff.missing) ? diff.missing : [];
@@ -711,15 +780,17 @@ async function publishLocked({
   if (uploadItems.length) {
     emitUpload(true);
     const uploadSingle = async (item) => {
+      throwIfAborted(signal);
       await uploadBlob(domain, token, item.hash, item.file, item.size, (bytes) => {
         uploaded += Math.max(0, Number(bytes) || 0);
         emitUpload();
-      });
+      }, signal);
       completed += 1;
       emitUpload();
     };
     const uploadSingles = async (list) => {
       if (!list.length) return;
+      throwIfAborted(signal);
       const small = list.filter((item) => Number(item.size) <= BATCH_BLOB_MAX_FILE_SIZE).length;
       const limit = Math.max(
         4,
@@ -731,7 +802,8 @@ async function publishLocked({
       await net.pool(list, limit, uploadSingle);
     };
     const uploadBatch = async (batch) => {
-      await uploadBlobBatch(domain, token, batch);
+      throwIfAborted(signal);
+      await uploadBlobBatch(domain, token, batch, signal);
       for (const item of batch) {
         uploaded += Math.max(0, Number(item.size) || 0);
         completed += 1;
@@ -747,6 +819,7 @@ async function publishLocked({
       try {
         await uploadBatch(first);
       } catch (e) {
+        if ((signal && signal.aborted) || (e && e.aborted)) throw abortedUpload();
         const msg = String((e && e.message) || e);
         const unsupported = /HTTP\s*(404|405|501)|接口不存在|not\s*found|不支持|not implemented/i.test(msg);
         let recovered = false;
@@ -755,6 +828,7 @@ async function publishLocked({
             await uploadBatch(first);
             recovered = true;
           } catch (e2) {
+            if ((signal && signal.aborted) || (e2 && e2.aborted)) throw abortedUpload();
             log.warn('批量上传失败，回退逐文件上传：' + ((e2 && e2.message) || e2));
           }
         } else {
@@ -771,6 +845,7 @@ async function publishLocked({
         try {
           await uploadBatch(batch);
         } catch (e) {
+          if ((signal && signal.aborted) || (e && e.aborted)) throw abortedUpload();
           log.warn('批量上传中断，回退逐文件上传：' + ((e && e.message) || e));
           for (const item of batch) await uploadSingle(item);
         }
@@ -783,12 +858,14 @@ async function publishLocked({
       const remaining = [...batches.flat(), ...largeItems];
       if (remaining.length) await uploadSingles(remaining);
     }
+    throwIfAborted(signal);
     emitUpload(true);
   }
 
+  throwIfAborted(signal);
   if (onProgress) onProgress({ stage: 'commit', message: '正在提交新版本…', percent: 99 });
   const result = await siteFetch(domain, '/admin/pack/commit', {
-    method: 'POST', token, body: { ...payload, packId }, timeout: 120000,
+    method: 'POST', token, body: { ...payload, packId }, timeout: 120000, signal,
   });
   const packs = markerPacks(marker).filter(
     (entry) => !(entry.domainId === domain.id && entry.serverId === payload.serverId)

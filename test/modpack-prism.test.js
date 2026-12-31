@@ -340,6 +340,48 @@ async function run() {
     assert.deepEqual(requests[2].body, data.subarray(0, CHUNK), '重试必须发送第一块而不是上一块的内容');
   });
 
+  await test('分片上传可被信号取消', async () => {
+    const http = require('http');
+    const crypto = require('crypto');
+    const domainpacks = require('../main/core/domainpacks');
+    const data = Buffer.from('cancel-me');
+    const file = path.join(tmpRoot, 'cancel-blob.bin');
+    fs.writeFileSync(file, data);
+    const hash = crypto.createHash('sha256').update(data).digest('hex');
+    let seenResolve;
+    const seen = new Promise((resolve) => { seenResolve = resolve; });
+    const server = http.createServer((req, res) => {
+      req.on('data', () => {});
+      req.on('end', () => {
+        seenResolve();
+        // 故意不结束响应，模拟正在上传中的请求
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const controller = new AbortController();
+    let uploadError = null;
+    try {
+      const task = domainpacks._internal.uploadBlob(
+        { url: `http://127.0.0.1:${server.address().port}` },
+        'spt_test_token',
+        hash,
+        file,
+        data.length,
+        () => {},
+        controller.signal
+      );
+      await seen;
+      controller.abort();
+      try { await task; } catch (e) { uploadError = e; }
+    } finally {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    assert.ok(uploadError, '取消后上传应拒绝');
+    assert.equal(uploadError.aborted, true, '应标记为 aborted');
+    assert.ok(/已取消上传/.test(String(uploadError.message)), '错误信息应说明已取消上传');
+  });
+
   await test('整合包更新只替换必要文件并保留玩家光影、地图与投影', async () => {
     const crypto = require('crypto');
     const net = require('../main/core/net');

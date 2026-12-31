@@ -279,6 +279,8 @@
       let selected = defaultEssentialSelection(scan.files);
       let removed = new Set();
       let publishing = false;
+      let cancelRequested = false;
+      let publishCancelKey = '';
 
       const compareBox = h('div', { style: { marginTop: '8px' } });
       const removalWrap = h('div', {
@@ -818,7 +820,13 @@
       let cardText = null;
       let cardBar = null;
       let cardPct = null;
+      let cardStop = null;
       let lastProgress = null;
+      const stopBtn = h('button.btn.btn-danger', {
+        type: 'button',
+        style: { display: 'none' },
+        onclick: () => cancelPublish(),
+      }, '中断上传');
       const okBtn = h('button.btn.btn-primary.pressable', { onclick: () => submit() }, '开始发布');
       const cancelBtn = h('button.btn', { onclick: () => modal.close(false) }, '取消');
 
@@ -830,6 +838,7 @@
       };
 
       const applyProgress = (p) => {
+        if (cancelRequested) return;
         if (p) lastProgress = p;
         if (!lastProgress) return;
         const pct = percentOf(lastProgress);
@@ -849,18 +858,31 @@
         cardText = h('div.faint', { style: { minHeight: '22px', lineHeight: '1.7' } }, '准备发布…');
         cardBar = h('div.progress-bar', { style: { width: '0%' } });
         cardPct = h('span.pack-task-pct', null, '0%');
+        cardStop = h('button.btn.btn-ghost.btn-xs', {
+          type: 'button',
+          title: '中断本次上传',
+          onclick: (e) => {
+            e.stopPropagation();
+            cancelPublish();
+          },
+        }, '中断上传');
+        if (cancelRequested) {
+          cardStop.disabled = true;
+          cardStop.textContent = '取消中…';
+        }
         const close = h('button.iconbtn', {
           title: '收起（后台继续发布）',
           onclick: (e) => {
             e.stopPropagation();
             if (card) card.remove();
             card = null;
+            cardStop = null;
           },
         }, '×');
         card = h('div.task-card.pack-task-card', null,
           h('div.row', { style: { gap: '6px' } },
             h('div.task-title.grow', null, h('span.task-ico', null, '⬆'), '发布整合包', cardPct),
-            close,
+            h('div.pack-task-actions', null, cardStop, close),
           ),
           h('div.pack-task-body', null,
             cardText,
@@ -874,6 +896,7 @@
 
       const unsub = window.smcl.onDomainPackProgress((p) => {
         if (!p || p.task !== 'publish') return;
+        if (p.cancelKey && publishCancelKey && p.cancelKey !== publishCancelKey) return;
         applyProgress(p);
       });
 
@@ -901,6 +924,44 @@
           .join('\n');
       }
 
+      async function cancelPublish() {
+        if (!publishing || cancelRequested) return;
+        cancelRequested = true;
+        stopBtn.disabled = true;
+        stopBtn.textContent = '取消中…';
+        if (cardStop) {
+          cardStop.disabled = true;
+          cardStop.textContent = '取消中…';
+        }
+        progressWrap.style.display = 'block';
+        progressText.textContent = '正在中断上传…';
+        if (cardText) cardText.textContent = '正在中断上传…';
+        try {
+          const result = await window.smcl.cancelTask(publishCancelKey);
+          if ((!result || !result.ok) && publishing) {
+            cancelRequested = false;
+            stopBtn.disabled = false;
+            stopBtn.textContent = '中断上传';
+            if (cardStop) {
+              cardStop.disabled = false;
+              cardStop.textContent = '中断上传';
+            }
+            progressText.textContent = lastProgress?.message || '上传任务可能已结束';
+          }
+        } catch (e) {
+          if (!publishing) return;
+          cancelRequested = false;
+          stopBtn.disabled = false;
+          stopBtn.textContent = '中断上传';
+          if (cardStop) {
+            cardStop.disabled = false;
+            cardStop.textContent = '中断上传';
+          }
+          errorBox.textContent = '取消上传失败：' + messageOf(e);
+          errorBox.style.display = 'block';
+        }
+      }
+
       async function submit() {
         if (finished) { modal.close(true); return; }
         if (!servers.length) return window.Toast.warn('当前域还没有服务器，请先在域管理添加服务器');
@@ -916,21 +977,31 @@
         } else if (!selected.size) {
           return window.Toast.warn('请至少勾选一个要上传的文件或文件夹');
         }
+        const selectedServer = servers.find((server) => server.id === serverSel.value) || null;
+        const existingLocal = existingFor(serverSel.value);
+        if (selectedServer && selectedServer.pack && !existingLocal && !takeover.checked) {
+          return window.Toast.warn(`该服务器已绑定整合包「${selectedServer.pack.name}」，请先手动勾选“接管”，或选择其他服务器`);
+        }
+        const packId = !existingLocal && takeover.checked && selectedServer && selectedServer.pack
+          ? selectedServer.pack.id : '';
+        const manifestFiles = buildManifestFiles();
+        publishCancelKey = `domainpacks:publish:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+        cancelRequested = false;
+        lastProgress = null;
         publishing = true;
+        stopBtn.style.display = '';
+        stopBtn.disabled = false;
+        stopBtn.textContent = '中断上传';
         cancelBtn.textContent = '后台运行';
         cancelBtn.title = '关闭窗口，发布继续在后台进行';
         okBtn.disabled = true;
         okBtn.textContent = '发布中…';
         errorBox.style.display = 'none';
+        progressBar.style.width = '0%';
+        progressWrap.style.display = 'block';
+        progressText.textContent = '正在准备发布…';
+        if (card) cardText.textContent = '正在准备发布…';
         try {
-          const selectedServer = servers.find((server) => server.id === serverSel.value) || null;
-          const existingLocal = existingFor(serverSel.value);
-          if (selectedServer && selectedServer.pack && !existingLocal && !takeover.checked) {
-            return window.Toast.warn(`该服务器已绑定整合包「${selectedServer.pack.name}」，请先手动勾选“接管”，或选择其他服务器`);
-          }
-          const packId = !existingLocal && takeover.checked && selectedServer && selectedServer.pack
-            ? selectedServer.pack.id : '';
-          const manifestFiles = buildManifestFiles();
           const result = await window.smcl.domainPackPublish({
             domainId: domain.id,
             dir: instance.dir,
@@ -945,9 +1016,20 @@
             manifestFiles,
             packId,
             includeSettings: includeSettings.checked,
+            cancelKey: publishCancelKey,
           });
           finished = true;
           publishing = false;
+          cancelRequested = false;
+          publishCancelKey = '';
+          stopBtn.style.display = 'none';
+          stopBtn.disabled = false;
+          stopBtn.textContent = '中断上传';
+          if (cardStop) {
+            cardStop.style.display = 'none';
+            cardStop.disabled = false;
+            cardStop.textContent = '中断上传';
+          }
           const diff = result.diff || {};
           const summary = `发布成功：v${result.pack && result.pack.latestVersion ? result.pack.latestVersion : ''} · 新增 ${diff.added || 0} / 修改 ${diff.modified || 0} / 移动 ${diff.moved || 0} / 删除 ${diff.deleted || 0}`;
           progressBar.style.width = '100%';
@@ -957,7 +1039,7 @@
             cardPct.textContent = '100%';
             cardText.textContent = summary;
             setTimeout(() => {
-              if (card) { card.remove(); card = null; }
+              if (card) { card.remove(); card = null; cardStop = null; }
             }, 2200);
           }
           okBtn.textContent = '完成';
@@ -972,12 +1054,40 @@
           } catch {}
           window.app.reloadView();
         } catch (e) {
+          const message = messageOf(e);
+          const canceled = cancelRequested || /已取消上传/.test(message);
           publishing = false;
+          cancelRequested = false;
+          publishCancelKey = '';
           okBtn.disabled = false;
           okBtn.textContent = '开始发布';
           cancelBtn.textContent = '取消';
           cancelBtn.title = '';
-          const message = messageOf(e);
+          stopBtn.style.display = 'none';
+          stopBtn.disabled = false;
+          stopBtn.textContent = '中断上传';
+          if (cardStop) {
+            cardStop.style.display = 'none';
+            cardStop.disabled = false;
+            cardStop.textContent = '中断上传';
+          }
+          if (canceled) {
+            errorBox.style.display = 'none';
+            progressText.textContent = '已取消上传，未发布新版本';
+            if (card) {
+              card.classList.add('fail');
+              cardPct.textContent = '已取消';
+              cardText.textContent = '已取消上传，未发布新版本';
+              setTimeout(() => {
+                if (card) { card.remove(); card = null; cardStop = null; }
+              }, 2600);
+            }
+            if (modalClosed) {
+              window.Toast.info('已取消上传');
+              unsub();
+            }
+            return;
+          }
           errorBox.textContent = message;
           errorBox.style.display = 'block';
           if (card) {
@@ -1019,7 +1129,7 @@
           progressWrap,
           errorBox,
         ),
-        footer: [cancelBtn, okBtn],
+        footer: [stopBtn, cancelBtn, okBtn],
       });
       applySelectedServer();
       modal.then(() => {

@@ -2928,30 +2928,52 @@ ipcMain.handle('domainpacks:scan', async (_e, payload) => {
 let installedPacksCache = { at: 0, data: null };
 function invalidateInstalledPacksCache() { installedPacksCache = { at: 0, data: null }; }
 ipcMain.handle('domainpacks:publish', async (_e, payload) => {
-  const result = await core.domainpacks.publish({
-    domainId: String((payload && payload.domainId) || ''),
-    dir: String((payload && payload.dir) || ''),
-    instanceId: String((payload && payload.instanceId) || ''),
-    serverId: String((payload && payload.serverId) || ''),
-    policy: String((payload && payload.policy) || 'optional'),
-    minJava: Number((payload && payload.minJava) || 0),
-    notes: String((payload && payload.notes) || ''),
-    name: String((payload && payload.name) || ''),
-    description: String((payload && payload.description) || ''),
-    selectedFiles: Array.isArray(payload && payload.files) ? payload.files.map(String) : undefined,
-    manifestFiles: Array.isArray(payload && payload.manifestFiles)
-      ? payload.manifestFiles.map((file) => ({
-        path: String((file && file.path) || ''),
-        hash: String((file && file.hash) || ''),
-        size: Number((file && file.size) || 0),
-      }))
-      : undefined,
-    packId: String((payload && payload.packId) || ''),
-    includeSettings: Boolean(payload && payload.includeSettings),
-    onProgress: (progress) => send('domainpacks:progress', { ...progress, task: 'publish' }),
-  });
-  invalidateInstalledPacksCache();
-  return result;
+  const domainId = String((payload && payload.domainId) || '');
+  const serverId = String((payload && payload.serverId) || '');
+  const cancelKey = String((payload && payload.cancelKey) || 'domainpacks:publish');
+  const ctl = startTask(cancelKey);
+  try {
+    const result = await core.domainpacks.publish({
+      domainId,
+      dir: String((payload && payload.dir) || ''),
+      instanceId: String((payload && payload.instanceId) || ''),
+      serverId,
+      policy: String((payload && payload.policy) || 'optional'),
+      minJava: Number((payload && payload.minJava) || 0),
+      notes: String((payload && payload.notes) || ''),
+      name: String((payload && payload.name) || ''),
+      description: String((payload && payload.description) || ''),
+      selectedFiles: Array.isArray(payload && payload.files) ? payload.files.map(String) : undefined,
+      manifestFiles: Array.isArray(payload && payload.manifestFiles)
+        ? payload.manifestFiles.map((file) => ({
+          path: String((file && file.path) || ''),
+          hash: String((file && file.hash) || ''),
+          size: Number((file && file.size) || 0),
+        }))
+        : undefined,
+      packId: String((payload && payload.packId) || ''),
+      includeSettings: Boolean(payload && payload.includeSettings),
+      signal: ctl.signal,
+      onProgress: (progress) => send('domainpacks:progress', {
+        ...progress,
+        task: 'publish',
+        cancelKey,
+        domainId,
+        serverId,
+      }),
+    });
+    invalidateInstalledPacksCache();
+    return result;
+  } catch (e) {
+    if (ctl.signal.aborted || (e && e.aborted)) {
+      const error = new Error('已取消上传');
+      error.aborted = true;
+      throw error;
+    }
+    throw e;
+  } finally {
+    endTask(cancelKey, ctl);
+  }
 });
 ipcMain.handle('domainpacks:published', (_e, payload) => core.domainpacks.publishedPack(
   String((payload && payload.domainId) || ''),
