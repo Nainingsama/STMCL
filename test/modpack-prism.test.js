@@ -236,6 +236,110 @@ async function run() {
     assert.ok(repair.check(mcDir, 'Test GTNH').ok, '恢复后依赖体检应通过');
   });
 
+  await test('发布扫描包含 NeoForge 本地生成库，安装后恢复到共享 libraries', async () => {
+    const domainpacks = require('../main/core/domainpacks');
+    const id = 'NeoForge Local Libs Test';
+    const inst = path.join(mcDir, 'versions', id);
+    fs.mkdirSync(path.join(inst, 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(inst, 'mods', 'test.jar'), smallJar());
+    fs.writeFileSync(path.join(inst, `${id}.json`), JSON.stringify({
+      id,
+      type: 'release',
+      mainClass: 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+      arguments: {
+        game: [
+          '--fml.mcVersion', '1.21.1',
+          '--fml.neoFormVersion', '20240808.144430',
+          '--fml.neoForgeVersion', '21.1.248',
+        ],
+        jvm: [],
+      },
+      libraries: [],
+    }));
+    const localLibs = {
+      'net/neoforged/neoforge/21.1.248/neoforge-21.1.248-client.jar': Buffer.from('neo-client'),
+      'net/neoforged/neoforge/21.1.248/neoforge-21.1.248-universal.jar': Buffer.from('neo-universal'),
+      'net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar': Buffer.from('neo-srg'),
+      'net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-extra.jar': Buffer.from('neo-extra'),
+    };
+    for (const [rel, data] of Object.entries(localLibs)) {
+      const p = path.join(mcDir, 'libraries', rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, data);
+    }
+    const scan = await domainpacks.scanInstance(mcDir, id);
+    for (const rel of Object.keys(localLibs)) {
+      assert.ok(scan.files.some((item) => item.path === `libraries/${rel}`), '发布扫描应包含 ' + rel);
+    }
+    // 模拟玩家下载：包内 libraries/ 落到实例目录，共享 libraries 里还没有这些文件
+    for (const [rel, data] of Object.entries(localLibs)) {
+      const packed = path.join(inst, 'libraries', rel);
+      fs.mkdirSync(path.dirname(packed), { recursive: true });
+      fs.writeFileSync(packed, data);
+      fs.unlinkSync(path.join(mcDir, 'libraries', rel));
+    }
+    const meta = JSON.parse(fs.readFileSync(path.join(inst, `${id}.json`), 'utf8'));
+    const copied = await domainpacks.materializeLocalLibraries(mcDir, inst, meta);
+    assert.equal(copied, 4, '应恢复 4 个 NeoForge 本地库到共享 libraries');
+    for (const [rel, data] of Object.entries(localLibs)) {
+      assert.deepEqual(fs.readFileSync(path.join(mcDir, 'libraries', rel)), data, '恢复内容应一致：' + rel);
+    }
+  });
+
+  await test('分片上传遇到 409 后从文件头重发正确分片', async () => {
+    const http = require('http');
+    const crypto = require('crypto');
+    const domainpacks = require('../main/core/domainpacks');
+    const CHUNK = 8 * 1024 * 1024;
+    const data = Buffer.alloc(CHUNK + 1024);
+    for (let i = 0; i < data.length; i += 1) data[i] = i % 251;
+    const file = path.join(tmpRoot, 'retry-blob.bin');
+    fs.writeFileSync(file, data);
+    const hash = crypto.createHash('sha256').update(data).digest('hex');
+    const requests = [];
+    let failedOnce = false;
+    const server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const url = new URL(req.url, 'http://127.0.0.1');
+        const offset = Number(url.searchParams.get('offset'));
+        requests.push({ offset, body });
+        res.setHeader('Content-Type', 'application/json');
+        if (offset === CHUNK && !failedOnce) {
+          failedOnce = true;
+          res.statusCode = 409;
+          res.end(JSON.stringify({ ok: false, error: { code: 'upload_gap', message: '上传分片不连续，请重新上传' } }));
+          return;
+        }
+        if (failedOnce && offset === 0) {
+          res.end(JSON.stringify({ ok: true, data: { done: true, size: data.length } }));
+          return;
+        }
+        res.end(JSON.stringify({ ok: true, data: { done: false, received: offset + body.length } }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await domainpacks._internal.uploadBlob(
+        { url: `http://127.0.0.1:${server.address().port}` },
+        'spt_test_token',
+        hash,
+        file,
+        data.length,
+        () => {}
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    assert.equal(requests.length, 3, '第一块 + 第二块失败 + 重新上传第一块');
+    assert.equal(requests[0].offset, 0);
+    assert.equal(requests[1].offset, CHUNK);
+    assert.equal(requests[2].offset, 0, '失败后应从 offset=0 重试');
+    assert.deepEqual(requests[2].body, data.subarray(0, CHUNK), '重试必须发送第一块而不是上一块的内容');
+  });
+
   await test('整合包更新只替换必要文件并保留玩家光影、地图与投影', async () => {
     const crypto = require('crypto');
     const net = require('../main/core/net');

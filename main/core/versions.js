@@ -614,8 +614,42 @@ function uniqueInstanceId(mcDir, base, options = {}) {
   return `${name}-${Date.now()}`;
 }
 
+/**
+ * NeoForge 运行所需的本地生成库：安装器生成这些 jar 后，FML 会按
+ * `-DlibraryDirectory` 与 `--fml.neoForgeVersion` / `--fml.neoFormVersion`
+ * 从 libraries 目录直接查找，不会把它们写进版本 JSON 的 libraries 列表。
+ * 发布整合包时必须一并打包，否则其他玩家启动会报 neoforge/minecraft MISSING。
+ */
+function neoForgeLocalLibraries(meta) {
+  const args = (meta && meta.arguments && meta.arguments.game) || [];
+  const arg = (key) => {
+    for (let i = 0; i < args.length - 1; i += 1) {
+      if (args[i] === key && typeof args[i + 1] === 'string') return args[i + 1];
+    }
+    return '';
+  };
+  const clean = (value) => (/^[0-9A-Za-z._-]+$/.test(String(value || '')) ? String(value) : '');
+  const mc = clean(arg('--fml.mcVersion'));
+  const neoform = clean(arg('--fml.neoFormVersion'));
+  let loaderVersion = clean(arg('--fml.neoForgeVersion'));
+  if (!loaderVersion) {
+    const hit = ((meta && meta.libraries) || [])
+      .map((lib) => String((lib && lib.name) || ''))
+      .find((name) => name.startsWith('net.neoforged:neoforge:'));
+    if (hit) loaderVersion = clean(hit.split(':')[2] || '');
+  }
+  if (!mc || !neoform || !loaderVersion) return [];
+  const client = `${mc}-${neoform}`;
+  return [
+    { kind: 'client', rel: `net/neoforged/neoforge/${loaderVersion}/neoforge-${loaderVersion}-client.jar` },
+    { kind: 'universal', rel: `net/neoforged/neoforge/${loaderVersion}/neoforge-${loaderVersion}-universal.jar` },
+    { kind: 'srg', rel: `net/minecraft/client/${client}/client-${client}-srg.jar` },
+    { kind: 'extra', rel: `net/minecraft/client/${client}/client-${client}-extra.jar` },
+  ];
+}
+
 module.exports = {
   getManifest, guessMcVersion, pclMcVersion, getVersionMeta, listInstalled, loadVersionJson,
   instanceDir, readJson, loaderOf, dirSize, uniqueInstanceId, packIconDataUrl, dedupeLibraries,
-  ymclLayout, resourceDirOf, logConfigDirOf, clientJarPath,
+  ymclLayout, resourceDirOf, logConfigDirOf, clientJarPath, neoForgeLocalLibraries,
 };

@@ -260,6 +260,19 @@ function collectLocalLibraryFiles(mcDir, meta) {
     seen.add(packPath);
     out.push({ path: packPath, file: full, size: stat.size });
   }
+  // NeoForge 的 client / universal / srg / extra 是安装器生成、FML 从 libraries 目录直接读取的本地库，
+  // 版本 JSON 不会列出来；发布时必须一起收集，否则别人下载整合包后 FML 找不到 neoforge/minecraft 本体。
+  for (const extra of versions.neoForgeLocalLibraries(meta)) {
+    const packPath = `libraries/${extra.rel}`;
+    if (seen.has(packPath)) continue;
+    let full;
+    try { full = safe.safeJoin(libRoot, extra.rel); } catch { continue; }
+    let stat;
+    try { stat = fs.statSync(full); } catch { continue; }
+    if (!stat.isFile() || !stat.size) continue;
+    seen.add(packPath);
+    out.push({ path: packPath, file: full, size: stat.size });
+  }
   return out;
 }
 
@@ -285,6 +298,33 @@ async function materializeLocalLibraries(mcDir, instanceDir, versionJson) {
     let srcStat;
     try { srcStat = await fsp.stat(src); } catch { continue; }
     if (!srcStat.isFile()) continue;
+    let need = true;
+    try {
+      const destStat = await fsp.stat(dest);
+      need = destStat.size !== srcStat.size;
+    } catch {
+      need = true;
+    }
+    if (!need) continue;
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    await fsp.copyFile(src, dest);
+    copied += 1;
+  }
+  // NeoForge 本地生成库（client / universal / srg / extra）不写在 versionJson.libraries 里，
+  // 但 FML 会从共享 libraries 按固定 Maven 路径直接读取；整合包内携带时复制过去。
+  for (const extra of versions.neoForgeLocalLibraries(versionJson)) {
+    const rel = extra.rel;
+    let src;
+    let dest;
+    try {
+      src = safe.safeJoin(instanceDir, 'libraries', rel);
+      dest = safe.safeJoin(libRoot, rel);
+    } catch {
+      continue;
+    }
+    let srcStat;
+    try { srcStat = await fsp.stat(src); } catch { continue; }
+    if (!srcStat.isFile() || !srcStat.size) continue;
     let need = true;
     try {
       const destStat = await fsp.stat(dest);
@@ -415,6 +455,7 @@ function writeMarker(instanceDir, marker) {
 async function uploadBlob(domain, token, hash, file, size, onBytes) {
   const handle = await fsp.open(file, 'r');
   let offset = 0;
+  let resets = 0;
   try {
     while (offset < size) {
       const length = Math.min(CHUNK, size - offset);
@@ -422,6 +463,7 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
       const read = await handle.read(buffer, 0, length, offset);
       if (read.bytesRead !== length) throw new Error('读取本地文件失败');
       let advance = false;
+      let reset = false;
       for (let attempt = 0; attempt < 3 && !advance; attempt += 1) {
         try {
           const result = await siteFetch(
@@ -430,7 +472,7 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
             { method: 'PUT', token, body: buffer, timeout: 120000 }
           );
           if (result && result.done) {
-            if (onBytes) onBytes(size - offset);
+            if (onBytes) onBytes(Math.max(0, size - offset));
             return;
           }
           offset += length;
@@ -438,10 +480,22 @@ async function uploadBlob(domain, token, hash, file, size, onBytes) {
           advance = true;
         } catch (e) {
           if (attempt >= 2) throw e;
-          if (/不连续|重新上传|校验失败/.test(e.message)) offset = 0;
+          if (/不连续|重新上传|校验失败/.test(String((e && e.message) || e))) {
+            // 不能把当前分片直接按 offset=0 重发（内容与位置会错位）；
+            // 跳出内层重试，回到外层从文件头重新读取正确分片。
+            reset = true;
+            break;
+          }
           await net.sleep(500 * (attempt + 1));
         }
       }
+      if (reset) {
+        resets += 1;
+        if (resets > 6) throw new Error('上传分片多次不连续，请稍后重试');
+        offset = 0;
+        continue;
+      }
+      if (!advance) throw new Error('上传分片失败，请重试');
     }
   } finally {
     await handle.close();
@@ -521,7 +575,24 @@ function normalizeManifestFiles(manifestFiles, scan) {
   return out;
 }
 
-async function publish({
+const activePublishLocks = new Set();
+
+async function publish(options) {
+  const domain = requireSiteDomain(domainById(options && options.domainId));
+  const serverId = String((options && options.serverId) || '');
+  const key = `${domain.id}|${serverId}`;
+  if (activePublishLocks.has(key)) {
+    throw new Error('该服务器已有一个整合包正在发布上传，请等待当前发布完成后再试');
+  }
+  activePublishLocks.add(key);
+  try {
+    return await publishLocked(options);
+  } finally {
+    activePublishLocks.delete(key);
+  }
+}
+
+async function publishLocked({
   domainId, dir, instanceId, serverId, policy, minJava, notes, name, description,
   selectedFiles, manifestFiles, packId: packIdOverride, includeSettings, onProgress,
 }) {
@@ -1167,5 +1238,5 @@ module.exports = {
   markerActive,
   apiBase,
   domainById,
-  _internal: { uploadBlobBatch, planBlobBatches },
+  _internal: { uploadBlob, uploadBlobBatch, planBlobBatches, activePublishLocks },
 };
