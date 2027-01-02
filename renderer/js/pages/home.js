@@ -158,6 +158,12 @@
   function openInstancePicker(anchor, select, opts = {}) {
     const list = window.Store.state.installed || [];
     if (!list.length) { window.Toast.warn('还没有可启动的实例，先去「下载」装一个吧'); return; }
+    // 下拉选项可能在实例列表异步到达前生成（只剩占位 option）：打开前先按最新列表补齐
+    const hasOption = (val) => Array.prototype.some.call(select.options || [], (o) => o.value === val);
+    if (!select.value || !hasOption(select.value)) {
+      fillVersions(select);
+      if (!opts.onPick) paintVersionTrigger(select);
+    }
     let chosen = select.value || instKey(list[0]);
     const search = h('input.input', { placeholder: '搜索实例…', oninput: () => draw() });
     const rowsBox = h('div.inst-list');
@@ -178,9 +184,13 @@
       for (const v of rows) {
         rowsBox.append(h('div.inst-row' + (instKey(v) === chosen ? '.chosen' : ''), {
           onclick: () => {
-            chosen = instKey(v);
-            select.value = instKey(v);
+            const key = instKey(v);
+            chosen = key;
             window.setLaunchTarget(v.id, v.dir);
+            select.value = key;
+            // 实例列表可能是在页面渲染之后异步到达的，旧 select 里还没有该选项，
+            // 直接赋值会变成空字符串导致下面仍显示「暂无实例」；按最新列表重建选项。
+            if (select.value !== key) fillVersions(select);
             if (opts.onPick) opts.onPick();
             else paintVersionTrigger(select);
             close();
@@ -2418,6 +2428,12 @@
     if (!home._subscribed) {
       home._subscribed = true;
       window.Store.on('installed', () => {
+        // 信息主页：实例列表异步刷新后同步隐藏 select 的选项与当前显示，否则会停留在「暂无实例」
+        if (home._renderedMode === 'info' && els.versionSelect && els.versionSelect.isConnected
+          && (!rootEl2 || rootEl2.contains(els.versionSelect))) {
+          fillVersions(els.versionSelect);
+          paintVersionTrigger(els.versionSelect);
+        }
         if (home._recentRefresh) home._recentRefresh();
         if (home._pinnedRefresh) home._pinnedRefresh();
         if (window.Store.state.view === 'home') refreshServerCard(false);
