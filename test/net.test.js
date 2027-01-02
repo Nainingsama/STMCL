@@ -180,6 +180,30 @@ async function run() {
     }
   });
 
+  await test('并发下载同一目标文件排队：共用 .part 不会互相覆盖', async () => {
+    const content = Buffer.concat([ZIP_HEAD, crypto.randomBytes(8192)]);
+    let hits = 0;
+    const srv = await serve(18326, (req, res) => {
+      hits += 1;
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Length': content.length });
+        res.end(content);
+      }, 120);
+    });
+    const dest = path.join(tmp, 'same-dest.jar');
+    try {
+      const results = await Promise.all([
+        net.download('http://127.0.0.1:18326/a', dest, { expectZip: true, retries: 0, timeout: 5000, idleTimeout: 3000 }),
+        net.download('http://127.0.0.1:18326/b', dest, { expectZip: true, retries: 0, timeout: 5000, idleTimeout: 3000 }),
+      ]);
+      assert.equal(hits, 1, '同一目标文件的并发下载应排队，只发一次网络请求');
+      assert.ok(fs.readFileSync(dest).equals(content), '文件内容应完整');
+      assert.ok(results.some((r) => r && r.skipped), '后到的任务应走增量跳过');
+    } finally {
+      srv.close();
+    }
+  });
+
   await test('代理信息解析与连接测试目标', () => {
     const direct = net.buildProxyInfo({ proxyMode: 'direct' });
     assert.equal(direct.mode, 'direct');

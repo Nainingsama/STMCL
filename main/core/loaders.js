@@ -12,12 +12,14 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 
+const AdmZip = require('adm-zip');
 const net = require('./net');
-const mirror = require('./mirror');
 const safe = require('./safe');
 const settingsLib = require('./settings');
 const versionLib = require('./versions');
 const javaLib = require('./java');
+const progressUtil = require('./progress');
+const repairLib = require('./repair');
 const log = require('./log');
 
 const FABRIC_META = (mc, loader) => `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(mc)}/${encodeURIComponent(loader)}/profile/json`;
@@ -30,6 +32,7 @@ const NEOFORGE_META = 'https://maven.neoforged.net/api/maven/versions/releases/n
 const NEOFORGE_META_MIRROR = 'https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml';
 const NEOFORGE_INSTALLER_MIRROR = (lv) => `https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/${lv}/neoforge-${lv}-installer.jar`;
 const FORGE_INSTALLER = (mc, lv) => `https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/${mc}-${lv}/forge-${mc}-${lv}-installer.jar`;
+const FORGE_INSTALLER_OFFICIAL = (mc, lv) => `https://maven.minecraftforge.net/net/minecraftforge/forge/${mc}-${lv}/forge-${mc}-${lv}-installer.jar`;
 const NEOFORGE_INSTALLER = (lv) => `https://maven.neoforged.net/releases/net/neoforged/neoforge/${lv}/neoforge-${lv}-installer.jar`;
 
 const loaderListCache = new Map(); // key: loader|mc -> {time, data}（60 秒缓存）
@@ -233,6 +236,59 @@ async function installFabricQuilt(loader, mc, loaderVersion, instanceId, source,
  * 安装 Forge / NeoForge：下载 installer.jar → 用本机 Java 静默安装。
  * @returns {Promise<{ok:boolean, id:string, needsVanilla:boolean, log:string[]}>}
  */
+function readInstallerLibraries(jarPath) {
+  const out = [];
+  try {
+    const zip = new AdmZip(jarPath);
+    const take = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const lib of list) {
+        if (lib && typeof lib === 'object' && lib.name) out.push(lib);
+      }
+    };
+    for (const name of ['version.json', 'install_profile.json']) {
+      let j = null;
+      try { j = JSON.parse(zip.readAsText(name) || 'null'); } catch {}
+      if (!j) continue;
+      take(j.libraries);
+      if (j.version) take(j.version.libraries);
+      if (j.versionInfo) take(j.versionInfo.libraries);
+    }
+  } catch {}
+  return out;
+}
+
+/**
+ * 把安装器内嵌 JSON 里的官方 Maven 地址改写到 BMCLAPI。
+ * 配合启动前的依赖库预下载：正常情况下安装器只会校验本地文件跳过联网；
+ * 万一仍有漏网/损坏文件需要下载，也不会再卡在不可达的 maven.neoforged.net 上逐个超时。
+ */
+function patchInstallerJar(jarPath) {
+  let changed = false;
+  try {
+    const zip = new AdmZip(jarPath);
+    for (const name of ['version.json', 'install_profile.json']) {
+      let txt = '';
+      try { txt = zip.readAsText(name); } catch { continue; }
+      if (!txt) continue;
+      const next = txt
+        .replace(/https:\/\/maven\.neoforged\.net\/(?:releases|snapshots)\//g, 'https://bmclapi2.bangbang93.com/maven/')
+        .replace(/https:\/\/maven\.minecraftforge\.net\//g, 'https://bmclapi2.bangbang93.com/maven/')
+        .replace(/https:\/\/files\.minecraftforge\.net\/maven\//g, 'https://bmclapi2.bangbang93.com/maven/')
+        .replace(/https:\/\/mirrors\.neoforged\.net/g, 'https://bmclapi2.bangbang93.com/maven');
+      if (next !== txt) {
+        zip.updateFile(name, Buffer.from(next, 'utf8'));
+        changed = true;
+      }
+    }
+    if (changed) {
+      const patched = `${jarPath}.patch`;
+      zip.writeZip(patched);
+      fs.renameSync(patched, jarPath);
+    }
+  } catch {}
+}
+
 async function installForgeLike(loader, mc, loaderVersion, instanceId, source, onProgress, opts = {}) {
   const report = (p) => onProgress && onProgress(p);
   const mcDir = opts.mcDir ? path.resolve(String(opts.mcDir)) : ensureMcDir();
@@ -248,19 +304,97 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     needsVanilla = true;
   }
 
-  const url = loader === 'neoforge' ? NEOFORGE_INSTALLER(loaderVersion) : FORGE_INSTALLER(mc, loaderVersion);
-  const urlAlt = loader === 'neoforge' ? NEOFORGE_INSTALLER_MIRROR(loaderVersion) : url;
-  report({ stage: 'download', message: '下载安装器', percent: 15 });
-  try {
-    await net.download(mirror.rewrite(url, source), tmp, { expectZip: true, retries: 1, timeout: 120000, signal: opts.signal });
-  } catch (e1) {
-    if (e1 && (e1.aborted || (opts.signal && opts.signal.aborted))) throw e1;
-    steps.push('主源下载失败，切换镜像: ' + e1.message);
-    await net.download(loader === 'neoforge' ? urlAlt : mirror.rewrite(url, alt0(source)), tmp, { expectZip: true, retries: 2, timeout: 180000, signal: opts.signal });
+  // 国内直连 maven.neoforged.net 常常连不上（之前要先等超时才切镜像）；安装器一律先走 BMCLAPI 镜像，
+  // 失败再回退官方源。下载过程上报字节数与速率，长任务不会看起来卡死。
+  const mirrorUrl = loader === 'neoforge' ? NEOFORGE_INSTALLER_MIRROR(loaderVersion) : FORGE_INSTALLER(mc, loaderVersion);
+  const officialUrl = loader === 'neoforge' ? NEOFORGE_INSTALLER(loaderVersion) : FORGE_INSTALLER_OFFICIAL(mc, loaderVersion);
+  const installerUrls = [mirrorUrl, officialUrl];
+  report({ stage: 'download', message: '下载安装器…', percent: 15 });
+  let gotBytes = 0;
+  const installerMeter = progressUtil.createRateMeter();
+  let lastInstallerEmit = 0;
+  let installerErr = null;
+  for (const u of installerUrls) {
+    if (opts.signal && opts.signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
+    try {
+      gotBytes = 0;
+      installerMeter.reset(0);
+      await net.download(u, tmp, {
+        expectZip: true,
+        retries: 0,
+        timeout: 10000,
+        idleTimeout: 10000,
+        signal: opts.signal,
+        onBytes: (n) => {
+          gotBytes = Math.max(0, gotBytes + (Number(n) || 0));
+          const now = Date.now();
+          installerMeter.update(gotBytes, now);
+          if (now - lastInstallerEmit < 150) return;
+          lastInstallerEmit = now;
+          const p = 15 + Math.min(20, Math.round(gotBytes / 1048576) * 3);
+          report({
+            stage: 'download',
+            message: `下载安装器 · ${progressUtil.formatBytes(gotBytes)} · ${installerMeter.text()}`,
+            percent: p,
+            stagePercent: Math.max(0, Math.min(100, Math.round(((p - 15) / 20) * 100))),
+            speed: installerMeter.speed,
+            speedText: installerMeter.text(),
+            bytes: gotBytes,
+          });
+        },
+      });
+      installerErr = null;
+      break;
+    } catch (e1) {
+      if (e1 && (e1.aborted || (opts.signal && opts.signal.aborted))) throw e1;
+      installerErr = e1;
+      steps.push('安装器下载失败，切换源: ' + e1.message);
+    }
   }
+  if (installerErr) throw installerErr;
   steps.push(`安装器已下载：${(net.fileSize(tmp) / 1048576).toFixed(1)} MB`);
 
-  report({ stage: 'run', message: '运行安装器（可能需要几分钟）', percent: 40 });
+  // 安装器（Forge/NeoForge）自身会按内嵌 JSON 逐个下载依赖库，国内直连 maven.neoforged.net 时
+  // 每个库都要等连接超时，几十个库能耗上十分钟。先用并发 + BMCLAPI 把库预下载好，
+  // 安装器检测到本地文件校验通过后会直接跳过联网；同时把内嵌地址改写为 BMCLAPI 兜底。
+  try {
+    const libs = readInstallerLibraries(tmp);
+    if (libs.length) {
+      report({ stage: 'prefetch', message: `下载 ${loader} 依赖库…`, percent: 35, done: 0, total: 0, stagePercent: 0 });
+      const pre = await repairLib.downloadLibraries(mcDir, libs, (p) => {
+        const total = Number(p.total) || 0;
+        const done = total ? Math.min(Number(p.done) || 0, total) : (Number(p.done) || 0);
+        const pct = p.percent != null ? Number(p.percent) : (total ? Math.round((done / total) * 100) : 0);
+        const clamped = Math.max(0, Math.min(100, pct));
+        report({
+          stage: 'prefetch',
+          message: p.message || `下载 ${loader} 依赖库 ${done}/${total}`,
+          percent: 35 + Math.round((clamped / 100) * 10),
+          done,
+          total,
+          remaining: p.remaining,
+          bytes: p.bytes,
+          totalBytes: p.totalBytes,
+          speed: p.speed,
+          speedText: p.speedText,
+          stagePercent: Math.round(clamped),
+        });
+      }, source, { signal: opts.signal, label: `下载 ${loader} 依赖库`, concurrency: 16 });
+      if (pre.remaining && pre.remaining.length) {
+        steps.push(`加载器依赖库预下载未完成 ${pre.remaining.length} 个，安装器将重试`);
+      } else {
+        steps.push(`已预下载加载器依赖库 ${pre.total || 0} 个`);
+      }
+    }
+  } catch (e) {
+    if (e && (e.aborted || (opts.signal && opts.signal.aborted))) throw e;
+    steps.push('预下载加载器依赖库失败（继续运行安装器）：' + ((e && e.message) || e));
+    log.warn('预下载加载器依赖库失败：' + ((e && e.message) || e));
+  }
+  // 无论预下载是否完全成功，都把安装器内的官方 Maven 地址改写为 BMCLAPI，兜底剩余下载
+  patchInstallerJar(tmp);
+
+  report({ stage: 'run', message: '运行安装器（可能需要几分钟）', percent: 45, stagePercent: 0 });
 
   // Forge 安装器需要的 Java 版本：1.17+ 需要 16+，1.13~1.16 需要 8~11
   const s = settingsLib.all();
@@ -294,10 +428,14 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
 
   const result = await new Promise((resolve) => {
     const { spawn } = require('child_process');
+    // 安装器处理器会用 java.io.tmpdir 创建临时目录；指向启动器自己的 tmp，避免系统 TEMP 权限异常
+    const installerTmp = path.dirname(tmp);
+    const childEnv = { ...process.env, TEMP: installerTmp, TMP: installerTmp, TMPDIR: installerTmp };
     const child = spawn(jvm.java, ['-jar', tmp, '--installClient', mcDir], {
       cwd: mcDir,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: childEnv,
     });
     let out = '';
     let settled = false;
@@ -330,7 +468,12 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
     const startedAt = Date.now();
     timer = setInterval(() => {
       const sec = Math.round((Date.now() - startedAt) / 1000);
-      report({ stage: 'run', message: `安装器运行中 ${sec}s（首次安装可能需要几分钟）`, percent: Math.min(68, 40 + Math.round(sec / 15)) });
+      report({
+        stage: 'run',
+        message: `安装器运行中 ${sec}s（首次安装可能需要几分钟）`,
+        percent: Math.min(85, 45 + Math.round(sec / 3)),
+        stagePercent: Math.min(95, Math.round(sec * 2)),
+      });
     }, 5000);
     // 用户点取消：立即结束 Java 安装器进程，不能只等 10 分钟超时
     onAbort = () => {
@@ -478,15 +621,28 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
   // 安装器从 maven.neoforged.net 拉取运行库，国内直连常超时：JSON 已生成但库还缺 21 个。
   // 安装器退出后用带 BMCLAPI 镜像的补全流程把缺失库补齐，避免整合包导入完还报依赖缺失。
   try {
-    const repair = require('./repair');
-    const check = repair.check(mcDir, installedId);
+    const check = repairLib.check(mcDir, installedId);
     if (!check.ok && check.missing.length) {
       const missingCount = check.missing.length;
-      report({ stage: 'libraries', message: `补全加载器库（缺 ${missingCount} 个）…`, percent: 90 });
-      const r = await repair.fix(mcDir, installedId, (p) => {
-        const done = Math.min(Number(p.done) || 0, missingCount);
-        report({ stage: 'libraries', message: p.message || `补全加载器库 ${done}/${missingCount}`, percent: 90 + Math.round((done / Math.max(1, missingCount)) * 8) });
-      }, 'bmcl', { signal: opts.signal });
+      report({ stage: 'libraries', message: `补全加载器库（缺 ${missingCount} 个）…`, percent: 90, done: 0, total: missingCount, remaining: missingCount, stagePercent: 0 });
+      const r = await repairLib.fix(mcDir, installedId, (p) => {
+        const isApiBytes = p.bytes === true;
+        const done = isApiBytes ? 0 : Math.min(Number(p.done) || 0, missingCount);
+        const pct = p.percent != null ? Number(p.percent) : (isApiBytes ? 0 : Math.round((done / Math.max(1, missingCount)) * 100));
+        report({
+          stage: 'libraries',
+          message: p.message || `补全加载器库 ${done}/${missingCount}`,
+          percent: 90 + Math.round((done / Math.max(1, missingCount)) * 8),
+          done,
+          total: isApiBytes ? missingCount : (Number(p.total) || missingCount),
+          remaining: !isApiBytes && p.remaining != null ? Number(p.remaining) : Math.max(0, missingCount - done),
+          speed: p.speed,
+          speedText: p.speedText,
+          bytes: isApiBytes ? p.done : p.bytes,
+          totalBytes: p.totalBytes,
+          stagePercent: Math.max(0, Math.min(100, Math.round(pct))),
+        });
+      }, source, { signal: opts.signal, skipFabricApi: Boolean(opts.exact) });
       if (r.remaining.length) {
         steps.push(`仍有 ${r.remaining.length} 个加载器库未补齐`);
         log.warn(`加载器库补全未完成：仍缺 ${r.remaining.length} 个`);
@@ -509,8 +665,6 @@ async function installForgeLike(loader, mc, loaderVersion, instanceId, source, o
   log.info(`加载器安装完成：${loader} ${loaderVersion} → ${installedId}`);
   return { ok: true, id: installedId, needsVanilla, log: steps };
 }
-
-function alt0(source) { return source === 'bmcl' ? 'mojang' : 'bmcl'; }
 
 function pickInstallerJavaMajor(mc) {
   const m = String(mc).match(/^1\.(\d+)/);

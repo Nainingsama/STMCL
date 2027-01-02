@@ -247,6 +247,7 @@ async function install(id, entry, source, onProgress, opts = {}) {
   let lastEmit = 0;
   let lastBytesAt = 0;
   let lastBytesVal = 0;
+  let speed = 0;
   let speedText = '0 B/s';
   // 资源（assets）都是小文件，吃并发不吃带宽：按自动/手动并发设置计算
   const assetCount = tasks.filter((t) => t.kind === 'asset').length;
@@ -259,7 +260,10 @@ async function install(id, entry, source, onProgress, opts = {}) {
     const now = Date.now();
     if (now - lastBytesAt > 500) {
       const dt = (now - lastBytesAt) / 1000;
-      if (lastBytesAt > 0 && dt > 0) speedText = progressUtil.formatSpeed((bytes - lastBytesVal) / dt);
+      if (lastBytesAt > 0 && dt > 0) {
+        speed = Math.max(0, (bytes - lastBytesVal) / dt);
+        speedText = progressUtil.formatSpeed(speed);
+      }
       lastBytesAt = now;
       lastBytesVal = bytes;
     }
@@ -268,7 +272,7 @@ async function install(id, entry, source, onProgress, opts = {}) {
     const percent = total > 0
       ? Math.min(99, Math.round((done / total) * 96) + 2)
       : Math.min(99, Math.round((bytes / Math.max(1, totalBytes)) * 96) + 2);
-    report({ stage: 'download', message: `下载中 ${done}/${total} · 进度 ${percent}% · ${speedText}`, done, total, bytes, totalBytes, percent, speedText });
+    report({ stage: 'download', message: `下载中 ${done}/${total} · 进度 ${percent}% · ${speedText}`, done, total, bytes, totalBytes, percent, speed, speedText });
   };
 
   emit(true);

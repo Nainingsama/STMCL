@@ -2367,14 +2367,14 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
       signal: ctl.signal,
       onInstance: (_id, dir) => { createdDir = dir; },
       onProgress: (p) => send('modpack:progress', { name: info.name, cancelKey: 'modpack', ...p }),
-      installVanilla: async (mc, onProgress) => {
+      installVanilla: async (mc, onProgress, hopts = {}) => {
         const manifest = await core.versions.getManifest();
         const entry = (manifest.versions || []).find((v) => v.id === mc);
         if (!entry) throw new Error(`版本清单里找不到 ${mc}`);
-        return core.install.install(mc, entry, (settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang'), onProgress, { signal: ctl.signal });
+        return core.install.install(mc, entry, (settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang'), onProgress, { signal: (hopts && hopts.signal) || ctl.signal });
       },
-      installLoader: async (loader, mc, lv, instanceId, onProgress) => {
-        await core.loaders.install(loader, mc, lv, instanceId, (settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang'), onProgress, { signal: ctl.signal, exact: true });
+      installLoader: async (loader, mc, lv, instanceId, onProgress, hopts = {}) => {
+        await core.loaders.install(loader, mc, lv, instanceId, (settingsLib.all().downloadSource === 'bmcl' ? 'bmcl' : 'mojang'), onProgress, { signal: (hopts && hopts.signal) || ctl.signal, exact: true });
       },
       resolveCurseforgeFile: (projectId, fileId) => core.content.resolveCurseforgeFile(projectId, fileId),
       resolveCurseforgeFiles: (items, opts) => core.content.resolveCurseforgeFiles(items, opts),
@@ -2382,7 +2382,7 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
     imported = true;
     // 校验依赖完整性（含 Fabric 模组前置）
     if (r.id) {
-      send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'verify', message: '正在校验依赖完整性…', percent: 97 });
+      send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'verify', message: '正在校验依赖完整性…', percent: 97, stagePercent: 100 });
       const c = core.repair.check(settingsLib.all().mcDir, r.id);
       let modMissing = 0;
       try {
@@ -2393,7 +2393,8 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
             cancelKey: 'modpack',
             stage: 'repair',
             message: p.message || '正在补齐 Fabric API…',
-            percent: 97 + Math.round((sub / 100) * 2),
+            percent: Math.round((97 + (sub / 100) * 1.5) * 100) / 100,
+            stagePercent: sub,
             speed: p.speed,
             speedText: p.speedText,
           });
@@ -2407,20 +2408,24 @@ ipcMain.handle('modpack:install', async (_e, payload) => {
     }
     if (r && r.ok !== false && r.id) {
       r.java = await autoEnsureJavaForInstance(settingsLib.ensureGameDir(), r.id, {
-        onProgress: (p) => send('modpack:progress', {
-          name: info.name,
-          cancelKey: 'modpack',
-          stage: 'java',
-          message: p.message || '正在检查 Java 运行时…',
-          percent: 98 + Math.min(1, Math.round((Math.max(0, Math.min(100, Number(p.percent) || 0)) / 100))),
-          speed: p.speed,
-          speedText: p.speedText,
-        }),
+        onProgress: (p) => {
+          const sub = Math.max(0, Math.min(100, Number(p.percent) || 0));
+          send('modpack:progress', {
+            name: info.name,
+            cancelKey: 'modpack',
+            stage: 'java',
+            message: p.message || '正在检查 Java 运行时…',
+            percent: Math.round((98.5 + (sub / 100)) * 100) / 100,
+            stagePercent: sub,
+            speed: p.speed,
+            speedText: p.speedText,
+          });
+        },
         signal: ctl.signal,
       });
     }
     try {
-      send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'done', message: '导入完成', percent: 100 });
+      send('modpack:progress', { name: info.name, cancelKey: 'modpack', stage: 'done', message: '导入完成', percent: 100, stagePercent: 100 });
     } catch {}
     return r;
   } catch (e) {

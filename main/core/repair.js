@@ -17,27 +17,28 @@ const progressUtil = require('./progress');
 
 const osName = rules.OS_NAME;
 
-function collectExpected(mcDir, id) {
-  const meta = versionLib.loadVersionJson(mcDir, id);
-  const resourceDir = versionLib.resourceDirOf(mcDir);
-  const out = [];
-
-  if (meta.downloads && meta.downloads.client && meta.downloads.client.url) {
-    const c = meta.downloads.client;
-    out.push({
-      url: c.url,
-      dest: versionLib.clientJarPath(mcDir, id, meta),
-      size: c.size || 0,
-      sha1: c.sha1 || '',
-      expectZip: true,
-      name: `${id}.jar`,
-    });
+/** 继承版本（如安装器临时生成的 neoforge-21.1.248）可以直接使用父版本的原版 client.jar */
+function inheritedClientJarExists(mcDir, meta) {
+  let cur = meta && meta.inheritsFrom;
+  for (let i = 0; cur && i < 5; i += 1) {
+    try {
+      const jar = versionLib.clientJarPath(mcDir, cur, null);
+      if (fs.existsSync(jar) && fs.statSync(jar).size > 0 && isZipFile(jar)) return true;
+      const jp = path.join(versionLib.instanceDir(mcDir, cur), `${cur}.json`);
+      const json = JSON.parse(fs.readFileSync(jp, 'utf8'));
+      cur = (json && json.inheritsFrom) || null;
+    } catch {
+      break;
+    }
   }
+  return false;
+}
 
+function collectLibraryFiles(mcDir, libraries, out = []) {
+  const resourceDir = versionLib.resourceDirOf(mcDir);
   const libRoot = path.join(resourceDir, 'libraries');
-  const osName = rules.OS_NAME;
   const osArch = process.arch === 'x64' ? '64' : process.arch === 'arm64' ? '64' : '32';
-  for (const lib of meta.libraries || []) {
+  for (const lib of libraries || []) {
     if (!rules.allowed(lib.rules, {})) continue;
     const name = String(lib.name || '');
     if (!/^[\w.-]+:[\w.-]+:[^:]+/.test(name)) continue;
@@ -113,6 +114,29 @@ function collectExpected(mcDir, id) {
       }
     }
   }
+  return out;
+}
+
+function collectExpected(mcDir, id, opts = {}) {
+  const meta = versionLib.loadVersionJson(mcDir, id);
+  const out = [];
+
+  // 原版 client.jar 只应补到真正需要它的版本上：Forge/NeoForge 的临时版本继承了原版底座，
+  // 启动/合并时用的是父版本目录里的 client.jar，之前这里会多出一个 26MB 的假缺失任务。
+  const parentJarOk = inheritedClientJarExists(mcDir, meta);
+  if (!opts.skipClientJar && !parentJarOk && meta.downloads && meta.downloads.client && meta.downloads.client.url) {
+    const c = meta.downloads.client;
+    out.push({
+      url: c.url,
+      dest: versionLib.clientJarPath(mcDir, id, meta),
+      size: c.size || 0,
+      sha1: c.sha1 || '',
+      expectZip: true,
+      name: `${id}.jar`,
+    });
+  }
+
+  collectLibraryFiles(mcDir, meta.libraries || [], out);
 
   const logFile = meta.logging && meta.logging.client && meta.logging.client.file;
   if (logFile && logFile.url) {
@@ -290,14 +314,117 @@ async function ensureFabricApi(mcDir, id, onProgress, signal) {
 }
 
 /**
- * 修复缺失依赖。jar 头损坏的文件先删再补。
- * @param {(p:{done:number,total:number})=>void} [onProgress]
+ * 候选下载地址顺序：
+ * - 加载器 Maven（NeoForge / Forge）直连域名在国内常不可达：自家产物优先 BMCLAPI 镜像，
+ *   ASM / Guava / Commons 等通用库优先 Maven Central（稳定且快），最后才回退官方源；
+ * - Mojang 资源（库、client.jar）官方源通常很快，优先官方；用户显式选“尽量镜像”时才优先 BMCLAPI；
+ * - 其它地址尊重传入的 source，并自动附上镜像/原地址兜底。
  */
-async function fix(mcDir, id, onProgress, source, opts = {}) {
-  const signal = opts.signal || null;
-  const abortIf = () => { if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; } };
-  const { files } = collectExpected(mcDir, id);
-  const tasks = files.filter((f) => {
+function mavenCentralUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl));
+    const host = u.hostname.toLowerCase();
+    if (!/(^|\.)(neoforged\.net|minecraftforge\.net)$/.test(host)) return '';
+    let p = u.pathname;
+    if (host.includes('neoforged.net')) p = p.replace(/^\/(?:releases|snapshots)\//, '/');
+    else if (host === 'files.minecraftforge.net') p = p.replace(/^\/maven\//, '/');
+    // NeoForge / Forge / ModLauncher 自己的产物不在 Maven Central，跳过以免白等 404
+    if (!p || p === '/' || /^\/(?:net\/neoforged|cpw\/mods|net\/minecraftforge)\//.test(p)) return '';
+    return `https://repo1.maven.org/maven2${p}`;
+  } catch {
+    return '';
+  }
+}
+
+function urlCandidates(rawUrl, source) {
+  const out = [];
+  const add = (u) => { if (u && !out.includes(String(u))) out.push(String(u)); };
+  let host = '';
+  let pathname = '';
+  try {
+    const u = new URL(String(rawUrl));
+    host = u.hostname.toLowerCase();
+    pathname = u.pathname;
+  } catch {}
+  const loaderMaven = /(^|\.)(neoforged\.net|minecraftforge\.net)$/.test(host);
+  const official = mirror.rewrite(rawUrl, 'mojang') || rawUrl;
+  const mirrored = mirror.rewrite(rawUrl, 'bmcl');
+  const central = mavenCentralUrl(rawUrl);
+  if (loaderMaven) {
+    // NeoForge / Forge / ModLauncher 自家产物只有 BMCLAPI 镜像可靠；其余坐标（ASM、Guava、Commons…）
+    // Maven Central 稳定且快，直接优先 Central，失败再回退 BMCLAPI。
+    let normPath = pathname.replace(/^\/(?:releases|snapshots)\//, '/');
+    if (host === 'files.minecraftforge.net') normPath = normPath.replace(/^\/maven\//, '/');
+    const ownArtifact = /^\/(?:net\/neoforged|cpw\/mods|net\/minecraftforge)\//.test(normPath);
+    if (!ownArtifact && central) {
+      add(central);
+      add(mirrored);
+    } else {
+      add(mirrored);
+      if (central) add(central);
+    }
+    add(official);
+  } else if (source === 'bmcl') {
+    add(mirrored);
+    add(official);
+  } else {
+    add(official);
+    add(mirrored);
+  }
+  return out;
+}
+
+/** 单个任务依次尝试候选源；每个源都有独立超时，瞬断会在同源重试一次，慢/卡死的源不会拖住整个补全任务 */
+async function downloadTask(t, source, signal, onBytes, onAttemptStart) {
+  const candidates = urlCandidates(t.url, source);
+  let lastErr = null;
+  for (const url of candidates) {
+    // BMCLAPI 每次请求会分到不同镜像节点，失败/超时时换节点重试往往立刻恢复；
+    // 其它源重试一次只针对瞬断。
+    const maxAttempts = /bmclapi/i.test(url) ? 2 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
+      if (onAttemptStart) onAttemptStart();
+      const ctrl = new AbortController();
+      const onOuterAbort = () => { try { ctrl.abort(); } catch {} };
+      if (signal) {
+        if (signal.aborted) onOuterAbort();
+        else signal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+      const size = Number(t.size) || 0;
+      const deadlineMs = size > 8 * 1024 * 1024 ? 45000 : size > 1024 * 1024 ? 15000 : 6000;
+      const timer = setTimeout(onOuterAbort, deadlineMs);
+      let retryable = false;
+      try {
+        await net.download(url, t.dest, {
+          expectedSize: t.size || 0,
+          expectedSha1: t.sha1 || '',
+          expectZip: t.expectZip,
+          retries: 0,
+          timeout: 8000,
+          idleTimeout: 6000,
+          signal: ctrl.signal,
+          onBytes,
+        });
+        return;
+      } catch (e) {
+        if (signal && signal.aborted) { const e2 = new Error('已取消'); e2.aborted = true; throw e2; }
+        lastErr = (e && e.aborted) ? new Error('下载超时') : e;
+        // 404/内容错误不值得重试；超时、连接重置、429 等换节点再试
+        retryable = !(e && (e.noRetry || e.contentError));
+      } finally {
+        clearTimeout(timer);
+        if (signal) { try { signal.removeEventListener('abort', onOuterAbort); } catch {} }
+      }
+      if (!retryable || attempt + 1 >= maxAttempts) break;
+      await new Promise((resolve) => setTimeout(resolve, 200 + attempt * 250));
+    }
+  }
+  throw lastErr || new Error('下载失败');
+}
+
+function missingFiles(files) {
+  return files.filter((f) => {
     let st;
     try {
       st = fs.statSync(f.dest);
@@ -311,37 +438,112 @@ async function fix(mcDir, id, onProgress, source, opts = {}) {
     if (f.size && st.size !== f.size) return true;
     return false;
   });
-
-  const remaining = [];
-  let done = 0;
-  const src = source || 'bmcl';
-  await net.pool(tasks, net.effectiveDownloadConcurrency({ taskCount: tasks.length, smallFileRatio: 0.4 }), async (t) => {
-    abortIf();
-    const alt = src === 'bmcl' ? 'mojang' : 'bmcl';
-    try {
-      await net.download(mirror.rewrite(t.url, src), t.dest, { expectedSize: t.size, expectedSha1: t.sha1 || '', expectZip: t.expectZip, retries: 1, signal });
-    } catch {
-      try {
-        await net.download(mirror.rewrite(t.url, alt), t.dest, { expectedSize: t.size, expectedSha1: t.sha1 || '', expectZip: t.expectZip, retries: 1, signal });
-      } catch (e2) {
-        if (e2 && e2.aborted) throw e2;
-        remaining.push({ name: t.name, error: e2.message });
-      }
-    }
-    done += 1;
-    if (onProgress) onProgress({ done, total: tasks.length });
-  });
-
-  let added = 0;
-  try {
-    const api = await ensureFabricApi(mcDir, id, onProgress, signal);
-    added = api.added || 0;
-    if (api.remaining && api.remaining.length) remaining.push(...api.remaining);
-  } catch (e) {
-    if (e && e.aborted) throw e;
-    remaining.push({ name: 'fabric-api', error: e.message });
-  }
-  return { fixed: tasks.length - remaining.length + added, remaining };
 }
 
-module.exports = { check, fix, modCheck, ensureFabricApi };
+async function runDownloadTasks(tasks, onProgress, source, opts = {}) {
+  const signal = opts.signal || null;
+  const abortIf = () => { if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; } };
+  const remaining = [];
+  const total = tasks.length;
+  const totalBytes = tasks.reduce((sum, t) => sum + (Number(t.size) || 0), 0);
+  let done = 0;
+  let bytes = 0;
+  const meter = progressUtil.createRateMeter();
+  let lastEmit = 0;
+  const src = source || 'auto';
+  const label = opts.label || '下载缺失文件';
+  const emit = (force = false, current = '') => {
+    const now = Date.now();
+    meter.update(bytes, now, force);
+    if (!force && now - lastEmit < 140) return;
+    lastEmit = now;
+    const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 100;
+    const msg = current
+      ? `${label} ${done}/${total} · ${pct}% · ${meter.text()} · ${current}`
+      : `${label} ${done}/${total} · ${pct}% · ${meter.text()}`;
+    if (onProgress) onProgress({
+      done,
+      total,
+      remaining: Math.max(0, total - done),
+      bytes,
+      totalBytes,
+      speed: meter.speed,
+      speedText: meter.text(),
+      percent: pct,
+      current,
+      message: msg,
+    });
+  };
+  if (total) emit(true);
+  const maxWorkers = Number(opts.concurrency) > 0 ? Math.floor(Number(opts.concurrency)) : 64;
+  const workers = Math.min(
+    maxWorkers,
+    net.effectiveDownloadConcurrency({ taskCount: total, smallFileRatio: 0.7 }),
+  );
+  await net.pool(tasks, workers, async (t) => {
+    abortIf();
+    let taskCounted = 0;
+    const setTaskBytes = (n) => {
+      const next = Math.max(0, Number(n) || 0);
+      bytes = Math.max(0, bytes + (next - taskCounted));
+      taskCounted = next;
+    };
+    try {
+      await downloadTask(t, src, signal, (n) => {
+        setTaskBytes(taskCounted + (Number(n) || 0));
+        emit(false, t.name || path.basename(t.dest));
+      }, () => setTaskBytes(0));
+      if (Number(t.size) > 0) setTaskBytes(Number(t.size));
+    } catch (e) {
+      if (e && e.aborted) throw e;
+      remaining.push({ name: t.name, error: e.message });
+    }
+    done += 1;
+    emit(true);
+  });
+  return { total, remaining };
+}
+
+/**
+ * 修复缺失依赖。jar 头损坏的文件先删再补。
+ * @param {(p:{done:number,total:number,speedText?:string,remaining?:number,message?:string})=>void} [onProgress]
+ */
+async function fix(mcDir, id, onProgress, source, opts = {}) {
+  const signal = opts.signal || null;
+  const { files } = collectExpected(mcDir, id, { skipClientJar: opts.skipClientJar });
+  const tasks = missingFiles(files);
+  const { total, remaining } = await runDownloadTasks(tasks, onProgress, source, opts);
+
+  let added = 0;
+  if (!opts.skipFabricApi) {
+    try {
+      const api = await ensureFabricApi(mcDir, id, onProgress, signal);
+      added = api.added || 0;
+      if (api.remaining && api.remaining.length) remaining.push(...api.remaining);
+    } catch (e) {
+      if (e && e.aborted) throw e;
+      remaining.push({ name: 'fabric-api', error: e.message });
+    }
+  }
+  return { fixed: total - remaining.length + added, remaining };
+}
+
+/**
+ * 预下载安装器内嵌元数据里的依赖库（Forge/NeoForge 安装器启动前调用）。
+ * 安装器检测到目标库已存在且校验通过后会直接跳过联网下载，避免逐个 maven.neoforged.net 超时。
+ */
+async function downloadLibraries(mcDir, libraries, onProgress, source, opts = {}) {
+  const all = collectLibraryFiles(mcDir, libraries, []);
+  const seen = new Set();
+  const unique = all.filter((f) => {
+    const k = String(f.dest || '').toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const tasks = missingFiles(unique);
+  const { total, remaining } = await runDownloadTasks(tasks, onProgress, source, opts);
+  return { fixed: total - remaining.length, total, remaining };
+}
+
+module.exports = { check, fix, modCheck, ensureFabricApi, urlCandidates, downloadLibraries };

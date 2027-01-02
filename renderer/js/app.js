@@ -788,7 +788,12 @@
         const pct = document.getElementById('taskPct');
         if (bar) bar.style.width = (p.percent || 0) + '%';
         if (msg) msg.textContent = p.message || '';
-        if (pct) pct.textContent = p.percent != null ? p.percent + '%' : '';
+        if (pct) {
+          const n = Number(p.percent);
+          pct.textContent = p.percent != null && Number.isFinite(n)
+            ? `${Number.isInteger(n) ? n : n.toFixed(2)}%`
+            : '';
+        }
       },
       finish(ok, text, name) {
         const key = name ? 'task:' + name : this.key;
@@ -868,13 +873,16 @@
     const taskFrom = (nameFn, srcFn) => (p) => {
       const name = typeof nameFn === 'function' ? nameFn(p) : nameFn;
       const source = typeof srcFn === 'function' ? srcFn(p) : (srcFn || '本地');
+      // 导入整合包时由页面里的 PCL 风格进度弹窗展示；弹窗切到后台后才显示右下角任务卡
+      const modalOwnsPack = p && p.cancelKey === 'modpack' && window.__packImportModalOpen;
       if (p.stage === 'failed' || p.stage === 'cancelled') {
         const cancelled = p.stage === 'cancelled';
         Tasks.fail(name, cancelled ? '已取消' : (p.message || '失败'), source);
-        TaskCard.finish(false, cancelled ? '已取消' : '导入失败', name);
+        if (!modalOwnsPack) TaskCard.finish(false, cancelled ? '已取消' : '导入失败', name);
         return;
       }
       if (!Tasks.update(name, source, p)) return; // 已结束任务的迟到进度
+      if (modalOwnsPack) return;
       TaskCard.show(name);
       TaskCard.update(p);
       if (p.stage === 'done' || (p.percent != null && p.percent >= 100)) TaskCard.finish(true, name + ' 完成', name);
@@ -892,10 +900,8 @@
     window.smcl.onLoader((p) => { Pages.download.onProgress && Pages.download.onProgress(p); });
     window.smcl.onLoader(taskFrom((p) => '安装加载器 ' + (p.loader || ''), () => 'Minecraft'));
     window.smcl.onJavaProgress(taskFrom((p) => '下载 Java ' + (p.major || '')));
-    window.smcl.onLoader(taskFrom((p) => '安装加载器 ' + (p.loader || '')));
     window.smcl.onPack((p) => { Pages.packs.onProgress && Pages.packs.onProgress(p); });
     window.smcl.onPack(taskFrom((p) => '导入整合包 ' + (p.name || ''), () => '本地'));
-    window.smcl.onPack(taskFrom((p) => '导入整合包 ' + (p.name || '')));
     window.smcl.onContentProgress(taskFrom((p) => '下载资源 ' + String((p && p.projectId) || '').slice(0, 8), (p) => (p && p.source === 'curseforge' ? 'CurseForge' : 'Modrinth')));
     window.smcl.onSavesProgress((p) => Pages.saves.onProgress && Pages.saves.onProgress(p));
 

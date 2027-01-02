@@ -594,26 +594,30 @@ async function extractGameDir(pkg, entries, instanceDir, report, signal) {
   let doneBytes = 0;
   let lastEmit = 0;
   const meter = progressUtil.createRateMeter();
-  const emit = (force = false) => {
+  const emit = (force = false, complete = false) => {
     const now = Date.now();
     meter.update(doneBytes, now, force);
     if (!force && now - lastEmit < 120) return;
     lastEmit = now;
-    const countPct = list.length ? Math.round((done / list.length) * 100) : 100;
-    const fraction = list.length ? done / list.length : 1;
+    const allDone = complete || list.length === 0 || done >= list.length;
+    const countPct = allDone ? 100 : Math.round((done / list.length) * 100);
+    const fraction = allDone ? 1 : done / list.length;
     report({
       stage: 'overrides',
       message: `解包实例文件 ${done}/${list.length} · ${countPct}% · ${meter.text()}`,
       percent: Math.min(98, 86 + Math.round(fraction * 12)),
       done,
       total: list.length,
+      remaining: Math.max(0, list.length - done),
+      stagePercent: countPct,
+      stageDone: allDone,
       bytes: doneBytes,
       totalBytes,
       speed: meter.speed,
       speedText: meter.text(),
     });
   };
-  emit(true);
+  emit(true, false);
   if (list.length) {
     const ensuredDirs = new Map();
     const ensureDir = (dir) => {
@@ -635,7 +639,7 @@ async function extractGameDir(pkg, entries, instanceDir, report, signal) {
       doneBytes += item.size;
       emit();
     });
-    emit(true);
+    emit(true, true);
   }
   return done;
 }
@@ -688,12 +692,14 @@ async function install({ zip, entries, pkg, instanceId, instanceDir, mcDir, base
   let lastEmit = 0;
   const errors = [];
   const meter = progressUtil.createRateMeter();
-  const emit = (force = false) => {
+  const emit = (force = false, complete = false) => {
     const now = Date.now();
     meter.update(received, now, force);
     if (!force && now - lastEmit < 120) return;
     lastEmit = now;
-    const fraction = tokensFraction(done, tasks.length, received, totalBytes);
+    const rawFraction = tokensFraction(done, tasks.length, received, totalBytes);
+    const fraction = complete ? 1 : rawFraction;
+    const allDone = complete || rawFraction >= 1;
     const stagePct = Math.round(fraction * 100);
     report({
       stage: 'files',
@@ -701,6 +707,9 @@ async function install({ zip, entries, pkg, instanceId, instanceDir, mcDir, base
       percent: Math.min(84, 50 + Math.round(fraction * 34)),
       done,
       total: tasks.length,
+      remaining: Math.max(0, tasks.length - done),
+      stagePercent: stagePct,
+      stageDone: allDone,
       bytes: received,
       totalBytes,
       speed: meter.speed,
@@ -711,7 +720,7 @@ async function install({ zip, entries, pkg, instanceId, instanceDir, mcDir, base
     if (bytesTotal > 0) return Math.min(1, bytes / bytesTotal);
     return count ? Math.min(1, completed / count) : 1;
   };
-  emit(true);
+  emit(true, false);
   const smallRatio = totalBytes > 0 ? tasks.filter((t) => (Number(t.size) || 0) <= 512 * 1024).length / Math.max(1, tasks.length) : 0.7;
   await net.pool(tasks, net.effectiveDownloadConcurrency({ taskCount: tasks.length, smallFileRatio: smallRatio }), async (task) => {
     if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
@@ -735,7 +744,7 @@ async function install({ zip, entries, pkg, instanceId, instanceDir, mcDir, base
     done += 1;
     emit();
   });
-  emit(true);
+  emit(true, true);
   if (signal && signal.aborted) { const e = new Error('已取消'); e.aborted = true; throw e; }
   if (errors.length) {
     throw new Error(`实例依赖库下载失败 ${errors.length} 个：${errors.slice(0, 4).join('；')}`);

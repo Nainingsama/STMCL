@@ -633,6 +633,107 @@ async function run() {
       const last = downloadEvents[downloadEvents.length - 1];
       assert.equal(last.percent, 96, '下载完成后应进入收尾进度');
       assert.ok(last.speedText, '应带下载速率字段');
+      assert.equal(last.stagePercent, 100, '应带当前阶段百分比');
+      assert.equal(last.remaining, 0, '应带剩余文件数量');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  await test('整合包导入并发执行：解包/Mod 下载/底座/加载器同时进行并合并进度', async () => {
+    const http = require('http');
+    const crypto = require('crypto');
+    const jar = smallJar();
+    const sha1 = crypto.createHash('sha1').update(jar).digest('hex');
+    let modRequestedResolve;
+    const modRequested = new Promise((resolve) => { modRequestedResolve = resolve; });
+    const server = http.createServer((req, res) => {
+      modRequestedResolve();
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/java-archive', 'Content-Length': jar.length });
+        res.end(jar);
+      }, 120);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = server.address().port;
+      const mc = '1.99.1-concurrent';
+      const z = new AdmZip();
+      z.addFile('modrinth.index.json', Buffer.from(JSON.stringify({
+        formatVersion: 1,
+        name: 'Concurrent Pack',
+        versionId: '1.0.0',
+        dependencies: { minecraft: mc, forge: '47.4.10' },
+        files: [{
+          path: 'mods/concurrent-mod.jar',
+          hashes: { sha1 },
+          fileSize: jar.length,
+          downloads: [`http://127.0.0.1:${port}/concurrent.jar`],
+        }],
+      })));
+      z.addFile('overrides/config/concurrent.cfg', Buffer.from('a=1\n'));
+      const zip = path.join(tmpRoot, 'concurrent-pack.mrpack');
+      z.writeZip(zip);
+      const info = modpack.inspect(zip);
+      assert.equal(info.mcVersion, mc);
+      assert.equal(info.loader, 'Forge');
+
+      const events = [];
+      let vanillaRunning = false;
+      let modRequestedDuringBase = false;
+      let loaderStartedWhileBaseRunning = false;
+      const result = await modpack.importPack(zip, info, {
+        onProgress: (p) => events.push({ t: Date.now(), ...p }),
+        installVanilla: async (ver, onProgress) => {
+          vanillaRunning = true;
+          const vdir = path.join(mcDir, 'versions', ver);
+          fs.mkdirSync(vdir, { recursive: true });
+          fs.writeFileSync(path.join(vdir, `${ver}.jar`), smallJar());
+          fs.writeFileSync(path.join(vdir, `${ver}.json`), JSON.stringify({
+            id: ver, type: 'release', mainClass: 'net.minecraft.client.main.Main',
+            arguments: { game: [], jvm: [] }, libraries: [],
+          }));
+          if (onProgress) onProgress({ stage: 'download', percent: 20, message: 'base downloading', done: 1, total: 4, speed: 100032, speedText: '100 KB/s' });
+          modRequestedDuringBase = await Promise.race([
+            modRequested.then(() => true),
+            new Promise((resolve) => setTimeout(() => resolve(false), 2500)),
+          ]);
+          // 底座还在继续下其它文件时，加载器与 Mod 下载应已并行开始
+          await new Promise((resolve) => setTimeout(resolve, 180));
+          vanillaRunning = false;
+          if (onProgress) onProgress({ stage: 'done', percent: 100, message: 'base done' });
+          return { ok: true };
+        },
+        installLoader: async (loader, ver, lv, instanceId) => {
+          loaderStartedWhileBaseRunning = vanillaRunning;
+          await new Promise((resolve) => setTimeout(resolve, 160));
+          const instDir = path.join(mcDir, 'versions', instanceId);
+          fs.mkdirSync(instDir, { recursive: true });
+          fs.writeFileSync(path.join(instDir, `${instanceId}.json`), JSON.stringify({
+            id: instanceId, inheritsFrom: ver, mainClass: 'net.minecraft.client.main.Main',
+            arguments: { game: [], jvm: [] }, libraries: [],
+          }));
+        },
+      });
+      assert.equal(result.id, 'Concurrent Pack');
+      assert.ok(fs.existsSync(path.join(mcDir, 'versions', 'Concurrent Pack', 'mods', 'concurrent-mod.jar')));
+      assert.ok(fs.existsSync(path.join(mcDir, 'versions', 'Concurrent Pack', 'config', 'concurrent.cfg')));
+      assert.equal(modRequestedDuringBase, true, '底座安装期间 Mod 文件下载应已开始');
+      assert.equal(loaderStartedWhileBaseRunning, true, '底座还在安装时加载器应已开始安装');
+
+      const baseDoneIdx = events.findIndex((p) => p.stage === 'base' && p.stageDone);
+      const fileStartIdx = events.findIndex((p) => p.stage === 'files');
+      const loaderStartIdx = events.findIndex((p) => p.stage === 'loader');
+      assert.ok(baseDoneIdx > 0, '应上报底座完成事件');
+      assert.ok(fileStartIdx >= 0 && fileStartIdx < baseDoneIdx, 'Mod 下载应早于底座完成');
+      assert.ok(loaderStartIdx >= 0 && loaderStartIdx < baseDoneIdx, '加载器安装应早于底座完成');
+      const fileDone = events.filter((p) => p.stage === 'files').pop();
+      assert.equal(fileDone.stageDone, true, '下载完成应标记 stageDone');
+      assert.ok(fileDone.percent < 97, '导入阶段总进度封顶 96，收尾由校验阶段衔接');
+      assert.ok(events.some((p) => p.stage === 'files' && Number.isFinite(Number(p.speed)) && /\/s$/.test(p.speedText || '')), '并发的每个事件应带合并速度');
+      assert.ok(events.some((p) => p.stage === 'overrides' && Number.isFinite(Number(p.remaining))), '解包阶段应上报剩余数量');
+      const verify = events.find((p) => p.stage === 'verify');
+      assert.ok(verify && verify.percent === 97, '全部分线收尾后进入 97% 校验阶段');
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

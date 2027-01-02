@@ -9,6 +9,8 @@
     .replace(/^Error:\s*/, '');
   let rootEl = null;
   let inspecting = null; // {file, info}
+  let activeImportView = null;
+  const FORMAT_LABEL = { modrinth: 'Modrinth', curseforge: 'CurseForge', mcbbs: 'MCBBS', raw: 'PCL/HMCL 裸目录', prism: 'Prism/MultiMC 实例' };
 
   const EXPORT_PRESET_KEY = 'swustmcl.exportPreset';
   const EXPORT_DEFAULTS = {
@@ -200,19 +202,313 @@
     });
   }
 
+  function buildInstallSteps(info) {
+    const steps = [];
+    const mcVersion = info.mcVersion ? String(info.mcVersion) : '';
+    const loaderName = info.loader ? String(info.loader) : '';
+    const files = Array.isArray(info.files) ? info.files : [];
+    if (info.format === 'prism') {
+      if (mcVersion) steps.push({ key: 'base', label: `安装原版 ${mcVersion}`, match: (p) => p.stage === 'base' });
+      steps.push({ key: 'files', label: '下载实例依赖库', match: (p) => p.stage === 'files' });
+      steps.push({ key: 'overrides', label: '解包实例文件', match: (p) => p.stage === 'overrides' });
+    } else {
+      // 顺序按 PCL 风格：先解包/解析/下 Mod，再原版/加载器，各分线实际并发执行
+      steps.push({ key: 'overrides', label: '解包整合包文件', match: (p) => p.stage === 'overrides' });
+      if (files.some((f) => f && f.projectID && f.fileID)) {
+        steps.push({ key: 'resolve', label: '获取 Mod 下载信息', match: (p) => p.stage === 'resolve' });
+      }
+      if (files.length) steps.push({ key: 'files', label: `下载整合包文件 (${files.length})`, match: (p) => p.stage === 'files' });
+      if (mcVersion) steps.push({ key: 'base', label: `安装原版 ${mcVersion}`, match: (p) => p.stage === 'base' });
+      if (loaderName) {
+        const l = loaderName.toLowerCase();
+        if (l === 'forge' || l === 'neoforge') {
+          steps.push({ key: 'loader-download', group: 'loader', label: `下载 ${loaderName} 安装器`, match: (p) => p.stage === 'loader' && p.substage === 'download' });
+          steps.push({ key: 'loader-prefetch', group: 'loader', label: `下载 ${loaderName} 依赖库`, match: (p) => p.stage === 'loader' && p.substage === 'prefetch' });
+          steps.push({ key: 'loader-run', group: 'loader', label: `运行 ${loaderName} 安装器`, match: (p) => p.stage === 'loader' && p.substage === 'run' });
+          steps.push({ key: 'loader-libraries', group: 'loader', label: `补全 ${loaderName} 依赖库`, match: (p) => p.stage === 'loader' && p.substage === 'libraries' });
+        } else if (l === 'fabric' || l === 'quilt') {
+          steps.push({ key: 'loader-meta', group: 'loader', label: `获取 ${loaderName} 配置`, match: (p) => p.stage === 'loader' && p.substage === 'meta' });
+          steps.push({ key: 'loader-libraries', group: 'loader', label: `下载 ${loaderName} 依赖库`, match: (p) => p.stage === 'loader' && p.substage === 'libraries' });
+          steps.push({ key: 'loader-write', group: 'loader', label: `写入 ${loaderName} 实例`, match: (p) => p.stage === 'loader' && p.substage === 'write' });
+        } else {
+          steps.push({ key: 'loader', group: 'loader', label: `安装 ${loaderName}`, match: (p) => p.stage === 'loader' });
+        }
+      }
+    }
+    steps.push({ key: 'verify', label: '校验依赖完整性', match: (p) => p.stage === 'verify' || p.stage === 'repair' });
+    steps.push({ key: 'java', label: '检查 Java 运行时', match: (p) => p.stage === 'java' });
+    steps.push({ key: 'done', label: '导入完成', match: (p) => p.stage === 'done' });
+    return steps;
+  }
+
+  function createImportProgressView(info, name) {
+    const steps = buildInstallSteps(info);
+    const files = Array.isArray(info.files) ? info.files : [];
+    const metaBits = [
+      FORMAT_LABEL[info.format] || info.format || '整合包',
+      info.mcVersion ? `MC ${info.mcVersion}` : '',
+      info.loader ? `${info.loader}${info.loaderVersion ? ' ' + info.loaderVersion : ''}` : '',
+      files.length ? `${files.length} 个文件` : '',
+    ].filter(Boolean);
+
+    const pctEl = h('div.pi-overall-value.tnum', null, '0.00%');
+    const barEl = h('div.progress-bar', { style: { width: '0%' } });
+    const speedEl = h('div.pi-stat-value.tnum', null, '—');
+    const remEl = h('div.pi-stat-value.tnum', null, '—');
+    const stagePctEl = h('span.pi-current-pct.tnum', null, '');
+    const currentLabelText = h('span', null, '当前阶段');
+    const msgEl = h('div.pi-current-msg', null, '准备开始导入…');
+    const stepsCountEl = h('span.pi-steps-count', null, `0 / ${steps.length}`);
+    const stepsHost = h('div.pi-steps');
+
+    const summary = h('div.pi-summary', null,
+      h('div.pi-pack-meta', null, ...metaBits.map((b, i) => h(`span.pi-meta-chip${i === 0 ? '.accent' : ''}`, null, b))),
+      h('div.pi-overall-label', null, '总进度'),
+      pctEl,
+      h('div.progress.pi-progress', null, barEl),
+      h('div.pi-stats', null,
+        h('div.pi-stat', null, h('div.pi-stat-label', null, '下载速度'), speedEl),
+        h('div.pi-stat', null, h('div.pi-stat-label', null, '剩余文件'), remEl),
+      ),
+      h('div.pi-current', null,
+        h('div.pi-current-label', null, currentLabelText, stagePctEl),
+        msgEl,
+      ),
+    );
+
+    const stepsWrap = h('div.pi-steps-wrap', null,
+      h('div.pi-steps-head', null, h('span', null, '安装步骤'), stepsCountEl),
+      stepsHost,
+    );
+
+    const stepEls = steps.map((s) => {
+      const icon = h('span.pi-step-icon');
+      const label = h('span.pi-step-label', null, s.label);
+      const pctText = h('span.pi-step-pct.tnum');
+      const row = h('div.pi-step.pending', null, icon, label, pctText);
+      stepsHost.append(row);
+      return { ...s, row, icon, label, pctText, state: 'pending' };
+    });
+
+    const el = h('div.pack-install-view', null, summary, stepsWrap);
+    const setOverall = (n) => {
+      const value = Math.max(0, Math.min(100, Number(n) || 0));
+      pctEl.textContent = `${value.toFixed(2)}%`;
+      barEl.style.width = `${value}%`;
+    };
+    const setStepState = (idx, state, stagePct) => {
+      const st = stepEls[idx];
+      if (!st) return;
+      st.state = state;
+      st.row.className = `pi-step ${state}`;
+      st.icon.textContent = state === 'done' ? '✓' : state === 'error' ? '!' : state === 'cancelled' ? '×' : '';
+      if (state === 'active' && stagePct != null && Number.isFinite(Number(stagePct))) {
+        st.pctText.textContent = `${Math.round(Math.max(0, Math.min(100, Number(stagePct))))}%`;
+      } else {
+        st.pctText.textContent = '';
+      }
+    };
+    const updateStepsCount = () => {
+      stepsCountEl.textContent = `${stepEls.filter((s) => s.state === 'done').length} / ${stepEls.length}`;
+    };
+    let lastStagePct = null;
+    const loaderGroupIdx = steps.map((s, i) => (s.group === 'loader' ? i : -1)).filter((i) => i >= 0);
+    const verifyIdx = Math.max(0, steps.findIndex((s) => s.key === 'verify'));
+
+    const findStepIndex = (p) => {
+      for (let i = 0; i < steps.length; i += 1) {
+        if (steps[i].match(p)) return i;
+      }
+      if (p.stage === 'loader' && loaderGroupIdx.length) {
+        if (p.stageDone || p.substage === 'done') return loaderGroupIdx[loaderGroupIdx.length - 1];
+        const active = loaderGroupIdx.find((i) => stepEls[i].state === 'active');
+        if (active != null) return active;
+        const pending = loaderGroupIdx.find((i) => stepEls[i].state !== 'done');
+        return pending != null ? pending : loaderGroupIdx[loaderGroupIdx.length - 1];
+      }
+      return -1;
+    };
+
+    const applySteps = (p, stagePct) => {
+      if (p.stage === 'done') {
+        stepEls.forEach((_, i) => setStepState(i, 'done'));
+        updateStepsCount();
+        return;
+      }
+      const idx = findStepIndex(p);
+      if (idx < 0) return;
+      if (p.stageDone) {
+        if (p.stage === 'loader' && loaderGroupIdx.length) {
+          for (const gi of loaderGroupIdx) {
+            if (stepEls[gi].state !== 'done') setStepState(gi, 'done');
+          }
+        } else if (stepEls[idx].state !== 'done') {
+          setStepState(idx, 'done');
+        }
+        updateStepsCount();
+        return;
+      }
+      // 校验 / Java 是收尾阶段；进入时把之前所有并发分线统一标成完成
+      if (idx >= verifyIdx) {
+        for (let i = 0; i < idx; i += 1) {
+          if (stepEls[i].state !== 'done') setStepState(i, 'done');
+        }
+      }
+      if (p.stage === 'loader' && loaderGroupIdx.length) {
+        for (const gi of loaderGroupIdx) {
+          if (gi < idx) {
+            if (stepEls[gi].state !== 'done') setStepState(gi, 'done');
+          } else if (gi === idx) {
+            setStepState(gi, 'active', stagePct);
+          } else if (stepEls[gi].state === 'active' || stepEls[gi].state === 'error' || stepEls[gi].state === 'cancelled') {
+            setStepState(gi, 'pending');
+          }
+        }
+      } else {
+        setStepState(idx, 'active', stagePct);
+      }
+      updateStepsCount();
+    };
+
+    const finish = (ok, errMsg, cancelled) => {
+      if (ok) {
+        setOverall(100);
+        remEl.textContent = '0';
+        msgEl.textContent = '导入完成';
+        stagePctEl.textContent = '100%';
+        currentLabelText.textContent = '全部完成';
+        stepEls.forEach((_, i) => setStepState(i, 'done'));
+        updateStepsCount();
+        el.classList.add('done');
+        return;
+      }
+      el.classList.add('failed');
+      msgEl.textContent = errMsg || (cancelled ? '已取消导入' : '导入失败');
+      stagePctEl.textContent = '';
+      currentLabelText.textContent = cancelled ? '已取消' : '导入失败';
+      let marked = 0;
+      for (let i = 0; i < stepEls.length; i += 1) {
+        if (stepEls[i].state === 'active' || stepEls[i].state === 'error' || stepEls[i].state === 'cancelled') {
+          setStepState(i, cancelled ? 'cancelled' : 'error');
+          marked += 1;
+        }
+      }
+      if (!marked) {
+        const pending = stepEls.findIndex((s) => s.state !== 'done');
+        if (pending >= 0) setStepState(pending, cancelled ? 'cancelled' : 'error');
+      }
+      updateStepsCount();
+    };
+
+    const update = (p) => {
+      if (!p) return;
+      if (p.stage === 'failed' || p.stage === 'cancelled') {
+        finish(false, p.message || (p.stage === 'cancelled' ? '已取消导入' : '导入失败'), p.stage === 'cancelled');
+        return;
+      }
+      const numPct = Number(p.percent);
+      if (Number.isFinite(numPct)) setOverall(numPct);
+      if (p.speedText) speedEl.textContent = p.speedText;
+      else if (p.stage === 'verify' || p.stage === 'done') speedEl.textContent = '—';
+      const countOk = p.bytes !== true && p.total != null && p.done != null
+        && Number(p.total) > 0 && Number(p.done) >= 0 && Number(p.done) <= Number(p.total);
+      // 并发进度里有聚合后的 remaining 时优先显示聚合值
+      if (p.remaining != null && Number.isFinite(Number(p.remaining))) {
+        remEl.textContent = String(Math.max(0, Math.round(Number(p.remaining))));
+      } else if (p.stage === 'done' || p.stage === 'verify') {
+        remEl.textContent = '0';
+      } else if (countOk) {
+        remEl.textContent = String(Math.max(0, Number(p.total) - Number(p.done)));
+      }
+      let sp = p.stagePercent != null ? Number(p.stagePercent) : null;
+      if ((sp == null || !Number.isFinite(sp)) && countOk) {
+        sp = (Number(p.done) / Number(p.total)) * 100;
+      }
+      if (sp == null || !Number.isFinite(sp)) sp = lastStagePct;
+      if (sp != null && Number.isFinite(sp)) {
+        lastStagePct = sp;
+        stagePctEl.textContent = `${Math.round(Math.max(0, Math.min(100, sp)))}%`;
+      }
+      if (p.message) msgEl.textContent = p.message;
+      applySteps(p, sp);
+      if (p.stage === 'done') {
+        currentLabelText.textContent = '全部完成';
+      } else {
+        const activeCount = stepEls.filter((s) => s.state === 'active').length;
+        if (activeCount > 1) {
+          currentLabelText.textContent = `同时进行 ${activeCount} 个任务`;
+          stagePctEl.textContent = '';
+        } else if (p.stage === 'verify' || p.stage === 'repair' || p.stage === 'java') {
+          currentLabelText.textContent = '校验与收尾';
+        } else {
+          currentLabelText.textContent = '当前阶段';
+        }
+      }
+    };
+    const note = (text) => { if (text) msgEl.textContent = text; };
+    return { el, update, finish, note };
+  }
+
   async function doImport(customName) {
     if (!inspecting) return;
+    const info = inspecting.info;
+    const packName = customName || info.name || '';
+    const file = inspecting.file;
     const bar = document.getElementById('packBar');
     const msg = document.getElementById('packMsg');
     const pct = document.getElementById('packPct');
     const wrap = bar ? bar.closest('div[style*="display: none"], div[style*="display:none"]') : null;
     if (wrap) wrap.style.display = 'flex';
-    if (window.Tasks) window.Tasks.begin('导入整合包 ' + (customName || inspecting.info.name), '本地');
+    if (window.Tasks) window.Tasks.begin('导入整合包 ' + packName, '本地');
     if (window.AppBusy) window.AppBusy.start('pack-import');
 
+    const view = createImportProgressView(info, packName);
+    activeImportView = view;
+    let modalRef = null;
+    let modalOpen = true;
+    let lastError = '';
+    let cancelledResult = false;
+    const closeModal = () => {
+      if (!modalOpen) return;
+      modalOpen = false;
+      window.__packImportModalOpen = false;
+      try { modalRef.close('closed'); } catch {}
+    };
+    const cancelBtn = h('button.btn.btn-danger.pressable', {
+      onclick: async () => {
+        if (cancelBtn.disabled) return;
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = '取消中…';
+        view.note('正在取消导入…');
+        try {
+          await window.smcl.cancelTask('modpack');
+        } catch (err) {
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = '取消安装';
+          window.Toast.error(errText(err));
+        }
+      },
+    }, '取消安装');
+    const bgBtn = h('button.btn.btn-ghost.pressable', { onclick: () => closeModal() }, '后台运行');
+    window.__packImportModalOpen = true;
+    modalRef = window.Modal.open({
+      title: `${FORMAT_LABEL[info.format] || '整合包'} 安装：${packName}`,
+      size: 'pack-install-modal',
+      dismissible: false,
+      body: (el) => { el.append(view.el); },
+      footer: [bgBtn, cancelBtn],
+    });
+    modalRef.then(() => {
+      modalOpen = false;
+      window.__packImportModalOpen = false;
+    });
+
+    let succeeded = false;
     try {
       // 自定义实例名：写入待导入信息（主进程会用同名自动改名逻辑兜底）
-      const r = await window.smcl.installPack(inspecting.file, customName);
+      const r = await window.smcl.installPack(file, packName);
+      succeeded = true;
+      view.finish(true);
       window.Toast.success(`导入完成：${r.id}${r.warnings && r.warnings.length ? `（${r.warnings.length} 个警告）` : ''}`);
       if (r.warnings && r.warnings.length) {
         window.Modal.open({
@@ -227,10 +523,24 @@
       window.app.refreshInstalled();
       window.app.goto('versions');
     } catch (e) {
-      window.Toast.error(errText(e));
+      const text = errText(e);
+      cancelledResult = /取消/.test(text) || /aborted/i.test(text);
+      lastError = text || '导入失败';
+      view.finish(false, lastError, cancelledResult);
+      if (cancelledResult) window.Toast.info('已取消导入');
+      else window.Toast.error(text);
     } finally {
+      activeImportView = null;
       if (window.AppBusy) window.AppBusy.end('pack-import');
       inspecting = null;
+      if (succeeded || cancelledResult) {
+        closeModal();
+      } else if (modalOpen) {
+        // 失败时保留进度弹窗，让用户看清停在哪个阶段；按钮改为关闭
+        cancelBtn.hidden = true;
+        bgBtn.textContent = '关闭';
+        bgBtn.onclick = () => closeModal();
+      }
       setTimeout(() => { if (wrap) wrap.style.display = 'none'; if (bar) bar.style.width = '0%'; }, 1800);
     }
   }
@@ -455,13 +765,19 @@
     pickPackFlow() { return pickFile(); },
     buildExportPanel,
     onProgress(p) {
+      if (activeImportView) activeImportView.update(p);
       const bar = document.getElementById('packBar');
       if (!bar) return;
-      bar.style.width = `${p.percent || 0}%`;
+      bar.style.width = `${Number(p.percent) || 0}%`;
       const msg = document.getElementById('packMsg');
       const pct = document.getElementById('packPct');
       if (msg) msg.textContent = p.message || '';
-      if (pct) pct.textContent = p.percent != null ? `${p.percent}%` : '';
+      if (pct) {
+        const n = Number(p.percent);
+        pct.textContent = p.percent != null && Number.isFinite(n)
+          ? `${Number.isInteger(n) ? n : n.toFixed(2)}%`
+          : '';
+      }
     },
   };
 })();

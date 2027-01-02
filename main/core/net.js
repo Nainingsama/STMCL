@@ -368,7 +368,7 @@ function isZipFile(file) {
  * - .part 临时文件先校验再改名，避免把损坏内容写进正式路径
  * - 内容层面的错误（错误页 / 坏 zip）标记 noRetry，直接抛给上层换源
  */
-async function download(url, dest, opts = {}) {
+async function downloadUnlocked(url, dest, opts = {}) {
   const {
     expectedSize = 0,
     expectedSha1 = '',
@@ -524,6 +524,28 @@ async function download(url, dest, opts = {}) {
     }
   }
   throw new Error(`下载失败 ${path.basename(dest)} — ${lastErr && lastErr.message}`);
+}
+
+// 同一目标文件的并发下载排队：整合包导入时原版安装与加载器补全可能同时下载同一库，
+// 两个连接共用 dest.part 会互相覆盖/改名报错；后到的请求等前一个结束后再走增量跳过逻辑。
+const inflightDownloads = new Map();
+async function download(url, dest, opts = {}) {
+  let key;
+  try { key = path.resolve(dest).toLowerCase(); } catch { key = String(dest); }
+  const prev = inflightDownloads.get(key);
+  let release;
+  const done = new Promise((resolve) => { release = resolve; });
+  const current = { done };
+  inflightDownloads.set(key, current);
+  try {
+    if (prev) {
+      try { await prev.done; } catch {}
+    }
+    return await downloadUnlocked(url, dest, opts);
+  } finally {
+    try { release(); } catch {}
+    if (inflightDownloads.get(key) === current) inflightDownloads.delete(key);
+  }
 }
 
 /**

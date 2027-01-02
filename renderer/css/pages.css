@@ -167,6 +167,136 @@ body.theme-light .recent-row:hover { background: rgba(20, 30, 50, 0.06); }
 
 .pack-preview-grid { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; }
 
+/* 整合包安装进度：PCL 风格，左侧总进度/速度/剩余文件，右侧安装步骤清单 */
+.modal.pack-install-modal {
+  width: min(880px, calc(100vw - 64px));
+  max-height: min(86vh, 760px);
+}
+.modal.pack-install-modal .modal-body {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  min-height: 0;
+}
+.pack-install-view {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  width: 100%;
+  min-height: 380px;
+  max-height: min(72vh, 610px);
+}
+.pi-summary {
+  padding: 20px 22px;
+  border-right: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0));
+  overflow-y: auto;
+}
+.pi-pack-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+.pi-meta-chip {
+  font-size: 10.5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+  border: 1px solid var(--card-border);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-meta-chip.accent { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.pi-overall-label { font-size: 11.5px; color: var(--text-faint); letter-spacing: 0.02em; margin-top: 2px; }
+.pi-overall-value { font-size: 42px; line-height: 1.05; font-weight: 750; color: var(--text); letter-spacing: -0.03em; }
+.pi-progress { height: 10px; border-radius: 6px; }
+.pi-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 2px; }
+.pi-stat {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+.pi-stat-label { font-size: 10.5px; color: var(--text-faint); margin-bottom: 3px; }
+.pi-stat-value { font-size: 18px; font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pi-current { margin-top: auto; padding-top: 10px; border-top: 1px dashed var(--card-border); }
+.pi-current-label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); margin-bottom: 4px; }
+.pi-current-pct { color: var(--accent); font-weight: 650; }
+.pi-current-msg { font-size: 12px; color: var(--text-dim); line-height: 1.5; word-break: break-all; max-height: 64px; overflow-y: auto; }
+.pi-steps-wrap { padding: 16px 18px; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pi-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  margin-bottom: 8px;
+  letter-spacing: 0.02em;
+}
+.pi-steps-count { font-variant-numeric: tabular-nums; }
+.pi-steps { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; min-height: 0; padding-right: 4px; }
+.pi-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--text-faint);
+  transition: background 0.15s ease, color 0.15s ease;
+  min-height: 36px;
+}
+.pi-step.pending { color: var(--text-faint); }
+.pi-step.active { background: var(--accent-soft); color: var(--text); font-weight: 550; }
+.pi-step.done { color: var(--text-dim); }
+.pi-step.error { background: rgba(255, 99, 105, 0.1); color: #ff8d92; font-weight: 600; }
+.pi-step.cancelled { background: rgba(255, 159, 67, 0.1); color: #ffb66e; font-weight: 550; }
+.pi-step-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 750;
+  line-height: 1;
+  position: relative;
+}
+.pi-step.pending .pi-step-icon { border: 1.5px solid var(--card-border-strong); }
+.pi-step.pending .pi-step-icon::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  opacity: 0.65;
+}
+.pi-step.active .pi-step-icon {
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: var(--accent);
+  animation: piSpin 0.8s linear infinite;
+}
+.pi-step.done .pi-step-icon { color: #3dd68c; background: rgba(61, 214, 140, 0.14); border: 1px solid rgba(61, 214, 140, 0.42); }
+.pi-step.error .pi-step-icon { color: #ff8d92; background: rgba(255, 99, 105, 0.16); border: 1px solid rgba(255, 99, 105, 0.42); }
+.pi-step.cancelled .pi-step-icon { color: #ffb66e; background: rgba(255, 159, 67, 0.16); border: 1px solid rgba(255, 159, 67, 0.42); }
+.pi-step-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-step-pct { flex: none; font-size: 11px; color: var(--accent); opacity: 0.95; font-weight: 600; }
+@keyframes piSpin { to { transform: rotate(360deg); } }
+body.theme-light .pi-stat { background: rgba(20, 30, 50, 0.035); }
+body.theme-light .pi-meta-chip { background: rgba(20, 30, 50, 0.05); }
+body.theme-light .pi-step.active .pi-step-icon { border-color: rgba(20, 30, 50, 0.14); border-top-color: var(--accent); }
+body.theme-light .pi-step.error { color: #b3261e; background: rgba(200, 50, 55, 0.08); }
+body.theme-light .pi-step.cancelled { color: #9a5b10; background: rgba(190, 110, 20, 0.1); }
+@media (max-width: 760px) {
+  .pack-install-view { grid-template-columns: 1fr; max-height: 68vh; }
+  .pi-summary { border-right: none; border-bottom: 1px solid var(--card-border); }
+  .pi-current { margin-top: 2px; }
+}
+
 /* ------------------------------------------------------------ 资源 */
 .res-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
 .res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 13px; }
